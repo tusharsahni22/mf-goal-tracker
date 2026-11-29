@@ -1,0 +1,171 @@
+import { useState } from 'react'
+import type { Goal } from '../lib/types'
+import { fmtDate, inr, inrShort } from '../lib/format'
+import { finishDateISO, glideEquityPct, monthsToReach, projectValue } from '../lib/analysis'
+import { LineChart } from './charts'
+
+function Card({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+  return (
+    <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
+      <h3 className="text-base font-bold text-slate-900">{title}</h3>
+      {sub && <p className="mt-0.5 text-sm leading-relaxed text-slate-500">{sub}</p>}
+      <div className="mt-4">{children}</div>
+    </section>
+  )
+}
+
+/**
+ * Per-goal visuals for the selected goal: 8/11/14% projection vs target,
+ * glide path (equity → liquid as the date nears), and what extra SIP does
+ * to the finish date. All from the goal's own numbers — illustrative rates,
+ * labelled as such.
+ */
+export default function GoalCharts({
+  goal,
+  current,
+}: {
+  goal: Goal
+  current: number
+}) {
+  const sip = goal.monthlySip ?? 0
+  const gap = Math.max(0, goal.targetAmount - current)
+  const [extraSip, setExtraSip] = useState(0)
+
+  // Projection horizon: until the slowest (8%) line closes the gap, capped at 10y.
+  const monthsAt8 = monthsToReach(current, goal.targetAmount, sip, 0.08)
+  const monthsAt11 = monthsToReach(current, goal.targetAmount, sip, 0.11)
+  const monthsAt14 = monthsToReach(current, goal.targetAmount, sip, 0.14)
+  const horizon = Math.min(120, Math.max(12, monthsAt8))
+  const months = Array.from({ length: horizon + 1 }, (_, m) => m)
+  const rateLine = (rate: number) => months.map((m) => ({ x: m, y: projectValue(current, sip, m, rate) }))
+
+  // Glide path: equity % at each year remaining until the target date.
+  const totalMonths = Math.max(0, Math.round((new Date(goal.targetDate + 'T00:00:00').getTime() - Date.now()) / (30.44 * 24 * 3600 * 1000)))
+  const glideYears = Math.max(1, Math.ceil(totalMonths / 12))
+  const glidePoints = Array.from({ length: glideYears + 1 }, (_, y) => y) // y = years left
+  const equityLine = glidePoints.map((y) => ({ x: y, y: glideEquityPct(y * 12) }))
+  const liquidLine = glidePoints.map((y) => ({ x: y, y: 100 - glideEquityPct(y * 12) }))
+
+  const baseFinishMonths = monthsToReach(current, goal.targetAmount, sip, 0.1)
+  const newFinishMonths = monthsToReach(current, goal.targetAmount, sip + extraSip, 0.1)
+  const monthsSaved = Math.max(0, baseFinishMonths - newFinishMonths)
+
+  return (
+    <div className="space-y-6">
+      <Card
+        title={`${goal.name} — projection`}
+        sub="Three growth lines (8% / 11% / 14% a year, illustrative — not a promise) against your target. Tap the chart to read values."
+      >
+        {gap <= 0 ? (
+          <p className="text-sm text-slate-500">Goal already reached — nothing left to project.</p>
+        ) : (
+          <>
+            <LineChart
+              height={220}
+              yFmt={(n) => inrShort(n)}
+              xFmt={(m) => (m === 0 ? 'Now' : `+${m}m`)}
+              target={goal.targetAmount}
+              targetLabel={`Target ${inrShort(goal.targetAmount)}`}
+              series={[
+                { label: 'At 8%', color: '#3b82f6', points: rateLine(0.08) },
+                { label: 'At 11%', color: 'var(--primary)', points: rateLine(0.11) },
+                { label: 'At 14%', color: '#22c55e', points: rateLine(0.14) },
+              ]}
+            />
+            <p className="mt-2 text-sm leading-relaxed text-slate-500">
+              At your current SIP of {inr(sip)}/month, this goal closes in about{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>{monthsAt11} months (11%)</strong>
+              {monthsAt8 !== monthsAt11 && (
+                <> — {monthsAt8} months at 8%, {monthsAt14} months at 14%</>
+              )}
+              .
+            </p>
+          </>
+        )}
+      </Card>
+
+      <Card
+        title="Glide path"
+        sub="As the goal date gets closer, money should move from equity (growth) to liquid (safety). This is the plan for this goal — equity % falls as the years left shrink."
+      >
+        <LineChart
+          height={200}
+          yFmt={(n) => `${Math.round(n)}%`}
+          xFmt={(y) => (y === 0 ? 'Target date' : `${y}y left`)}
+          series={[
+            { label: 'Equity', color: 'var(--primary)', points: equityLine },
+            { label: 'Liquid / safe', color: '#22c55e', points: liquidLine },
+          ]}
+        />
+        <p className="mt-2 text-sm leading-relaxed text-slate-500">
+          Right now, with {glideYears} year{glideYears === 1 ? '' : 's'} left, about{' '}
+          <strong style={{ color: 'var(--text-primary)' }}>{glideEquityPct(totalMonths)}% equity</strong> is the
+          plan for this goal. Check the glide drift for this goal in the goal card above.
+        </p>
+      </Card>
+
+      <Card
+        title="What extra SIP does"
+        sub="Slide to see how much sooner this goal finishes if you add a bit more every month."
+      >
+        {gap <= 0 ? (
+          <p className="text-sm text-slate-500">Goal already reached — no extra SIP needed.</p>
+        ) : (
+          <>
+            <label className="block text-sm font-semibold text-slate-900" htmlFor="extra-sip">
+              Extra SIP: {inr(extraSip)}/month
+            </label>
+            <input
+              id="extra-sip"
+              type="range"
+              min={0}
+              max={20000}
+              step={500}
+              value={extraSip}
+              onChange={(e) => setExtraSip(Number(e.target.value))}
+              className="mt-2 w-full"
+              style={{ accentColor: 'var(--primary)' }}
+            />
+            <div className="mt-3 space-y-2">
+              <div>
+                <p className="flex justify-between text-sm text-slate-500">
+                  <span>At {inr(sip)}/month</span>
+                  <span style={{ color: 'var(--text-primary)' }}>{finishDateISO(baseFinishMonths) ? fmtDate(finishDateISO(baseFinishMonths) as string) : '—'} ({baseFinishMonths} months)</span>
+                </p>
+                <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                  <div className="animate-bar h-full rounded-full" style={{ width: '100%', background: '#9ca3af' }} />
+                </div>
+              </div>
+              <div>
+                <p className="flex justify-between text-sm text-slate-500">
+                  <span>At {inr(sip + extraSip)}/month</span>
+                  <span style={{ color: 'var(--text-primary)' }}>{finishDateISO(newFinishMonths) ? fmtDate(finishDateISO(newFinishMonths) as string) : '—'} ({newFinishMonths} months)</span>
+                </p>
+                <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                  <div
+                    className="animate-bar h-full rounded-full"
+                    style={{ width: `${baseFinishMonths > 0 ? Math.max(4, (newFinishMonths / baseFinishMonths) * 100) : 100}%`, background: 'var(--gradient-brand)' }}
+                  />
+                </div>
+              </div>
+            </div>
+            <p className="mt-3 text-sm leading-relaxed text-slate-700">
+              {extraSip === 0 ? (
+                <>Move the slider to see how extra SIP pulls the finish date forward.</>
+              ) : monthsSaved > 0 ? (
+                <>
+                  Adding {inr(extraSip)}/month brings {goal.name} forward by{' '}
+                  <strong style={{ color: 'var(--text-primary)' }}>{monthsSaved} month{monthsSaved === 1 ? '' : 's'}</strong> —
+                  from {finishDateISO(baseFinishMonths) ? fmtDate(finishDateISO(baseFinishMonths) as string) : '—'} to{' '}
+                  {finishDateISO(newFinishMonths) ? fmtDate(finishDateISO(newFinishMonths) as string) : '—'}.
+                </>
+              ) : (
+                <>That extra amount doesn&rsquo;t move the date much — the goal is nearly there or the SIP is already large.</>
+              )}
+            </p>
+          </>
+        )}
+      </Card>
+    </div>
+  )
+}

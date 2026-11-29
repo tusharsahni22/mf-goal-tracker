@@ -1,0 +1,451 @@
+import { useEffect, useId, useRef, useState } from 'react'
+import type { SeriesPoint } from '../lib/charts'
+
+/**
+ * Hand-rolled SVG charts (no chart library — keeps the bundle small and fast on
+ * mobile). All charts render from real data only; parents show honest empty
+ * states when there is nothing to draw. Colours come from the PDFTool tokens
+ * (var(--primary) etc.) so both themes stay consistent.
+ */
+
+function useWidth() {
+  const ref = useRef<HTMLDivElement>(null)
+  const [w, setW] = useState(0)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const ro = new ResizeObserver(() => setW(el.clientWidth))
+    ro.observe(el)
+    setW(el.clientWidth)
+    return () => ro.disconnect()
+  }, [])
+  return { ref, w: Math.max(w, 280) }
+}
+
+function niceTicks(min: number, max: number, count = 4): number[] {
+  if (!Number.isFinite(min) || !Number.isFinite(max) || min === max) return [min]
+  const span = max - min
+  const step = Math.pow(10, Math.floor(Math.log10(span / count)))
+  const nice = [1, 2, 2.5, 5, 10].find((m) => span / (step * m) <= count) ?? 10
+  const s = step * nice
+  const ticks: number[] = []
+  for (let v = Math.ceil(min / s) * s; v <= max + 1e-9; v += s) ticks.push(v)
+  return ticks.length > 0 ? ticks : [min, max]
+}
+
+export interface ChartSeries {
+  label: string
+  color: string
+  points: SeriesPoint[]
+  dashed?: boolean
+  area?: boolean
+}
+
+export function LineChart({
+  series,
+  height = 220,
+  yFmt,
+  xFmt,
+  target,
+  targetLabel,
+  yZero = false,
+}: {
+  series: ChartSeries[]
+  height?: number
+  yFmt: (n: number) => string
+  xFmt: (x: number) => string
+  target?: number
+  targetLabel?: string
+  yZero?: boolean
+}) {
+  const { ref, w } = useWidth()
+  const gid = useId()
+  const [sel, setSel] = useState<number | null>(null)
+  const padL = 46
+  const padR = 10
+  const padT = 12
+  const padB = 26
+  const all = series.flatMap((s) => s.points)
+  if (all.length === 0) return null
+  const xs = all.map((p) => p.x)
+  const ys = all.map((p) => p.y)
+  let yMin = Math.min(...ys)
+  let yMax = Math.max(...ys)
+  if (target != null) {
+    yMin = Math.min(yMin, target)
+    yMax = Math.max(yMax, target)
+  }
+  if (yZero) yMin = Math.min(0, yMin)
+  if (yMin === yMax) {
+    yMin -= 1
+    yMax += 1
+  }
+  const pad = (yMax - yMin) * 0.06
+  yMin -= pad
+  yMax += pad
+  const xMin = Math.min(...xs)
+  const xMax = Math.max(...xs)
+  const X = (x: number) => padL + ((x - xMin) / Math.max(1, xMax - xMin)) * (w - padL - padR)
+  const Y = (y: number) => padT + (1 - (y - yMin) / (yMax - yMin)) * (height - padT - padB)
+  const ticks = niceTicks(yMin, yMax)
+  const xTicks = [0, 1, 2, 3].map((i) => xMin + ((xMax - xMin) * i) / 3)
+
+  const onTap = (e: React.MouseEvent<SVGSVGElement>) => {
+    const rect = (e.currentTarget as SVGSVGElement).getBoundingClientRect()
+    const mx = ((e.clientX - rect.left) / rect.width) * w
+    const base = series[0].points
+    if (base.length === 0) return
+    let best = 0
+    let bestD = Infinity
+    base.forEach((p, i) => {
+      const d = Math.abs(X(p.x) - mx)
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    })
+    setSel(best)
+  }
+
+  const selX = sel != null ? series[0].points[sel]?.x : null
+  return (
+    <div>
+      <div ref={ref} className="w-full">
+        <svg
+          width={w}
+          height={height}
+          onClick={onTap}
+          role="img"
+          aria-label="Line chart — tap a point to see values"
+          style={{ display: 'block', touchAction: 'manipulation' }}
+        >
+          <defs>
+            <linearGradient id={`${gid}-area`} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor={series[0]?.color ?? '#e5392b'} stopOpacity="0.25" />
+              <stop offset="100%" stopColor={series[0]?.color ?? '#e5392b'} stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={padL} x2={w - padR} y1={Y(t)} y2={Y(t)} stroke="var(--card-border)" strokeWidth="1" />
+              <text x={padL - 6} y={Y(t) + 4} textAnchor="end" fontSize="10" fill="var(--text-muted)">
+                {yFmt(t)}
+              </text>
+            </g>
+          ))}
+          {xTicks.map((t, i) => (
+            <text key={i} x={X(t)} y={height - 8} textAnchor="middle" fontSize="10" fill="var(--text-muted)">
+              {xFmt(t)}
+            </text>
+          ))}
+          {target != null && (
+            <g>
+              <line x1={padL} x2={w - padR} y1={Y(target)} y2={Y(target)} stroke="var(--primary)" strokeWidth="1.5" strokeDasharray="6 4" />
+              {targetLabel && (
+                <text x={w - padR} y={Y(target) - 5} textAnchor="end" fontSize="10" fontWeight="700" fill="var(--primary)">
+                  {targetLabel}
+                </text>
+              )}
+            </g>
+          )}
+          {series.map((s) => {
+            if (s.points.length === 0) return null
+            const line = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ')
+            const area = `${line} L${X(s.points[s.points.length - 1].x).toFixed(1)},${Y(yMin)} L${X(s.points[0].x).toFixed(1)},${Y(yMin)} Z`
+            return (
+              <g key={s.label}>
+                {s.area && <path d={area} fill={`url(#${gid}-area)`} />}
+                <path
+                  d={line}
+                  fill="none"
+                  stroke={s.color}
+                  strokeWidth="2.5"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  strokeDasharray={s.dashed ? '6 4' : undefined}
+                />
+              </g>
+            )
+          })}
+          {sel != null && selX != null && (
+            <g>
+              <line x1={X(selX)} x2={X(selX)} y1={padT} y2={height - padB} stroke="var(--text-muted)" strokeWidth="1" strokeDasharray="3 3" />
+              {series.map((s) => {
+                const p = s.points[sel]
+                if (!p) return null
+                return <circle key={s.label} cx={X(p.x)} cy={Y(p.y)} r="4.5" fill={s.color} stroke="var(--bg-base)" strokeWidth="2" />
+              })}
+            </g>
+          )}
+        </svg>
+      </div>
+      {sel != null && selX != null && (
+        <p className="mt-1 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
+          <strong style={{ color: 'var(--text-primary)' }}>{xFmt(selX)}</strong>
+          {' — '}
+          {series
+            .map((s) => `${s.label}: ${yFmt(s.points[sel]?.y ?? 0)}`)
+            .join(' · ')}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
+        {series.map((s) => (
+          <span key={s.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
+            {s.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export interface DonutSegment {
+  label: string
+  value: number
+  color: string
+}
+
+export function DonutChart({
+  segments,
+  centreLabel,
+  centreValue,
+  valueFmt,
+}: {
+  segments: DonutSegment[]
+  centreLabel: string
+  centreValue: string
+  valueFmt: (n: number) => string
+}) {
+  const [sel, setSel] = useState<number | null>(null)
+  const total = segments.reduce((s, x) => s + x.value, 0)
+  const R = 80
+  const C = 2 * Math.PI * R
+  let offset = 0
+  const picked = sel != null ? segments[sel] : null
+  return (
+    <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-5">
+      <div className="relative shrink-0" style={{ width: 200, height: 200 }}>
+        <svg width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Allocation donut — tap a slice to highlight it">
+          <circle cx="100" cy="100" r={R} fill="none" stroke="var(--input-bg)" strokeWidth="26" />
+          {segments.map((s, i) => {
+            const frac = total > 0 ? s.value / total : 0
+            const len = Math.max(0, frac * C - (frac > 0 ? 2 : 0))
+            const el = (
+              <circle
+                key={s.label}
+                cx="100"
+                cy="100"
+                r={R}
+                fill="none"
+                stroke={s.color}
+                strokeWidth={sel === null || sel === i ? 26 : 18}
+                strokeDasharray={`${len} ${C - len}`}
+                strokeDashoffset={-offset}
+                transform="rotate(-90 100 100)"
+                opacity={sel === null || sel === i ? 1 : 0.3}
+                style={{ cursor: 'pointer', transition: 'opacity .2s var(--ease), stroke-width .2s var(--ease)' }}
+                onClick={() => setSel(sel === i ? null : i)}
+              />
+            )
+            offset += frac * C
+            return el
+          })}
+        </svg>
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-8 text-center">
+          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {picked ? picked.label : centreLabel}
+          </span>
+          <span className="text-lg font-bold leading-tight" style={{ color: 'var(--text-primary)' }}>
+            {picked ? valueFmt(picked.value) : centreValue}
+          </span>
+          {picked && total > 0 && (
+            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {((picked.value / total) * 100).toFixed(1)}% of total
+            </span>
+          )}
+        </div>
+      </div>
+      <ul className="w-full flex-1 space-y-1.5">
+        {segments.map((s, i) => (
+          <li key={s.label}>
+            <button
+              onClick={() => setSel(sel === i ? null : i)}
+              className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm"
+              style={{
+                background: sel === i ? 'var(--accent-soft)' : 'transparent',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
+                <span className="truncate" style={{ color: 'var(--text-primary)' }}>{s.label}</span>
+              </span>
+              <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {valueFmt(s.value)}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+export function ProgressRing({
+  pct,
+  size = 120,
+  label,
+  sub,
+  color = 'var(--primary)',
+}: {
+  pct: number
+  size?: number
+  label: string
+  sub?: string
+  color?: string
+}) {
+  const stroke = 10
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  const clamped = Math.max(0, Math.min(100, pct))
+  // Animate the ring from 0 to its value on mount (.6s ease-out).
+  const [mounted, setMounted] = useState(false)
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => setMounted(true))
+    return () => cancelAnimationFrame(raf)
+  }, [])
+  const shown = mounted ? clamped : 0
+  return (
+    <div className="flex flex-col items-center text-center" style={{ width: size }}>
+      <div className="relative" style={{ width: size, height: size }}>
+        <svg width={size} height={size} role="img" aria-label={`${label}: ${clamped.toFixed(0)} percent complete`}>
+          <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--input-bg)" strokeWidth={stroke} />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={r}
+            fill="none"
+            stroke={color}
+            strokeWidth={stroke}
+            strokeLinecap="round"
+            strokeDasharray={`${(shown / 100) * c} ${c}`}
+            transform={`rotate(-90 ${size / 2} ${size / 2})`}
+            style={{ transition: 'stroke-dasharray .6s var(--ease)' }}
+          />
+        </svg>
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-2">
+          <span className="text-xl font-bold leading-none" style={{ color: 'var(--text-primary)' }}>
+            {clamped.toFixed(0)}%
+          </span>
+          {sub && (
+            <span className="mt-1 text-xs leading-tight" style={{ color: 'var(--text-muted)' }}>
+              {sub}
+            </span>
+          )}
+        </div>
+      </div>
+      <span className="mt-2 text-sm font-semibold leading-tight" style={{ color: 'var(--text-primary)' }}>
+        {label}
+      </span>
+    </div>
+  )
+}
+
+export interface BarGroup {
+  label: string
+  bars: { label: string; value: number; color: string }[]
+}
+
+/** Grouped vertical bars, with a zero line so negative values read clearly. */
+export function GroupedBars({
+  groups,
+  height = 200,
+  yFmt,
+}: {
+  groups: BarGroup[]
+  height?: number
+  yFmt: (n: number) => string
+}) {
+  const { ref, w } = useWidth()
+  const [sel, setSel] = useState<number | null>(null)
+  const padL = 46
+  const padR = 8
+  const padT = 10
+  const padB = 26
+  const vals = groups.flatMap((g) => g.bars.map((b) => b.value))
+  if (groups.length === 0 || vals.length === 0) return null
+  let yMax = Math.max(0, ...vals)
+  let yMin = Math.min(0, ...vals)
+  if (yMax === yMin) {
+    yMax += 1
+    yMin -= 1
+  }
+  const Y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * (height - padT - padB)
+  const zeroY = Y(0)
+  const slot = (w - padL - padR) / groups.length
+  const single = groups[0]?.bars.length === 1
+  const barW = single ? Math.max(3, Math.min(20, slot - 4)) : Math.min(22, (slot - 12) / 2)
+  const ticks = niceTicks(yMin, yMax, 3)
+  return (
+    <div>
+      <div ref={ref} className="w-full">
+        <svg width={w} height={height} role="img" aria-label="Bar chart — tap a month to see values" style={{ display: 'block' }}>
+          {ticks.map((t) => (
+            <g key={t}>
+              <line x1={padL} x2={w - padR} y1={Y(t)} y2={Y(t)} stroke="var(--card-border)" strokeWidth="1" />
+              <text x={padL - 6} y={Y(t) + 4} textAnchor="end" fontSize="10" fill="var(--text-muted)">
+                {yFmt(t)}
+              </text>
+            </g>
+          ))}
+          <line x1={padL} x2={w - padR} y1={zeroY} y2={zeroY} stroke="var(--text-muted)" strokeWidth="1.5" />
+          {groups.map((g, gi) => {
+            const cx = padL + slot * gi + slot / 2
+            return (
+              <g key={g.label} onClick={() => setSel(sel === gi ? null : gi)} style={{ cursor: 'pointer' }}>
+                {g.bars.map((b, bi) => {
+                  const x = single ? cx - barW / 2 : cx + (bi - 0.5) * (barW + 3) - barW / 2
+                  const y = b.value >= 0 ? Y(b.value) : zeroY
+                  const h = Math.abs(Y(b.value) - zeroY)
+                  return (
+                    <rect
+                      key={b.label}
+                      x={x}
+                      y={y}
+                      width={barW}
+                      height={Math.max(h, 1.5)}
+                      rx="3"
+                      fill={b.color}
+                      opacity={sel === null || sel === gi ? 1 : 0.35}
+                    />
+                  )
+                })}
+                {(groups.length <= 12 || gi % 5 === 0) && (
+                  <text x={cx} y={height - 8} textAnchor="middle" fontSize="10" fill="var(--text-muted)">
+                    {g.label}
+                  </text>
+                )}
+              </g>
+            )
+          })}
+        </svg>
+      </div>
+      {sel != null && groups[sel] && (
+        <p className="mt-1 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
+          <strong style={{ color: 'var(--text-primary)' }}>{groups[sel].label}</strong>
+          {' — '}
+          {groups[sel].bars.map((b) => `${b.label}: ${yFmt(b.value)}`).join(' · ')}
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
+        {groups[0]?.bars.map((b) => (
+          <span key={b.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: b.color }} />
+            {b.label}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}

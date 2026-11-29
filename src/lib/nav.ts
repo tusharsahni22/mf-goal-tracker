@@ -36,20 +36,78 @@ export function toISODate(d: string): string {
   return d
 }
 
+/**
+ * mfapi.in chokes on many parallel full-history downloads — every /mf/{code}
+ * returns the scheme's ENTIRE NAV history, and the app used to fire ~15 of
+ * them at once (9 latest-NAV + 6 chart histories, plus AnalysisTab's own
+ * uncached copies), so the history calls failed while the latest-NAV calls
+ * succeeded. Two guards:
+ *  1. At most 2 fetches run at once, with a 150ms gap between starts.
+ *  2. In-flight fetches are shared per scheme code, so the refresh and the
+ *     charts never download the same scheme twice (the 3 HDFC Liquid folios
+ *     share one code — one fetch, not three).
+ * Latest NAV reuses the history fetch (same endpoint, same payload) instead
+ * of downloading the same scheme a second time. NAV is published once a day,
+ * so the 1h cache is harmless.
+ */
+const MAX_CONCURRENT = 2
+const START_GAP_MS = 150
+let running = 0
+const queue: Array<() => void> = []
+function runLimited<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const task = () => {
+      running++
+      fn().then(resolve, reject).finally(() => {
+        running--
+        const next = queue.shift()
+        if (next) setTimeout(next, START_GAP_MS)
+      })
+    }
+    if (running < MAX_CONCURRENT) task()
+    else queue.push(task)
+  })
+}
+
+/** In-memory cache for NAV histories (1h TTL) so several charts share one fetch. */
+const historyCache = new Map<number, { at: number; data: NavPoint[] }>()
+/** Fetches already in flight, per scheme code — concurrent callers share one. */
+const historyInflight = new Map<number, Promise<NavPoint[]>>()
+
+export async function fetchNavHistoryCached(schemeCode: number): Promise<NavPoint[]> {
+  const hit = historyCache.get(schemeCode)
+  if (hit && Date.now() - hit.at < 60 * 60 * 1000) return hit.data
+  const pending = historyInflight.get(schemeCode)
+  if (pending) return pending
+  const p = runLimited(() => fetchNavHistory(schemeCode)).then((data) => {
+    historyCache.set(schemeCode, { at: Date.now(), data })
+    return data
+  })
+  historyInflight.set(schemeCode, p)
+  // Clear the in-flight entry once settled so a later retry can start fresh.
+  void p.then(
+    () => {
+      if (historyInflight.get(schemeCode) === p) historyInflight.delete(schemeCode)
+    },
+    () => {
+      if (historyInflight.get(schemeCode) === p) historyInflight.delete(schemeCode)
+    },
+  )
+  return p
+}
+
 export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
-  const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}`)) as {
-    meta?: { scheme_name?: string }
-    data?: { date: string; nav: string }[]
-  }
-  const latest = json.data?.[0]
-  if (!latest || !latest.nav) throw new Error(`No NAV found for scheme ${schemeCode}`)
-  const prev = json.data?.[1]
+  // Same endpoint and payload as the history fetch — reuse it.
+  const hist = await fetchNavHistoryCached(schemeCode)
+  const latest = hist[hist.length - 1]
+  if (!latest) throw new Error(`No NAV found for scheme ${schemeCode}`)
+  const prev = hist[hist.length - 2]
   return {
-    nav: parseFloat(latest.nav),
-    date: toISODate(latest.date),
-    schemeName: json.meta?.scheme_name ?? '',
-    prevNav: prev ? parseFloat(prev.nav) : null,
-    prevDate: prev ? toISODate(prev.date) : null,
+    nav: latest.nav,
+    date: latest.date,
+    schemeName: '',
+    prevNav: prev ? prev.nav : null,
+    prevDate: prev ? prev.date : null,
   }
 }
 

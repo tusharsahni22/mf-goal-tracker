@@ -1,30 +1,76 @@
-# Goal Tracker — Mutual Funds
+# Goal Tracker — Mutual Funds (v2)
 
-A personal, privacy-first mutual-fund goal tracker. Clean, light, minimal UI in the
-style of investapps.in (cards, clear progress bars, no clutter) with PDFTool's
-in-browser privacy idea: **your data never leaves your device**. No account, no
-server — everything is stored in `localStorage`.
+A personal, privacy-first mutual-fund goal tracker. **Your data never leaves your
+device** — no account, no server, everything in `localStorage`.
+
+## v2 theme & mobile
+
+- **PDFTool-style dark theme (default)** — near-black background (`#0b0b10`), dark
+  cards (`#1a1a22`), white headings, muted grey body text, red accent (`#ef2d2d`)
+  for primary buttons, active nav and progress highlights. Red gradient pill
+  buttons, rounded-2xl cards, soft red glow on the primary CTA. Branded
+  "Goal Tracker" — no PDFTool name, logo or trademark.
+- **Light/dark toggle** in the top bar (sun/moon) — defaults to dark, persists in
+  `localStorage`, applied before first paint (no light flash).
+- **Top bar** — app name left, a red pill showing total current value, theme
+  toggle, avatar circle (TS) right.
+- **Mobile-first** — fixed bottom nav on phones (Home / Goals / Holdings /
+  Upload centre + button / Analysis / More), safe-area aware, 44px+ touch
+  targets, active tab in red. Desktop keeps a top nav with all 8 tabs. No
+  horizontal scroll at 360px: every table becomes stacked cards on mobile,
+  grids collapse to 1 column, stat cards are 2-per-row max, primary buttons are
+  full-width on mobile.
+
+## Tabs — every InvestApps feature, mapped
+
+InvestApps has four apps; all four are here, plus the extras. Nothing is
+code-only — every feature below has a UI.
+
+| InvestApps feature | Tab | Status |
+| --- | --- | --- |
+| Goal Planner: custom amount + target date (editable), progress %, SIP needed to close the gap, 8% / 11% / 14% projections, glide path | Goals | Working |
+| Per-goal XIRR | Goals (each goal card) | Working after CAS upload; shows "— needs CAS" until then |
+| Per-goal 1-day change | Goals (each goal card) | Working after NAV refresh + units; "— (needs NAV)" until then |
+| Goal analysis + rebalance drift with ₹ amount to move | Analysis → Rebalance | Working |
+| Investment Tracker: CAS upload (in-browser parsing), holdings list, daily NAV refresh via mfapi.in | Import CAS / Holdings / Dashboard | Working |
+| Per-folio XIRR | Import CAS → parsed review (per folio) | Working after CAS parse |
+| Add-a-fund (mfapi.in search → units/invested → assign to goal on same screen) | Holdings → + Add holding manually | Working |
+| Move a % of a holding between goals, instant recalculation of value / progress / gap / finish date / SIP for both goals | Holdings → Move between goals | Working |
+| Retirement Planner: age 50, ₹10.12 Cr target, current pot, progress %, SIP needed, year-by-year projection, gap | Retirement | Working (new in v2) |
+| Expense Tracker: add by category + month, monthly totals, category breakdown, budget vs actual per category, local-only | Expenses | Working (new in v2) |
+| Capital Gains: FIFO LTCG/STCG, ₹1.25L LTCG exemption | Analysis → Capital gains | Working after CAS import; "needs CAS upload" until then |
+| Buckets with their own XIRR | Analysis → Buckets | Working (XIRR live only with CAS transactions; blended gain % otherwise) |
+| Risk: volatility, worst drawdown, rolling returns from NAV history | Analysis → Risk | Working (loads NAV history on open) |
+| Portfolio vs Nifty 50 (UTI Nifty 50, AMFI 120716) | Analysis → Portfolio vs Nifty 50 | Working |
+| Backup: export/import JSON, reset to seed | Backup (in More on mobile) | Working |
 
 ## What it does
 
-- **Dashboard** — total invested / current value / gain / XIRR, per-holding table.
+- **Dashboard** — total invested / current value / gain / XIRR, per-holding cards
+  on mobile, table on desktop.
 - **Goals** — 7 goals seeded from the 29 Nov 2026 plan (Marriage ₹15L, Car ₹4L,
   Emergency ₹10L, Retirement ₹10.12 Cr at age 50, Child 1 ₹20L, Child 2 ₹20L, Gold
   Reserve ₹5L). Edit the amount, target date and monthly SIP; add or delete goals.
   Each goal shows current value, invested, progress %, remaining gap, blended return,
-  1-day change, the SIP needed to close the gap, a projected finish date at the
-  planned SIP + 10% p.a., and a conservative / expected / optimistic landing range
-  (8% / 11% / 14%) plus a de-risking glide path.
+  per-goal XIRR, 1-day change, the SIP needed to close the gap, a projected finish
+  date at the planned SIP + 10% p.a., and a conservative / expected / optimistic
+  landing range (8% / 11% / 14%) plus a de-risking glide path.
 - **Holdings & goal linking** — assign each holding a % split across goals (must sum
-  to 100%). Add a fund any time: search by name via mfapi.in, enter units / invested /
-  date, assign it to a goal on the same screen. Move a % of a holding from one goal to
+  to 100%). Add a fund any time: search by name via mfapi.in, enter units / invested,
+  assign it to a goal on the same screen. Move a % of a holding from one goal to
   another — both goals recalculate instantly (value, progress %, gap, finish date,
   SIP needed).
 - **Import CAS** — upload a CAMS / KFintech Detailed CAS PDF from mfcentral.com. It is
   parsed entirely in your browser (`@chikatina/casparser-js` + `pdfjs-dist`); the CAS
   password (usually your PAN) is used only for the parse and is never stored. Review
-  the parsed folios / schemes / units / transactions, then Replace or Merge. A failed
-  parse changes nothing.
+  the parsed folios / schemes / units / transactions and per-folio XIRR, then Replace
+  or Merge. A failed parse changes nothing.
+- **Retirement** — dedicated planner for the age-50 / ₹10.12 Cr goal: current pot,
+  progress, gap, SIP needed, 8% / 11% / 14% landing range and a year-by-year
+  projection to 2050.
+- **Expenses** — add expenses by date + category, monthly totals, category
+  breakdown with budget vs actual (set a monthly budget per category), last-6-months
+  totals, per-month expense list. Local only.
 - **Analysis** — rebalance drift vs the glide path and what to move; buckets (auto
   Equity / Debt / Gold plus your own, each with its own XIRR / gain and 1-day change);
   capital gains with FIFO lots, LTCG / STCG split and the ₹1.25L LTCG exemption;
@@ -33,7 +79,7 @@ server — everything is stored in `localStorage`.
 - **Daily NAV refresh** — latest NAV from mfapi.in (AMFI data, free, no key), with a
   Refresh NAV button and auto-refresh on load. MF NAV is published once a day by
   ~11pm IST, not intraday live.
-- **Backup** — export / import JSON, clear-all-data.
+- **Backup** — export / import JSON, reset to seed.
 
 ## Seeded data (snapshot — read this)
 
@@ -61,6 +107,8 @@ npm run preview    # serve the production build
 ## Deploy to Netlify
 
 The repo includes `netlify.toml` (`npm run build`, publish `dist/`, SPA fallback).
+Netlify is connected to the GitHub repo, so **every push to `main` redeploys
+automatically** — no manual deploy step.
 
 - **Netlify UI:** New site → Import from Git → pick this repo → build command
   `npm run build`, publish directory `dist` → Deploy.
@@ -81,7 +129,9 @@ from the browser at runtime.
 - **Projections:** 8% / 11% / 14% p.a. and a 10% finish-date assumption are
   illustrative, not predictions. Glide-path targets are a simple rule of thumb.
 - **XIRR:** live only with CAS transactions; until then the 29 Nov 2026 statement
-  XIRR (8.43%) is shown.
+  XIRR (8.43%) is shown, and per-goal / per-folio XIRR shows "needs CAS".
+- **Per-goal XIRR:** allocation-weighted from each holding's transactions — an
+  approximation, labelled as such in the app.
 
 ## Tech
 

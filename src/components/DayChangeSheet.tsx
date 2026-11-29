@@ -1,0 +1,215 @@
+/**
+ * Today's-change sheet — opened by tapping the header chip.
+ * Fund-wise detail: each fund's NAV, NAV date and its own 1-day change
+ * (₹ and %), plus the last refresh time and how many funds updated.
+ * The header chip only ever shows a COMPLETE total; when any priceable fund
+ * is missing history the sheet says so plainly and withholds the total.
+ */
+import { HeaderDayChange, signedInr, signedPct } from '../lib/dayChange'
+import { brokerDisplayName } from '../lib/broker'
+import { fmtDate, inr, inrPrecise, pct } from '../lib/format'
+import { haptics } from '../lib/haptics'
+
+function shortName(name: string): string {
+  return name.split(' — ')[0]
+}
+
+function direction(change: number): { symbol: string; color: string } {
+  if (change > 0) return { symbol: '▲', color: 'var(--green)' }
+  if (change < 0) return { symbol: '▼', color: 'var(--rose)' }
+  return { symbol: '—', color: 'var(--muted)' }
+}
+
+export default function DayChangeSheet({
+  open,
+  onClose,
+  dayChange,
+  lastNavRefresh,
+  onImportCas,
+}: {
+  open: boolean
+  onClose: () => void
+  dayChange: HeaderDayChange | null
+  lastNavRefresh: string | null
+  onImportCas: () => void
+}) {
+  if (!open) return null
+  const d = direction(dayChange?.totalChange ?? 0)
+  const refreshLabel = lastNavRefresh
+    ? new Date(lastNavRefresh).toLocaleString('en-IN', {
+        day: 'numeric',
+        month: 'short',
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+        timeZone: 'Asia/Kolkata',
+      })
+    : null
+  return (
+    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Today's change">
+      <button
+        className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
+        aria-label="Close today's change"
+        onClick={() => {
+          haptics.tap()
+          onClose()
+        }}
+      />
+      <div className="sheet-panel">
+        <div className="mb-3 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-bold" style={{ color: 'var(--text)' }}>
+              Today&rsquo;s change
+            </h2>
+            <p className="mt-0.5 text-sm" style={{ color: 'var(--muted)' }}>
+              Compared with the previous published NAV. NAV is published once a day by ~11pm IST —
+              this is not intraday live.
+            </p>
+          </div>
+          <button
+            onClick={() => {
+              haptics.tap()
+              onClose()
+            }}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-lg"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
+            aria-label="Close"
+          >
+            ✕
+          </button>
+        </div>
+
+        {dayChange == null ? (
+          <div className="rounded-2xl border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+            <p className="text-sm" style={{ color: 'var(--text-2)' }}>
+              No holdings with units yet — import your Detailed CAS or add a fund with units to see
+              today&rsquo;s change.
+            </p>
+            <button
+              onClick={() => {
+                haptics.primary()
+                onClose()
+                onImportCas()
+              }}
+              className="btn-primary mt-3 w-full"
+            >
+              Import CAS
+            </button>
+          </div>
+        ) : (
+          <>
+            {dayChange.complete ? (
+              <div className="rounded-2xl border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+                <p className="text-sm" style={{ color: 'var(--muted)' }}>
+                  Your funds are worth
+                </p>
+                <p className="mt-1 text-2xl font-bold" style={{ color: d.color }}>
+                  {d.symbol} {signedInr(dayChange.totalChange)} · {signedPct(dayChange.pct)} today
+                </p>
+                <p className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>
+                  vs yesterday&rsquo;s value of {inr(dayChange.yesterdayValue)}.
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+                <p className="text-sm" style={{ color: 'var(--text-2)' }}>
+                  Today&rsquo;s total is not shown — {dayChange.missing.length} fund
+                  {dayChange.missing.length === 1 ? '' : 's'} below {dayChange.missing.length === 1 ? 'is' : 'are'} missing
+                  NAV history, so a total would be incomplete. The funds that did update are listed below.
+                </p>
+              </div>
+            )}
+
+            <ul className="mt-3 space-y-2">
+              {dayChange.funds.map((f) => {
+                const fd = direction(f.change)
+                const broker = brokerDisplayName(f.holding.broker)
+                return (
+                  <li
+                    key={f.holding.id}
+                    className="flex items-start justify-between gap-3 rounded-2xl border px-4 py-3"
+                    style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                        {shortName(f.holding.name)}
+                      </p>
+                      <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                        NAV {inrPrecise(f.nav)} · {f.navDate ? fmtDate(f.navDate) : '—'}
+                        {broker ? ` · via ${broker}` : ''}
+                        {f.holding.folio ? ` · Folio ${f.holding.folio}` : ''}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-bold" style={{ color: fd.color }}>
+                        {fd.symbol} {signedInr(f.change)}
+                      </p>
+                      <p className="mt-0.5 text-xs font-semibold" style={{ color: fd.color }}>
+                        {signedPct(f.changePct)}
+                      </p>
+                    </div>
+                  </li>
+                )
+              })}
+              {dayChange.missing.map((h) => (
+                <li
+                  key={h.id}
+                  className="flex items-start justify-between gap-3 rounded-2xl border px-4 py-3"
+                  style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                      {shortName(h.name)}
+                    </p>
+                    <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                      NAV history unavailable — not counted in today&rsquo;s change.
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
+                    —
+                  </p>
+                </li>
+              ))}
+              {dayChange.excludedNoCode.map((h) => (
+                <li
+                  key={h.id}
+                  className="flex items-start justify-between gap-3 rounded-2xl border px-4 py-3"
+                  style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                      {shortName(h.name)}
+                    </p>
+                    <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                      No scheme code linked — NAV unavailable, not counted in today&rsquo;s change.
+                    </p>
+                  </div>
+                  <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
+                    —
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+
+        <p className="mt-4 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+          {refreshLabel
+            ? `Refreshed ${refreshLabel} · ${
+                dayChange ? `${dayChange.updatedCount}/${dayChange.pricedCount} funds updated` : 'no funds to update'
+              }.`
+            : 'NAV not refreshed yet — tap Refresh NAV on the Dashboard.'}
+          {dayChange && dayChange.excludedNoCode.length > 0
+            ? ` ${dayChange.excludedNoCode.length} fund${dayChange.excludedNoCode.length === 1 ? '' : 's'} without a scheme code ${dayChange.excludedNoCode.length === 1 ? 'is' : 'are'} excluded from the total.`
+            : ''}
+        </p>
+        {dayChange && dayChange.funds.length > 0 && (
+          <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+            Cross-check: the fund changes above add up to{' '}
+            {signedInr(dayChange.funds.reduce((s, f) => s + f.change, 0))} ({pct(dayChange.pct, 2)}).
+          </p>
+        )}
+      </div>
+    </div>
+  )
+}

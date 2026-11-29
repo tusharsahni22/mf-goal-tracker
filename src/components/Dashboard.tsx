@@ -1,5 +1,76 @@
-import type { Holding } from '../lib/types'
-import { fmtDate, inr, pct } from '../lib/format'
+import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
+import { fmtDate, inr, inrShort, pct } from '../lib/format'
+import { computeGoalStats } from '../lib/goals'
+import { finishDateISO, monthsToReach } from '../lib/analysis'
+import ActivityFeed from './ActivityFeed'
+import Explain from './Explain'
+import PortfolioCharts, { EngagementCards } from './PortfolioCharts'
+import { useNavHistories } from '../lib/useNavHistory'
+import { portfolioValueSeries } from '../lib/charts'
+import { useMemo } from 'react'
+
+/**
+ * Selected-goal card — the ONLY place the selected goal's amount lives
+ * (the header shows no value). Picked with the goal-selector chips above.
+ */
+function SelectedGoalCard({
+  goals,
+  holdings,
+  allocations,
+  selectedGoalId,
+}: {
+  goals: Goal[]
+  holdings: Holding[]
+  allocations: Allocations
+  selectedGoalId: string | null
+}) {
+  const stats = computeGoalStats(goals, holdings, allocations)
+  const sel = stats.find((s) => s.goal.id === selectedGoalId) ?? stats[0]
+  if (!sel) return null
+  const g = sel.goal
+  const finishMonths = sel.gap <= 0 ? 0 : monthsToReach(sel.current, g.targetAmount, g.monthlySip ?? 0)
+  const finish = sel.gap <= 0 ? null : finishDateISO(finishMonths)
+  return (
+    <div
+      className="rounded-3xl border p-5 shadow-sm"
+      style={{ background: 'var(--gradient-surface)', borderColor: 'var(--card-border)', boxShadow: 'var(--shadow-md)' }}
+    >
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+            Selected goal
+          </p>
+          <p className="mt-1 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{g.name}</p>
+        </div>
+        <p className="text-right text-sm" style={{ color: 'var(--text-secondary)' }}>
+          <span className="block text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
+            {inr(sel.current)}
+          </span>
+          of {inrShort(g.targetAmount)} · {pct(sel.progressPct)} done
+        </p>
+      </div>
+      <div className="mt-3 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+        <div
+          className="animate-bar h-full rounded-full"
+          style={{ width: `${Math.min(100, sel.progressPct)}%`, background: 'var(--gradient-brand)' }}
+        />
+      </div>
+      <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+        {sel.gap <= 0 ? (
+          <>Goal reached — well done.</>
+        ) : (
+          <>
+            {inr(sel.gap)} to go. At {inr(g.monthlySip ?? 0)}/month you finish around{' '}
+            <strong style={{ color: 'var(--text-primary)' }}>{finish ? fmtDate(finish) : '—'}</strong>
+            {sel.sipAt10 > (g.monthlySip ?? 0) && (
+              <> — or put in {inr(Math.ceil(sel.sipAt10))}/month to get there on time.</>
+            )}
+          </>
+        )}
+      </p>
+    </div>
+  )
+}
 
 function StatCard({
   label,
@@ -21,7 +92,7 @@ function StatCard({
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={`mt-2 text-2xl font-bold ${color}`}>{value}</p>
+      <p className={`mt-2 break-words text-xl font-bold sm:text-2xl ${color}`}>{value}</p>
       <p className="mt-1 text-xs text-slate-500">{sub}</p>
     </div>
   )
@@ -29,51 +100,184 @@ function StatCard({
 
 export default function Dashboard({
   holdings,
+  goals,
+  allocations,
+  selectedGoalId,
+  goalEvents,
+  checkIns,
   snapshotXirr,
   liveXirr,
+  lastNavRefresh,
+  navFailedFunds,
+  onImportCas,
+  onAddFund,
+  onCreateGoal,
+  onRefreshNav,
+  refreshing,
 }: {
   holdings: Holding[]
+  goals: Goal[]
+  allocations: Allocations
+  selectedGoalId: string | null
+  goalEvents: GoalEvent[]
+  checkIns: string[]
   snapshotXirr: number
   liveXirr: number | null
+  lastNavRefresh?: string | null
+  navFailedFunds?: string[]
+  onRefreshNav: () => void
+  refreshing: boolean
+  onImportCas: () => void
+  onAddFund: () => void
+  onCreateGoal: () => void
 }) {
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
   const current = holdings.reduce((s, h) => s + h.currentValue, 0)
   const gain = current - invested
   const gainPct = invested > 0 ? (gain / invested) * 100 : 0
   const withUnits = holdings.filter((h) => h.units != null).length
+  const isEmpty = holdings.length === 0
+  // All-time high for the milestones card — from the same cached NAV histories
+  // the charts use (no extra network cost).
+  const codes = useMemo(
+    () => holdings.filter((h) => h.units != null && h.units > 0 && h.schemeCode != null).map((h) => h.schemeCode as number),
+    [holdings],
+  )
+  const { data: hist } = useNavHistories(codes)
+  const allTimeHigh = useMemo(() => {
+    const series = portfolioValueSeries(holdings, hist)
+    return series.length > 0 ? Math.max(...series.map((p) => p.value)) : null
+  }, [holdings, hist])
 
   return (
     <div className="space-y-6">
+      {isEmpty && (
+        <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-8">
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full text-2xl" style={{ background: 'var(--accent-soft)', color: '#ef4444' }} aria-hidden>
+            ↑
+          </div>
+          <p className="text-lg font-bold text-slate-900">Start your tracker</p>
+          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-slate-500">
+            Upload your Detailed CAS or add a fund to start — nothing is pre-filled. Your holdings,
+            goals and returns will appear here once you add them.
+          </p>
+          <div className="mt-4">
+            <button onClick={onImportCas} className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white sm:w-auto">
+              Import CAS
+            </button>
+            <p className="mt-3 text-sm" style={{ color: 'var(--text-secondary)' }}>
+              or{' '}
+              <button onClick={onAddFund} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
+                add a fund manually
+              </button>
+              {' '}·{' '}
+              <button onClick={onCreateGoal} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
+                create a goal first
+              </button>
+            </p>
+          </div>
+        </div>
+      )}
+
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <StatCard label="Invested" value={inr(invested)} sub={`${holdings.length} holdings · snapshot 29 Nov 2026`} />
-        <StatCard label="Current value" value={inr(current)} sub="Snapshot value until units + live NAV are known" />
+        <StatCard
+          label="Invested"
+          value={inr(invested)}
+          sub={isEmpty ? 'No holdings yet' : `What you put in, across ${holdings.length} fund${holdings.length === 1 ? '' : 's'}`}
+        />
+        <StatCard
+          label="Current value"
+          value={inr(current)}
+          sub={isEmpty ? 'Add a fund or import a CAS' : `What it is worth today at the latest NAV (${withUnits} of ${holdings.length} have units)`}
+        />
         <StatCard
           label="Gain / loss"
-          value={`${gain >= 0 ? '+' : ''}${inr(gain)}`}
-          sub={`${pct(gainPct)} overall`}
+          value={isEmpty ? '—' : `${gain >= 0 ? '+' : ''}${inr(gain)}`}
+          sub={isEmpty ? 'Nothing to measure yet' : gain >= 0 ? `You are up ${pct(gainPct)} on what you put in` : `You are down ${pct(Math.abs(gainPct))} on what you put in`}
           accent={gain >= 0 ? 'green' : 'red'}
         />
         <StatCard
           label="XIRR"
-          value={liveXirr != null ? pct(liveXirr, 2) : `${pct(snapshotXirr, 2)}*`}
+          value={isEmpty ? '—' : liveXirr != null ? pct(liveXirr * 100, 2) : snapshotXirr > 0 ? `${pct(snapshotXirr, 2)}*` : '—'}
           sub={
             liveXirr != null
-              ? 'Calculated from your CAS transactions'
-              : '*29 Nov 2026 statement XIRR — upload a Detailed CAS for a live XIRR'
+              ? 'Your yearly return, from your actual investment dates'
+              : snapshotXirr > 0
+                ? '*Statement XIRR — upload a Detailed CAS for a live XIRR'
+                : 'Your yearly return — upload a Detailed CAS to calculate it'
           }
           accent="indigo"
         />
       </div>
 
+      <div className="flex flex-wrap gap-x-6">
+        <Explain label="What is XIRR?">
+          XIRR is your real yearly return — it looks at WHEN you put money in and took it out, not just
+          how much. If you invested early and the fund grew, your XIRR is higher than a simple gain %.
+          It needs your CAS transactions to calculate.
+        </Explain>
+        <Explain label="What is NAV?">
+          NAV is the price of one unit of a fund, set once a day (by ~11pm). Your holding&rsquo;s value is
+          your units × today&rsquo;s NAV. That&rsquo;s why values move once a day, not all day.
+        </Explain>
+      </div>
+
+      {/* Selected-goal amount card — the only place this number lives */}
+      {goals.length > 0 && (
+        <SelectedGoalCard goals={goals} holdings={holdings} allocations={allocations} selectedGoalId={selectedGoalId} />
+      )}
+
+      {/* Charts — value over time, allocation, goal rings, daily change */}
+      <PortfolioCharts holdings={holdings} goals={goals} allocations={allocations} />
+
+      {/* "What's happening" — plain-language activity feed, first screen on mobile */}
+      <ActivityFeed
+        holdings={holdings}
+        goals={goals}
+        allocations={allocations}
+        goalEvents={goalEvents}
+        lastNavRefresh={lastNavRefresh}
+        navFailedFunds={navFailedFunds}
+        liveXirr={liveXirr}
+        onImportCas={onImportCas}
+        onRefreshNav={onRefreshNav}
+        refreshing={refreshing}
+      />
+
+      {!isEmpty && (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 className="text-base font-semibold text-slate-900">Holdings</h2>
-          <p className="text-xs text-slate-500">
-            {withUnits} of {holdings.length} have units — NAV refresh can only revalue holdings with units.
-          </p>
+          <button onClick={onAddFund} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
+            + Add a fund
+          </button>
         </div>
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[640px] text-left text-sm">
+        <p className="mt-1 text-xs text-slate-500">
+          {withUnits} of {holdings.length} have units — NAV refresh can only revalue holdings with units.
+        </p>
+        {/* Mobile: stacked cards (no horizontal scroll) */}
+        <div className="mt-4 space-y-2 md:hidden">
+          {holdings.map((h) => {
+            const g = h.currentValue - h.invested
+            return (
+              <div key={h.id} className="rounded-xl border border-slate-200 p-3">
+                <p className="font-medium text-slate-900">{h.name}</p>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  {h.source === 'snapshot' ? `Snapshot · ${fmtDate(h.snapshotDate)}` : h.source === 'cas' ? 'From CAS' : 'Added manually'}
+                  {h.schemeCode ? ` · AMFI ${h.schemeCode}` : ' · NAV not linked'}
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
+                  <p className="text-xs text-slate-500">Invested</p><p className="text-right font-medium">{inr(h.invested)}</p>
+                  <p className="text-xs text-slate-500">Current</p><p className="text-right font-semibold">{inr(h.currentValue)}</p>
+                  <p className="text-xs text-slate-500">Gain</p><p className={`text-right font-medium ${g >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{g >= 0 ? '+' : ''}{inr(g)}</p>
+                  <p className="text-xs text-slate-500">Units / NAV</p><p className="text-right">{h.units != null ? h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}{h.nav != null ? ` · ₹${h.nav.toLocaleString('en-IN', { maximumFractionDigits: 4 })}` : ''}</p>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+        <div className="mt-4 hidden overflow-x-auto md:block">
+          <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                 <th className="py-2 pr-3 font-semibold">Fund</th>
@@ -122,12 +326,17 @@ export default function Dashboard({
           </table>
         </div>
       </div>
+      )}
 
-      <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
-        Snapshot values are from 29 Nov 2026. Upload a Detailed CAS (Import tab) to get real units and
-        transactions — then the NAV refresh revalues each holding every day and the XIRR becomes live.
-        This is a tracking tool, not investment advice. Past returns do not guarantee future returns.
-      </p>
+      <EngagementCards holdings={holdings} goals={goals} allocations={allocations} checkIns={checkIns} allTimeHigh={allTimeHigh} />
+
+      {!isEmpty && (
+        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
+          Upload a Detailed CAS (Import tab) to get real units and transactions — then the NAV refresh
+          revalues each holding every day and the XIRR becomes live. This is a tracking tool, not
+          investment advice. Past returns do not guarantee future returns.
+        </p>
+      )}
     </div>
   )
 }

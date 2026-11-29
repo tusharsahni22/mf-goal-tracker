@@ -1,15 +1,18 @@
 import { useState } from 'react'
 import type { Allocations, Goal, Holding } from '../lib/types'
-import { computeGoalStats } from '../lib/goals'
+import { computeGoalStats, goalXirr } from '../lib/goals'
+import GoalCharts from './GoalCharts'
+import Explain from './Explain'
 import { dayChangeForHolding, finishDateISO, glideEquityPct, monthsToReach, projectRange } from '../lib/analysis'
 import { fmtDate, inr, pct, uid } from '../lib/format'
+import { haptics } from '../lib/haptics'
 
 function ProgressBar({ value }: { value: number }) {
   const w = Math.min(100, Math.max(0, value))
   return (
     <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-200">
       <div
-        className={`h-full rounded-full ${w >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'}`}
+        className={`animate-bar h-full rounded-full ${w >= 100 ? 'bg-emerald-500' : 'bg-indigo-600'}`}
         style={{ width: `${w}%` }}
       />
     </div>
@@ -20,34 +23,43 @@ export default function GoalsTab({
   goals,
   holdings,
   allocations,
+  selectedGoalId,
   onUpdateGoals,
 }: {
   goals: Goal[]
   holdings: Holding[]
   allocations: Allocations
+  selectedGoalId: string | null
   onUpdateGoals: (goals: Goal[]) => void
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState<Goal | null>(null)
+  const [editError, setEditError] = useState('')
   const stats = computeGoalStats(goals, holdings, allocations)
 
   const startEdit = (g: Goal) => {
     setEditingId(g.id)
     setDraft({ ...g })
+    setEditError('')
   }
   const saveEdit = () => {
     if (!draft) return
-    if (!draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate) return
+    if (!draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate) {
+      setEditError('Fill in a name, a target amount above ₹0, and a target date.')
+      return
+    }
     onUpdateGoals(goals.map((g) => (g.id === draft.id ? draft : g)))
     setEditingId(null)
     setDraft(null)
+    setEditError('')
   }
   const addGoal = () => {
+    // Blank on purpose — every field is user-entered, nothing pre-filled.
     const g: Goal = {
       id: uid('goal'),
-      name: 'New goal',
-      targetAmount: 100000,
-      targetDate: '2030-12-31',
+      name: '',
+      targetAmount: 0,
+      targetDate: '',
       monthlySip: 0,
       note: '',
     }
@@ -59,20 +71,46 @@ export default function GoalsTab({
     onUpdateGoals(goals.filter((g) => g.id !== id))
   }
 
+  if (goals.length === 0) {
+    return (
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+          <p className="text-lg font-bold text-slate-900">No goals yet</p>
+          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-slate-500">
+            Create your first goal — name it, set the amount and target date, and add a monthly SIP.
+            Then link holdings to it from the Holdings tab, or import a CAS first.
+          </p>
+          <button
+            onClick={addGoal}
+            className="mt-4 w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white sm:w-auto"
+          >
+            + Create your first goal
+          </button>
+        </div>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm leading-relaxed text-indigo-900">
-        <strong>Marriage is funded by fresh money, not by these holdings.</strong> The v2 plan (29 Nov 2026)
-        puts all existing MF equity into Retirement, HDFC Liquid into Emergency and SBI Gold into Gold
-        Reserve. Marriage / Car / Child goals start at ₹0 here and are funded by the fresh ₹50,000/mo SIP
-        from Mar 2027 — their SIP-needed figures below are what that fresh money has to do. Every number on
-        this page recalculates instantly when you add a fund or move money between goals — no refresh needed.
+        Every number on this page recalculates instantly when you add a fund or move money between
+        goals — no refresh needed. Link holdings to goals on the Holdings tab.
       </div>
+      <Explain label="What is a glide path?">
+        A glide path is the plan to slowly move a goal&rsquo;s money from equity funds (which grow fast but
+        swing) into liquid funds (steady, safe) as the target date gets closer — so a market fall just
+        before you need the money hurts less. Each goal card shows its target equity % for where it is
+        on that path.
+      </Explain>
 
       <div className="flex justify-end">
         <button
-          onClick={addGoal}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+          onClick={() => {
+            haptics.primary()
+            addGoal()
+          }}
+          className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 sm:w-auto"
         >
           + Add goal
         </button>
@@ -94,6 +132,7 @@ export default function GoalsTab({
             }
           }
           const sip = g.monthlySip ?? 0
+          const x = goalXirr(g, holdings, allocations)
           const range = projectRange(s.current, sip, s.monthsLeft)
           const monthsToFinish = monthsToReach(s.current, g.targetAmount, sip, 0.1)
           const finish = monthsToFinish === 0 ? 'Already funded' : monthsToFinish === Infinity ? 'Never at this SIP' : fmtDate(finishDateISO(monthsToFinish) ?? '')
@@ -149,8 +188,15 @@ export default function GoalsTab({
                       className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                     />
                   </label>
+                  {editError && <p className="text-xs font-medium text-rose-600">{editError}</p>}
                   <div className="flex gap-2">
-                    <button onClick={saveEdit} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white">
+                    <button
+                      onClick={() => {
+                        haptics.success()
+                        saveEdit()
+                      }}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white"
+                    >
                       Save
                     </button>
                     <button
@@ -183,6 +229,7 @@ export default function GoalsTab({
                     <div><dt className="text-xs text-slate-500">Invested</dt><dd className="font-semibold">{inr(s.invested)}</dd></div>
                     <div><dt className="text-xs text-slate-500">1-day change</dt><dd className={`font-semibold ${dayChange >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{dayChangeKnown ? `${dayChange >= 0 ? '+' : ''}${inr(dayChange)}` : '— (needs NAV)'}</dd></div>
                     <div><dt className="text-xs text-slate-500">Blended return</dt><dd className={`font-semibold ${s.gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{pct(s.gainPct)} ({s.gain >= 0 ? '+' : ''}{inr(s.gain)})</dd></div>
+                    <div><dt className="text-xs text-slate-500">Per-goal XIRR</dt><dd className="font-semibold">{x != null ? pct(x * 100, 2) : '— needs CAS'}</dd></div>
                     <div><dt className="text-xs text-slate-500">Remaining gap</dt><dd className="font-semibold text-rose-600">{inr(s.gap)}</dd></div>
                     <div><dt className="text-xs text-slate-500">SIP needed / mo*</dt><dd className="font-semibold">{s.gap > 0 ? inr(s.sipAt10) : '—'}</dd></div>
                     <div><dt className="text-xs text-slate-500">Planned SIP / mo</dt><dd className="font-semibold">{sip > 0 ? inr(sip) : 'Not set'}</dd></div>
@@ -227,8 +274,16 @@ export default function GoalsTab({
       <p className="text-xs leading-relaxed text-slate-500">
         * SIP needed assumes a 10% p.a. return and equal monthly SIPs — illustrative only, not a guarantee.
         Projections use 8% / 11% / 14% p.a. on the current value plus the planned SIP; they are not
-        predictions. Progress % uses current value ÷ target amount.
+        predictions. Progress % uses current value ÷ target amount. Per-goal XIRR is allocation-weighted
+        from CAS transactions — it shows "— needs CAS" until a Detailed CAS is uploaded.
       </p>
+
+      {/* Per-goal visuals for the selected goal (picked with the chips above) */}
+      {(() => {
+        const sel = stats.find((s) => s.goal.id === selectedGoalId) ?? stats[0]
+        if (!sel) return null
+        return <GoalCharts goal={sel.goal} current={sel.current} />
+      })()}
     </div>
   )
 }

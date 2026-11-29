@@ -1,19 +1,30 @@
 import type { AppState } from './types'
-import { seedState } from './seed'
+import { emptyState } from './seed'
 
-const KEY = 'mf-goal-tracker-v1'
+// v2 storage key — v1 stored the 29 Nov 2026 seed as the default, which v2
+// removes. A fresh v2 install starts EMPTY; old v1 data is not carried over.
+const KEY = 'mf-goal-tracker-v2'
 
 export function loadState(): AppState {
   try {
     const raw = localStorage.getItem(KEY)
-    if (!raw) return seedState()
+    if (!raw) return emptyState()
     const parsed = JSON.parse(raw) as AppState
     if (parsed.version !== 1 || !Array.isArray(parsed.holdings) || !Array.isArray(parsed.goals)) {
-      return seedState()
+      return emptyState()
     }
+    // v2 additions — older saves (v1, pre-expense-tracker) get empty defaults.
+    if (!Array.isArray(parsed.expenses)) parsed.expenses = []
+    if (parsed.expenseBudgets == null || typeof parsed.expenseBudgets !== 'object') {
+      parsed.expenseBudgets = {}
+    }
+    if (!Array.isArray(parsed.buckets)) parsed.buckets = []
+    if (!Array.isArray(parsed.navFailedFunds)) parsed.navFailedFunds = []
+    if (!Array.isArray(parsed.goalEvents)) parsed.goalEvents = []
+    if (!Array.isArray(parsed.checkIns)) parsed.checkIns = []
     return parsed
   } catch {
-    return seedState()
+    return emptyState()
   }
 }
 
@@ -34,6 +45,15 @@ export function importJson(text: string): AppState {
   if (parsed.version !== 1 || !Array.isArray(parsed.holdings) || !Array.isArray(parsed.goals)) {
     throw new Error('That file is not a Goal Tracker backup (expected version 1).')
   }
+  // v2 additions — older saves get empty defaults.
+  if (!Array.isArray(parsed.expenses)) parsed.expenses = []
+  if (parsed.expenseBudgets == null || typeof parsed.expenseBudgets !== 'object') {
+    parsed.expenseBudgets = {}
+  }
+  if (!Array.isArray(parsed.buckets)) parsed.buckets = []
+  if (!Array.isArray(parsed.navFailedFunds)) parsed.navFailedFunds = []
+  if (!Array.isArray(parsed.goalEvents)) parsed.goalEvents = []
+  if (!Array.isArray(parsed.checkIns)) parsed.checkIns = []
   return parsed
 }
 

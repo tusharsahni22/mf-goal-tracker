@@ -16,6 +16,11 @@ export function inrShort(n: number): string {
   return inr(n)
 }
 
+/**
+ * Format a PERCENT value (0–100 scale) with a % sign. xirr() returns a decimal
+ * (0.2077 = 20.77%), so XIRR call sites must pass `x * 100` — passing the raw
+ * decimal shows "0.2%" instead of "20.8%" (bug fixed 30 Nov 2026).
+ */
 export function pct(n: number, digits = 1): string {
   return `${n.toFixed(digits)}%`
 }

@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Allocations, Goal, Holding } from '../lib/types'
 import { allocationTotalForHolding } from '../lib/goals'
-import { inr, uid } from '../lib/format'
+import { fmtDate, inr, uid } from '../lib/format'
 import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
+import { holdingTaxSplit } from '../lib/tax'
+import { haptics } from '../lib/haptics'
+import { brokerDisplayName } from '../lib/broker'
+import HoldingChart from './HoldingChart'
 
 export default function HoldingsTab({
   holdings,
@@ -11,6 +15,9 @@ export default function HoldingsTab({
   onUpdateAllocations,
   onUpdateHoldings,
   onAddHolding,
+  onPreviewTax,
+  forceAdd,
+  onForceAddConsumed,
 }: {
   holdings: Holding[]
   goals: Goal[]
@@ -18,8 +25,12 @@ export default function HoldingsTab({
   onUpdateAllocations: (a: Allocations) => void
   onUpdateHoldings: (h: Holding[]) => void
   onAddHolding: (h: Holding) => void
+  onPreviewTax?: (holdingId: string) => void
+  forceAdd?: boolean
+  onForceAddConsumed?: () => void
 }) {
-  const [showAdd, setShowAdd] = useState(false)
+  // First run (no holdings): show the add form straight away.
+  const [showAdd, setShowAdd] = useState(holdings.length === 0)
   const [query, setQuery] = useState('')
   const [results, setResults] = useState<SchemeSearchResult[]>([])
   const [searching, setSearching] = useState(false)
@@ -32,6 +43,15 @@ export default function HoldingsTab({
   const [linkResults, setLinkResults] = useState<SchemeSearchResult[]>([])
   const [assignGoal, setAssignGoal] = useState('goal-retirement')
   const [move, setMove] = useState<Record<string, { from: string; to: string; pct: string }>>({})
+  const [expandedChart, setExpandedChart] = useState<string | null>(null)
+
+  // "Add a fund" from the Dashboard opens this form straight away.
+  useEffect(() => {
+    if (forceAdd) {
+      setShowAdd(true)
+      onForceAddConsumed?.()
+    }
+  }, [forceAdd, onForceAddConsumed])
 
   const doMove = (holdingId: string) => {
     const m = move[holdingId]
@@ -98,15 +118,22 @@ export default function HoldingsTab({
     setInvested('')
     setResults([])
     setQuery('')
+    haptics.success()
   }
 
   return (
     <div className="space-y-6">
+      {holdings.length === 0 && (
+        <p className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm leading-relaxed text-indigo-900">
+          No holdings yet. Add your first fund below, or import a Detailed CAS on the Upload tab —
+          your holdings will appear here, ready to link to goals.
+        </p>
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-slate-900">Holdings &amp; goal linking</h2>
         <button
           onClick={() => setShowAdd((v) => !v)}
-          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700"
+          className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 sm:w-auto"
         >
           + Add holding manually
         </button>
@@ -217,8 +244,24 @@ export default function HoldingsTab({
                     {h.schemeCode ? ` · AMFI ${h.schemeCode}` : ' · NAV not linked'}
                     {h.nav != null && h.navDate ? ` · NAV ₹${h.nav} (${h.navDate})` : ''}
                   </p>
+                  {(() => {
+                    const via = brokerDisplayName(h.broker)
+                    const bits = [via ? `via ${via}` : null, h.folio ? `Folio ${h.folio}` : null].filter(Boolean)
+                    return bits.length > 0 ? (
+                      <p className="mt-0.5 text-xs font-medium text-slate-500">{bits.join(' · ')}</p>
+                    ) : null
+                  })()}
                 </div>
                 <div className="flex gap-2">
+                  {h.schemeCode && (
+                    <button
+                      onClick={() => setExpandedChart(expandedChart === h.id ? null : h.id)}
+                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      aria-expanded={expandedChart === h.id}
+                    >
+                      {expandedChart === h.id ? 'Hide NAV chart' : 'NAV chart'}
+                    </button>
+                  )}
                   {!h.schemeCode && (
                     <button
                       onClick={() => { setLinkingId(isLinking ? null : h.id); setLinkResults([]); setLinkQuery('') }}
@@ -238,6 +281,50 @@ export default function HoldingsTab({
                   </button>
                 </div>
               </div>
+
+              {expandedChart === h.id && <HoldingChart holding={h} />}
+
+              {/* Tax if you sell today — from CAS purchase dates (FIFO). Estimate, not tax advice. */}
+              {(() => {
+                const tax = holdingTaxSplit(h)
+                if (!tax.hasTransactions) {
+                  return (
+                    <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-500">
+                      Tax if you sell: upload your CAS to see your exact tax — without purchase dates we
+                      can&rsquo;t split your gain into short-term and long-term.
+                    </p>
+                  )
+                }
+                return (
+                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
+                    <p>
+                      <strong className="text-slate-900">Tax if you sell all {tax.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units today</strong>
+                      {' '}({inr(tax.currentValue)}): gain {inr(tax.totalGain)} —{' '}
+                      {tax.type === 'debt' ? (
+                        <>all taxed at your slab rate (debt funds have no long-term benefit for units bought after Apr 2023). Set your slab in Redeem preview to see the amount.</>
+                      ) : (
+                        <>
+                          {inr(Math.max(0, tax.stcgGain))} short-term (held under 12 months, taxed at 20%) +{' '}
+                          {inr(Math.max(0, tax.ltcgGain))} long-term (held over 12 months, taxed at 12.5% after the ₹1.25L yearly exemption).{' '}
+                          Estimated tax about <strong className="text-slate-900">{inr(tax.totalTax)}</strong> — you keep about{' '}
+                          <strong className="text-slate-900">{inr(tax.netAfterTax)}</strong>.
+                        </>
+                      )}
+                      {tax.oldestLotDate && (
+                        <span className="text-slate-500"> Oldest units bought {fmtDate(tax.oldestLotDate)}.</span>
+                      )}
+                    </p>
+                    {onPreviewTax && (
+                      <button
+                        onClick={() => onPreviewTax(h.id)}
+                        className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                      >
+                        Preview a redemption
+                      </button>
+                    )}
+                  </div>
+                )
+              })()}
 
               {isLinking && (
                 <div className="mt-3 rounded-xl bg-slate-50 p-3">

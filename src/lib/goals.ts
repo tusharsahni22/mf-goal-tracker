@@ -1,5 +1,6 @@
-import type { Allocations, Goal, Holding } from './types'
+import type { Allocations, Goal, Holding, Tx } from './types'
 import { monthsUntil, sipNeeded } from './format'
+import { xirr } from './xirr'
 
 export interface GoalStats {
   goal: Goal
@@ -51,6 +52,30 @@ export function computeGoalStats(
       holdingCount,
     }
   })
+}
+
+/**
+ * Per-goal XIRR: every holding's CAS transactions scaled by the % allocated to
+ * this goal, with the goal's current value as the final flow. Allocation-weighted,
+ * so it is an approximation — and null (needs CAS) when no transactions exist.
+ */
+export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocations): number | null {
+  const txns: Tx[] = []
+  let current = 0
+  for (const h of holdings) {
+    const p = allocations[h.id]?.[goal.id] ?? 0
+    if (p <= 0) continue
+    current += (h.currentValue * p) / 100
+    for (const t of h.transactions ?? []) {
+      txns.push({
+        ...t,
+        amount: (t.amount * p) / 100,
+        units: t.units != null ? (t.units * p) / 100 : t.units,
+      })
+    }
+  }
+  if (txns.length === 0) return null
+  return xirr(txns, current, new Date().toISOString().slice(0, 10))
 }
 
 export function allocationTotalForHolding(

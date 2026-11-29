@@ -132,5 +132,26 @@ export function seedState(): AppState {
     snapshotXirr: SNAPSHOT_XIRR,
     lastNavRefresh: null,
     navError: null,
+    expenses: [],
+    expenseBudgets: {},
+  }
+}
+
+/**
+ * v2 default: EMPTY. Every user starts from scratch — no pre-filled holdings,
+ * goals, amounts or allocations. The 29 Nov 2026 seed above is kept ONLY as
+ * an opt-in demo (Backup tab → "Load demo data"), clearly labelled as such.
+ */
+export function emptyState(): AppState {
+  return {
+    version: 1,
+    holdings: [],
+    goals: [],
+    allocations: {},
+    snapshotXirr: 0,
+    lastNavRefresh: null,
+    navError: null,
+    expenses: [],
+    expenseBudgets: {},
   }
 }

@@ -1,0 +1,183 @@
+import type { Holding } from './types'
+import type { NavPoint } from './nav'
+
+export interface SeriesPoint {
+  x: number // ms epoch for dates, or a plain number (e.g. month index)
+  y: number
+}
+
+export interface ValuePoint {
+  date: string // YYYY-MM-DD
+  value: number
+  /** Cumulative invested from CAS transactions; null when no transactions exist. */
+  invested: number | null
+}
+
+/** NAV on (or just before) a date, from a history sorted oldest-first. */
+function navOnOrBefore(history: NavPoint[], date: string): number | null {
+  let nav: number | null = null
+  for (const p of history) {
+    if (p.date <= date) nav = p.nav
+    else break
+  }
+  return nav
+}
+
+/**
+ * Portfolio value over time: units × NAV per holding, summed per date.
+ * Invested = cumulative CAS cash flows (buys positive, redemptions negative);
+ * null when the portfolio has no transactions at all.
+ */
+export function portfolioValueSeries(
+  holdings: Holding[],
+  histories: Record<number, NavPoint[]>,
+): ValuePoint[] {
+  const withUnits = holdings.filter((h) => h.units != null && h.units > 0 && h.schemeCode != null)
+  if (withUnits.length === 0) return []
+  const dates = new Set<string>()
+  for (const h of withUnits) {
+    for (const p of histories[h.schemeCode as number] ?? []) dates.add(p.date)
+  }
+  const sorted = [...dates].sort()
+  const hasTxns = holdings.some((h) => (h.transactions ?? []).length > 0)
+  return sorted.map((date) => {
+    let value = 0
+    for (const h of withUnits) {
+      const nav = navOnOrBefore(histories[h.schemeCode as number] ?? [], date)
+      if (nav != null) value += (h.units as number) * nav
+    }
+    let invested: number | null = null
+    if (hasTxns) {
+      invested = 0
+      for (const h of holdings) {
+        for (const t of h.transactions ?? []) {
+          if (t.date <= date) invested += t.amount
+        }
+      }
+    }
+    return { date, value, invested }
+  })
+}
+
+/** Daily portfolio change (₹) from NAV moves, last N days. */
+export function dailyChangeSeries(
+  holdings: Holding[],
+  histories: Record<number, NavPoint[]>,
+  days = 30,
+): { date: string; change: number }[] {
+  const withUnits = holdings.filter((h) => h.units != null && h.units > 0 && h.schemeCode != null)
+  if (withUnits.length === 0) return []
+  const out: { date: string; change: number }[] = []
+  for (const h of withUnits) {
+    const hist = histories[h.schemeCode as number] ?? []
+    for (let i = 1; i < hist.length; i++) {
+      const d = hist[i].date
+      const change = (h.units as number) * (hist[i].nav - hist[i - 1].nav)
+      const row = out.find((r) => r.date === d)
+      if (row) row.change += change
+      else out.push({ date: d, change })
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date)).slice(-days)
+}
+
+/** Per-month: net money in (SIPs/buys minus redemptions) vs growth from NAV moves. */
+export function monthlyFlowSeries(
+  holdings: Holding[],
+  histories: Record<number, NavPoint[]>,
+  months = 12,
+): { month: string; invested: number; growth: number }[] {
+  const series = portfolioValueSeries(holdings, histories)
+  if (series.length === 0) return []
+  const hasTxns = holdings.some((h) => (h.transactions ?? []).length > 0)
+  if (!hasTxns) return []
+  const byMonth = new Map<string, { invested: number; growth: number }>()
+  const monthsList: string[] = []
+  for (let i = 0; i < months; i++) {
+    const d = new Date()
+    d.setDate(1)
+    d.setMonth(d.getMonth() - (months - 1 - i))
+    const m = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+    monthsList.push(m)
+    byMonth.set(m, { invested: 0, growth: 0 })
+  }
+  // Flows per month from transactions.
+  for (const h of holdings) {
+    for (const t of h.transactions ?? []) {
+      const m = t.date.slice(0, 7)
+      const row = byMonth.get(m)
+      if (row) row.invested += t.amount
+    }
+  }
+  // Growth per month = value change minus flows (value at month-end boundaries).
+  const valueAt = (date: string): number => {
+    let v = 0
+    for (const p of series) {
+      if (p.date <= date) v = p.value
+      else break
+    }
+    return v
+  }
+  for (const m of monthsList) {
+    const [y, mo] = m.split('-').map(Number)
+    const start = new Date(y, mo - 1, 1)
+    const end = new Date(y, mo, 0) // last day of the month
+    const prevEnd = new Date(y, mo - 1, 0)
+    const startDate = start.toISOString().slice(0, 10)
+    const endDate = end.toISOString().slice(0, 10)
+    const prevDate = prevEnd.toISOString().slice(0, 10)
+    const row = byMonth.get(m)!
+    const vStart = valueAt(prevDate)
+    const vEnd = valueAt(endDate)
+    // Value at month start is the previous month-end value; growth excludes flows.
+    void startDate
+    row.growth = vEnd - vStart - row.invested
+  }
+  return monthsList.map((m) => ({ month: m, ...byMonth.get(m)! }))
+}
+
+/** Normalise a series to 100 at its first point (for benchmark comparison). */
+export function normalizeTo100(points: SeriesPoint[]): SeriesPoint[] {
+  if (points.length === 0 || points[0].y === 0) return points
+  const base = points[0].y
+  return points.map((p) => ({ x: p.x, y: (p.y / base) * 100 }))
+}
+
+/** Rolling return (%) over a window, from a value series. */
+export function rollingReturns(points: SeriesPoint[], windowDays = 365): SeriesPoint[] {
+  const out: SeriesPoint[] = []
+  const ms = windowDays * 24 * 3600 * 1000
+  for (let i = 0; i < points.length; i++) {
+    const past = points.find((p) => p.x <= points[i].x - ms)
+    const anchor = points.filter((p) => p.x <= points[i].x - ms).pop() ?? past
+    if (anchor && anchor.y > 0) out.push({ x: points[i].x, y: ((points[i].y - anchor.y) / anchor.y) * 100 })
+  }
+  return out
+}
+
+/** Drawdown (%) from the running peak, from a value series. */
+export function drawdownSeries(points: SeriesPoint[]): SeriesPoint[] {
+  let peak = -Infinity
+  return points.map((p) => {
+    peak = Math.max(peak, p.y)
+    return { x: p.x, y: peak > 0 ? ((p.y - peak) / peak) * 100 : 0 }
+  })
+}
+
+/** Categorical palette for funds/goals — fixed hexes, readable in both themes. */
+export const CHART_COLORS = [
+  '#e5392b',
+  '#3b82f6',
+  '#22c55e',
+  '#f59e0b',
+  '#8b5cf6',
+  '#ec4899',
+  '#14b8a6',
+  '#f97316',
+  '#64748b',
+  '#a855f7',
+]
+
+export function toMs(date: string): number {
+  return new Date(date + 'T00:00:00').getTime()
+}
