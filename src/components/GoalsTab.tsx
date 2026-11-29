@@ -242,6 +242,36 @@ export default function GoalsTab({
 
                   <div className="mt-4 rounded-xl bg-slate-50 p-3">
                     <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      Funds feeding this goal
+                    </p>
+                    {(() => {
+                      const feeders = holdings
+                        .map((h) => ({ h, p: allocations[h.id]?.[g.id] ?? 0 }))
+                        .filter(({ p }) => p > 0)
+                      if (feeders.length === 0) {
+                        return (
+                          <p className="mt-1 text-sm text-slate-500">
+                            No funds linked to this goal yet — link holdings on the Holdings tab.
+                          </p>
+                        )
+                      }
+                      return (
+                        <ul className="mt-2 space-y-1">
+                          {feeders.map(({ h, p }) => (
+                            <li key={h.id} className="flex items-start justify-between gap-2 text-sm">
+                              <span className="min-w-0 flex-1 leading-snug text-slate-700">{h.name}</span>
+                              <span className="shrink-0 font-semibold text-slate-900">
+                                {p}% · {inr((h.currentValue * p) / 100)}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      )
+                    })()}
+                  </div>
+
+                  <div className="mt-4 rounded-xl bg-slate-50 p-3">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                       Where it lands by {fmtDate(g.targetDate)} — at {sip > 0 ? `${inr(sip)}/mo SIP` : 'no SIP'}
                     </p>
                     <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
