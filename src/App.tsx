@@ -148,9 +148,9 @@ export default function App() {
     })
   }
 
-  const refreshNav = async (holdings: Holding[]) => {
+  const refreshNav = async (holdings: Holding[], quiet = false) => {
     setRefreshing(true)
-    setNotice('')
+    if (!quiet) setNotice('')
     const errors: string[] = []
     const failedFunds: string[] = []
     const updated = await Promise.all(
@@ -182,11 +182,13 @@ export default function App() {
       navFailedFunds: failedFunds,
       checkIns,
     })
-    setNotice(
-      errors.length > 0
-        ? `NAV refreshed with ${errors.length} error(s) — see below.`
-        : 'NAV refreshed from mfapi.in (AMFI data).',
-    )
+    if (!quiet) {
+      setNotice(
+        errors.length > 0
+          ? `NAV refreshed with ${errors.length} error(s) — see below.`
+          : 'NAV refreshed from mfapi.in (AMFI data).',
+      )
+    }
     setRefreshing(false)
   }
 
@@ -264,6 +266,10 @@ export default function App() {
       true,
     )
     setTab('holdings')
+    // Fresh NAVs right after import (quiet — keeps the import notice + Undo).
+    // This is what gives every holding its previous-day NAV, so the header
+    // chip can show today's change without an extra tap.
+    void refreshNav(holdings, true)
   }
 
   const setGoals = (goals: Goal[]) => {
@@ -384,7 +390,7 @@ export default function App() {
               ) : (
                 <>
                   NAV ·{' '}
-                  {state.lastNavRefresh
+                  {headerDayChange != null && state.lastNavRefresh
                     ? new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
                     : 'pending'}
                 </>
@@ -654,7 +660,7 @@ export default function App() {
         open={chipSheetOpen}
         onClose={() => setChipSheetOpen(false)}
         dayChange={headerDayChange}
-        lastNavRefresh={state.lastNavRefresh}
+        lastNavRefresh={state.lastNavRefresh ?? null}
         onImportCas={() => goTab('cas')}
       />
     </div>
