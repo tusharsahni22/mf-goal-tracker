@@ -171,7 +171,7 @@ export default function PortfolioCharts({
     return Object.entries(sums)
       .filter(([, v]) => v > 0)
       .map(([k, v]) => ({ label: labels[k], value: v, color: colors[k] }))
-  }, [donutMode, holdings, goalStats])
+  }, [donutMode, holdings, goalStats, combineFunds, allocations, goals])
 
   const dayChanges = useMemo(() => dailyChangeSeries(holdings, hist, 30), [holdings, hist])
 

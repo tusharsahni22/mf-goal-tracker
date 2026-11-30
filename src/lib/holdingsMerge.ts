@@ -1,14 +1,16 @@
 import type { Allocations, Goal, Holding } from './types'
 
 /**
- * Normalize a fund name so Demat and Non-Demat folios of the same scheme match:
- * strips "(Non Demat)", "(Demat)", punctuation differences, and extra spaces.
+ * Normalize a fund name so Demat and Non-Demat folios of the same scheme match
+ * immediately — even if one folio has a schemeCode and another does not yet.
  */
 export function normalizeFundKey(h: Holding): string {
-  if (h.schemeCode != null) return `code:${h.schemeCode}`
   const cleaned = h.name
     .replace(/\(\s*(non[\s-]*)?demat\s*\)/gi, '')
+    .replace(/([a-zA-Z])(\d)/g, '$1 $2')
+    .replace(/(\d)([a-zA-Z])/g, '$1 $2')
     .replace(/[-–—]+/g, ' ')
+    .replace(/\boption\b/gi, '')
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase()

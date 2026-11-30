@@ -298,6 +298,9 @@ export function DonutChart({
   valueFmt: (n: number) => string
 }) {
   const [sel, setSel] = useState<number | null>(null)
+  useEffect(() => {
+    setSel(null)
+  }, [segments.length])
   const total = segments.reduce((s, x) => s + x.value, 0)
   const R = 80
   const C = 2 * Math.PI * R

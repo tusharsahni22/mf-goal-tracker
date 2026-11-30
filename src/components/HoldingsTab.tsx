@@ -21,6 +21,7 @@ export default function HoldingsTab({
   allocations,
   onUpdateAllocations,
   onUpdateHoldings,
+  onCombineHoldings,
   onAddHolding,
   onPreviewTax,
   forceAdd,
@@ -33,6 +34,7 @@ export default function HoldingsTab({
   allocations: Allocations
   onUpdateAllocations: (a: Allocations) => void
   onUpdateHoldings: (h: Holding[]) => void
+  onCombineHoldings?: (h: Holding[], a: Allocations) => void
   onAddHolding: (h: Holding) => void
   onPreviewTax?: (holdingId: string) => void
   forceAdd?: boolean
@@ -226,8 +228,12 @@ export default function HoldingsTab({
               onClick={() => {
                 if (!window.confirm('Combine duplicate folios (Demat + Non-Demat) of the same fund into one summed holding?')) return
                 const merged = combineSameHoldings(holdings, allocations, goals)
-                onUpdateHoldings(merged.holdings)
-                onUpdateAllocations(merged.allocations)
+                if (onCombineHoldings) {
+                  onCombineHoldings(merged.holdings, merged.allocations)
+                } else {
+                  onUpdateHoldings(merged.holdings)
+                  onUpdateAllocations(merged.allocations)
+                }
                 haptics.success()
               }}
               className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"

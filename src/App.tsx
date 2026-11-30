@@ -765,6 +765,11 @@ export default function App() {
             allocations={state.allocations}
             onUpdateAllocations={handleUpdateAllocations}
             onUpdateHoldings={(h) => update({ holdings: h })}
+            onCombineHoldings={(nextHoldings, nextAllocations) => {
+              snapshot()
+              update({ holdings: nextHoldings, allocations: nextAllocations })
+              showNotice(`Combined duplicate folios — now ${nextHoldings.length} holdings.`, true)
+            }}
             onAddHolding={handleAddHolding}
             forceAdd={holdingsForceAdd}
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
