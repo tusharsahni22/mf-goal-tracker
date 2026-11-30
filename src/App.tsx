@@ -374,11 +374,30 @@ export default function App() {
     if (mode === 'replace') {
       holdings = incoming
     } else {
-      const existingNames = new Set(state.holdings.map((h) => h.name.toLowerCase()))
-      const fresh = incoming.filter((h) => !existingNames.has(h.name.toLowerCase()))
+      const mergeKey = (h: Holding) =>
+        h.folio
+          ? `${h.folio.trim().toLowerCase()}::${(h.isin || h.name).trim().toLowerCase()}`
+          : h.name.trim().toLowerCase()
+      const incomingByKey = new Map<string, Holding>()
+      for (const x of incoming) incomingByKey.set(mergeKey(x), x)
+      const existingKeys = new Set(state.holdings.map(mergeKey))
+      const fresh = incoming.filter((h) => !existingKeys.has(mergeKey(h)))
       const updated = state.holdings.map((h) => {
-        const match = incoming.find((x) => x.name.toLowerCase() === h.name.toLowerCase())
-        return match ? { ...h, units: match.units, transactions: match.transactions, nav: match.nav ?? h.nav, navDate: match.navDate ?? h.navDate, currentValue: match.currentValue ?? h.currentValue } : h
+        const match = incomingByKey.get(mergeKey(h))
+        return match
+          ? {
+              ...h,
+              folio: match.folio ?? h.folio,
+              isin: match.isin ?? h.isin,
+              schemeCode: match.schemeCode ?? h.schemeCode,
+              units: match.units,
+              invested: match.invested,
+              transactions: match.transactions,
+              nav: match.nav ?? h.nav,
+              navDate: match.navDate ?? h.navDate,
+              currentValue: match.currentValue ?? h.currentValue,
+            }
+          : h
       })
       holdings = [...updated, ...fresh]
     }
@@ -638,9 +657,21 @@ export default function App() {
                     <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
                     <button
                       type="button"
-                      onClick={() => {
+                      onClick={async () => {
                         setUserMenuOpen(false)
-                        void logout()
+                        cloudHydratedRef.current = false
+                        if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
+                        clearState()
+                        try {
+                          localStorage.removeItem('mf-goal-tracker-selected-goal')
+                          localStorage.removeItem('mf-goal-tracker-pre-combine')
+                        } catch {
+                          // ignore
+                        }
+                        setSelectedGoalId(null)
+                        setState(emptyState())
+                        await logout()
+                        setNotice('Signed out — local data cleared.')
                       }}
                       className="header-popover-btn w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:opacity-80"
                       style={{ background: 'var(--rose-soft)', color: 'var(--rose)' }}
