@@ -241,27 +241,35 @@ header.glass-bar .gt-logo-mark {
   color: #ffffff !important;
 }
 
-/* Floating glass pill bottom dock */
+/* Floating glass pill bottom dock with circular FAB cutout */
 nav.bottom-nav {
-  -webkit-backdrop-filter: blur(18px) saturate(1.4);
-  backdrop-filter: blur(18px) saturate(1.4);
-  border-radius: 9999px !important;
+  background: transparent !important;
+  border: 0 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   box-shadow: none !important;
 }
 nav.bottom-nav::before,
 nav.bottom-nav::after {
   display: none !important;
 }
-:root[data-theme='light'] nav.bottom-nav {
-  background: rgba(255, 255, 255, 0.85) !important;
-  border: 1px solid rgba(25, 25, 25, 0.1) !important;
+nav.bottom-nav .bottom-nav-bg {
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border-radius: 9999px !important;
+}
+:root[data-theme='light'] nav.bottom-nav .bottom-nav-bg {
+  background: rgba(255, 255, 255, 0.92) !important;
+  border: 1px solid rgba(25, 25, 25, 0.14) !important;
+  box-shadow: 0 10px 30px rgba(25, 25, 25, 0.14) !important;
 }
 :root[data-theme='light'] nav.bottom-nav button {
   color: #191919 !important;
 }
-:root[data-theme='dark'] nav.bottom-nav {
-  background: rgba(0, 0, 0, 0.8) !important;
-  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+:root[data-theme='dark'] nav.bottom-nav .bottom-nav-bg {
+  background: rgba(12, 13, 17, 0.84) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45) !important;
 }
 :root[data-theme='dark'] nav.bottom-nav button {
   color: #ffffff !important;

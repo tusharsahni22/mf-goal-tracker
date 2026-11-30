@@ -61,7 +61,7 @@ export default function DayChangeSheet({
       })
     : null
   return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Today's change">
+    <div className="fixed inset-0 z-[35] md:z-50" role="dialog" aria-modal="true" aria-label="Today's change">
       <button
         className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
         aria-label="Close today's change"
@@ -71,28 +71,31 @@ export default function DayChangeSheet({
         }}
       />
       <div className="sheet-panel">
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold" style={{ color: 'var(--text)' }}>
-              Today&rsquo;s change
-            </h2>
-            <p className="mt-0.5 text-sm" style={{ color: 'var(--muted)' }}>
-              Compared with the previous published NAV. NAV is published once a day by ~11pm IST —
-              this is not intraday live.
-            </p>
+        <div className="shrink-0 border-b px-4 pt-2.5 pb-3 sm:px-5 sm:pt-4" style={{ borderColor: 'var(--border)' }}>
+          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full sm:hidden" style={{ background: 'var(--border-strong)' }} aria-hidden />
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h2 className="text-base font-bold sm:text-lg" style={{ color: 'var(--text)' }}>
+                Today&rsquo;s change
+              </h2>
+              <p className="mt-0.5 text-xs leading-snug sm:text-sm" style={{ color: 'var(--muted)' }}>
+                vs previous published NAV (~11pm IST, not intraday live).
+              </p>
+            </div>
+            <button
+              onClick={() => {
+                haptics.tap()
+                onClose()
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm sm:h-9 sm:w-9"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
+              aria-label="Close"
+            >
+              ✕
+            </button>
           </div>
-          <button
-            onClick={() => {
-              haptics.tap()
-              onClose()
-            }}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border text-lg"
-            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
-            aria-label="Close"
-          >
-            ✕
-          </button>
         </div>
+        <div className="sheet-body px-4 py-3 pb-8 sm:px-5 sm:pb-5">
 
         {dayChange == null ? (
           <div className="rounded-2xl border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
@@ -245,6 +248,7 @@ export default function DayChangeSheet({
             {signedInr(dayChange.funds.reduce((s, f) => s + f.change, 0))} ({pct(dayChange.pct, 2)}).
           </p>
         )}
+        </div>
       </div>
     </div>
   )

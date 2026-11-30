@@ -558,12 +558,37 @@ export default function App() {
           Goal card on the Dashboard/Goals tab. */}
       <header className="glass-bar sticky top-0 z-30 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
         <div className="flex w-full items-center justify-between gap-2">
-          <button onClick={() => goTab('dashboard')} className="flex min-w-0 shrink-0 items-center gap-2 text-left" aria-label="Goal Tracker — home">
-            <span className="gt-logo-mark flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: '#d52b1e', boxShadow: 'var(--shadow-glow)' }}>
+          <button onClick={() => goTab('dashboard')} className="flex min-w-0 shrink-0 items-center gap-2.5 text-left" aria-label="Goal Tracker — home">
+            <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: '#d52b1e', boxShadow: 'var(--shadow-glow)' }}>
               GT
             </span>
+            <span className="shrink-0 leading-tight sm:hidden">
+              <span className="block whitespace-nowrap text-sm font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                {TABS.find((t) => t.id === tab)?.label ?? 'Dashboard'}
+              </span>
+              <span className="flex items-center gap-1 whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                {user ? (
+                  <>
+                    <span
+                      className="header-popover-span inline-block h-1.5 w-1.5 rounded-full"
+                      style={{
+                        background:
+                          syncStatus === 'syncing'
+                            ? '#f59e0b'
+                            : syncStatus === 'error'
+                              ? '#ef4444'
+                              : '#10b981',
+                      }}
+                    />
+                    {syncStatus === 'syncing' ? 'Syncing…' : syncStatus === 'error' ? 'Sync error' : 'Synced'}
+                  </>
+                ) : (
+                  'Goal Tracker'
+                )}
+              </span>
+            </span>
             <span className="hidden shrink-0 leading-tight sm:block">
-              <span className="block whitespace-nowrap text-sm font-bold tracking-tight sm:text-base" style={{ color: 'var(--text-primary)' }}>
+              <span className="block whitespace-nowrap text-base font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                 Goal<span style={{ color: 'var(--primary)' }}> Tracker</span>
               </span>
               <span className="block whitespace-nowrap text-[11px]" style={{ color: 'var(--text-muted)' }}>Mutual Funds</span>
@@ -640,7 +665,7 @@ export default function App() {
                 handleRefreshNav()
               }}
               disabled={refreshing}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm font-bold md:hidden"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold md:hidden"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)' }}
               aria-label={refreshing ? 'Refreshing NAV' : 'Refresh NAV'}
               title={refreshing ? 'Refreshing NAV…' : 'Refresh NAV'}
@@ -652,7 +677,7 @@ export default function App() {
                 haptics.tap()
                 setHelpOpen(true)
               }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm"
+              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm`}
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label="Help & Glossary"
               title="Help & Glossary"
@@ -664,7 +689,7 @@ export default function App() {
                 haptics.tap()
                 setTheme(theme === 'dark' ? 'light' : 'dark')
               }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm sm:h-10 sm:w-10 sm:text-base"
+              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm sm:h-10 sm:w-10 sm:text-base`}
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -681,9 +706,10 @@ export default function App() {
                     haptics.tap()
                     setUserMenuOpen((v) => !v)
                   }}
-                  className="flex h-8 items-center gap-2 rounded-full border px-1.5 text-xs font-semibold sm:h-10 sm:px-2.5"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-full border p-0 text-xs font-semibold sm:h-10 sm:w-auto sm:gap-2 sm:px-2.5"
                   style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                   title={user.email ?? 'Account'}
+                  aria-label="Account menu"
                 >
                   {user.photoURL && !photoError ? (
                     <img
@@ -691,16 +717,27 @@ export default function App() {
                       alt={user.displayName || 'Profile'}
                       referrerPolicy="no-referrer"
                       onError={() => setPhotoError(true)}
-                      className="h-6 w-6 shrink-0 rounded-full object-cover"
+                      className="h-full w-full shrink-0 rounded-full object-cover sm:h-6 sm:w-6"
                     />
                   ) : (
                     <span
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                      className="flex h-full w-full shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white sm:h-6 sm:w-6"
                       style={{ background: 'var(--gradient-brand)' }}
                     >
                       {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
                     </span>
                   )}
+                  <span
+                    className="header-popover-span absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white sm:hidden"
+                    style={{
+                      background:
+                        syncStatus === 'syncing'
+                          ? '#f59e0b'
+                          : syncStatus === 'error'
+                            ? '#ef4444'
+                            : '#10b981',
+                    }}
+                  />
                   <span className="hidden sm:inline">
                     {syncStatus === 'syncing'
                       ? 'Syncing…'
@@ -711,7 +748,7 @@ export default function App() {
                 </button>
                 {userMenuOpen && (
                   <div
-                    className="absolute right-0 mt-2 w-60 rounded-2xl border p-3 shadow-xl z-40"
+                    className="absolute right-0 mt-2 w-64 rounded-2xl border p-3 shadow-xl z-40"
                     style={{
                       background: 'var(--bg-surface)',
                       borderColor: 'var(--border-strong)',
@@ -725,11 +762,11 @@ export default function App() {
                           alt={user.displayName || 'Profile'}
                           referrerPolicy="no-referrer"
                           onError={() => setPhotoError(true)}
-                          className="h-8 w-8 shrink-0 rounded-full object-cover"
+                          className="h-9 w-9 shrink-0 rounded-full object-cover"
                         />
                       ) : (
                         <span
-                          className="header-popover-span flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                          className="header-popover-span flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
                           style={{ background: 'var(--gradient-brand)' }}
                         >
                           {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
@@ -741,6 +778,44 @@ export default function App() {
                           {user.email}
                         </p>
                       </div>
+                    </div>
+                    <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
+                    <div className="space-y-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tap()
+                          setTheme(theme === 'dark' ? 'light' : 'dark')
+                        }}
+                        className="header-popover-btn flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-medium transition hover:opacity-80"
+                        style={{ background: 'var(--input-bg)', color: 'var(--text)' }}
+                      >
+                        <span className="header-popover-span flex items-center gap-2">
+                          <span className="header-popover-span">{theme === 'dark' ? '☀' : '☾'}</span>
+                          <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
+                        </span>
+                        <span className="header-popover-span text-[10px] font-semibold" style={{ color: 'var(--muted)' }}>
+                          Switch
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tap()
+                          setUserMenuOpen(false)
+                          setHelpOpen(true)
+                        }}
+                        className="header-popover-btn flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-medium transition hover:opacity-80"
+                        style={{ background: 'var(--input-bg)', color: 'var(--text)' }}
+                      >
+                        <span className="header-popover-span flex items-center gap-2">
+                          <span className="header-popover-span font-bold">?</span>
+                          <span>Help &amp; Glossary</span>
+                        </span>
+                        <span className="header-popover-span text-[10px]" style={{ color: 'var(--muted)' }}>
+                          →
+                        </span>
+                      </button>
                     </div>
                     <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
                     <button
@@ -1059,6 +1134,7 @@ export default function App() {
 
       {/* Mobile bottom nav — PDFTool 5-slot layout: Home | Goals | Upload FAB (centre) | Analysis | More */}
       <nav className="bottom-nav" aria-label="Main navigation">
+        <div className="bottom-nav-bg" aria-hidden />
         {BOTTOM_TABS.map((t) => {
           const meta = TABS.find((x) => x.id === t)!
           if (t === 'cas') {
