@@ -23,17 +23,17 @@ function navOnOrBefore(history: NavPoint[], date: string): number | null {
   return nav
 }
 
+function txUnits(t: NonNullable<Holding['transactions']>[number]): number {
+  if (t.units != null && Number.isFinite(t.units)) return t.units
+  if (t.nav != null && t.nav > 0) return t.amount / t.nav
+  return 0
+}
+
 /** Units held for a holding on a given date (YYYY-MM-DD), accounting for CAS transactions. */
 function unitsOnDate(h: Holding, date: string): number {
   const currentUnits = h.units ?? 0
   const txns = h.transactions ?? []
   if (txns.length === 0) return currentUnits
-
-  const txUnits = (t: NonNullable<Holding['transactions']>[number]): number => {
-    if (t.units != null && Number.isFinite(t.units)) return t.units
-    if (t.nav != null && t.nav > 0) return t.amount / t.nav
-    return 0
-  }
 
   const totalTxUnits = txns.reduce((s, t) => s + txUnits(t), 0)
   // If the CAS has an opening balance before the first transaction in the statement,
@@ -47,6 +47,68 @@ function unitsOnDate(h: Holding, date: string): number {
 }
 
 /**
+ * Remaining invested cost basis on `date` using FIFO lot matching.
+ * When units are sold/redeemed, their original purchase cost is removed from
+ * `invested` so Value - Invested accurately reflects unrealised Profit/Loss
+ * and never goes negative after a full exit.
+ */
+export function investedCostBasisOnDate(h: Holding, date: string): number {
+  const txns = [...(h.transactions ?? [])]
+    .filter((t) => t.date <= date && t.amount !== 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+  if (txns.length === 0) return 0
+
+  const lots: { units: number; cost: number }[] = []
+  const currentUnits = h.units ?? 0
+  const allTxUnits = (h.transactions ?? []).reduce((s, t) => s + txUnits(t), 0)
+  const openingUnits = Math.max(0, currentUnits - allTxUnits)
+  if (openingUnits > 1e-6 && currentUnits > 0 && h.invested > 0) {
+    const estCostPerUnit = h.invested / currentUnits
+    lots.push({ units: openingUnits, cost: openingUnits * estCostPerUnit })
+  }
+
+  for (const t of txns) {
+    if (t.amount > 0) {
+      const u = Math.max(0, txUnits(t))
+      lots.push({ units: u > 0 ? u : t.amount, cost: t.amount })
+    } else {
+      let sellU = Math.abs(txUnits(t))
+      if (sellU <= 0) {
+        // Fallback if redemption has no unit count: reduce proportionally by amount
+        let remAmt = Math.abs(t.amount)
+        while (remAmt > 1e-6 && lots.length > 0) {
+          const lot = lots[0]
+          if (lot.cost <= remAmt) {
+            remAmt -= lot.cost
+            lots.shift()
+          } else {
+            const frac = remAmt / lot.cost
+            lot.units *= 1 - frac
+            lot.cost -= remAmt
+            remAmt = 0
+          }
+        }
+        continue
+      }
+      while (sellU > 1e-6 && lots.length > 0) {
+        const lot = lots[0]
+        if (lot.units <= sellU + 1e-9) {
+          sellU -= lot.units
+          lots.shift()
+        } else {
+          const frac = sellU / lot.units
+          lot.cost *= 1 - frac
+          lot.units -= sellU
+          sellU = 0
+        }
+      }
+    }
+  }
+
+  return lots.reduce((s, l) => s + Math.max(0, l.cost), 0)
+}
+
+/**
  * Portfolio value over time: units held on each date × NAV per holding, summed per date.
  * Invested = cumulative CAS cash flows (buys positive, redemptions negative);
  * null when the portfolio has no transactions at all.
@@ -55,7 +117,9 @@ export function portfolioValueSeries(
   holdings: Holding[],
   histories: Record<number, NavPoint[]>,
 ): ValuePoint[] {
-  const withUnits = holdings.filter((h) => h.units != null && h.units > 0 && h.schemeCode != null)
+  const withUnits = holdings.filter(
+    (h) => h.schemeCode != null && ((h.units ?? 0) > 0 || (h.transactions ?? []).length > 0),
+  )
   if (withUnits.length === 0) return []
   const dates = new Set<string>()
   for (const h of withUnits) {
@@ -88,9 +152,7 @@ export function portfolioValueSeries(
     if (hasTxns) {
       invested = 0
       for (const h of holdings) {
-        for (const t of h.transactions ?? []) {
-          if (t.date <= date) invested += t.amount
-        }
+        invested += investedCostBasisOnDate(h, date)
       }
     }
     return { date, value, invested }
@@ -103,7 +165,9 @@ export function dailyChangeSeries(
   histories: Record<number, NavPoint[]>,
   days = 30,
 ): { date: string; change: number }[] {
-  const withUnits = holdings.filter((h) => h.units != null && h.units > 0 && h.schemeCode != null)
+  const withUnits = holdings.filter(
+    (h) => h.schemeCode != null && ((h.units ?? 0) > 0 || (h.transactions ?? []).length > 0),
+  )
   if (withUnits.length === 0) return []
   const out: { date: string; change: number }[] = []
   for (const h of withUnits) {
