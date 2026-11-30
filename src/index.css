@@ -227,6 +227,13 @@ textarea {
 }
 .text-indigo-600,
 .text-indigo-700 {
+  /* WARNING — this maps to brand RED. Never use text-indigo-600/700 on a
+     number: a positive value (e.g. +20.77% XIRR) reads as a loss.
+     Colour rule (30 Nov 2026): neutral amounts use text-slate-900 (theme-
+     mapped); signed performance is text-emerald-600 when >= 0 and
+     text-rose-600 when < 0; red is for genuine negatives (loss, drawdown,
+     tax owed, over-budget, errors) and amber for warnings (drift, shortfall).
+     text-indigo-* is for brand/interactive elements only (links, pills). */
   color: var(--primary) !important;
 }
 .bg-indigo-50 {

@@ -123,7 +123,7 @@ export default function RetirementTab({
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
             <p className="text-xs text-slate-500">Gap</p>
-            <p className="mt-1 text-lg font-bold text-rose-600">{inr(s.gap)}</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">{inr(s.gap)}</p>
             <p className="text-xs text-slate-500">still to fund</p>
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
@@ -146,8 +146,8 @@ export default function RetirementTab({
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
             <p className="text-xs text-slate-500">Lands at 11% (expected)</p>
-            <p className="mt-1 font-bold text-indigo-700">{inr(range.expected)}</p>
-            {shortfall > 0 && <p className="text-xs text-rose-600">Shortfall {inr(shortfall)} vs target</p>}
+            <p className="mt-1 font-bold text-slate-900">{inr(range.expected)}</p>
+            {shortfall > 0 && <p className="text-xs text-amber-600">Shortfall {inr(shortfall)} vs target</p>}
           </div>
           <div className="rounded-xl bg-slate-50 p-3">
             <p className="text-xs text-slate-500">Lands at 14% (optimistic)</p>
@@ -180,7 +180,7 @@ export default function RetirementTab({
               </div>
               <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
                 <div><p className="text-[11px] text-slate-500">8%</p><p className="font-semibold">{inrShort(r.at8)}</p></div>
-                <div><p className="text-[11px] text-slate-500">11%</p><p className="font-semibold text-indigo-700">{inrShort(r.at11)}</p></div>
+                <div><p className="text-[11px] text-slate-500">11%</p><p className="font-semibold text-slate-900">{inrShort(r.at11)}</p></div>
                 <div><p className="text-[11px] text-slate-500">14%</p><p className="font-semibold">{inrShort(r.at14)}</p></div>
               </div>
             </div>
@@ -205,7 +205,7 @@ export default function RetirementTab({
                   <td className="py-2 pr-3 font-medium">{r.year}</td>
                   <td className="py-2 pr-3">~{r.age}</td>
                   <td className="py-2 pr-3">{inr(r.at8)}</td>
-                  <td className="py-2 pr-3 font-semibold text-indigo-700">{inr(r.at11)}</td>
+                  <td className="py-2 pr-3 font-semibold text-slate-900">{inr(r.at11)}</td>
                   <td className="py-2">{inr(r.at14)}</td>
                 </tr>
               ))}

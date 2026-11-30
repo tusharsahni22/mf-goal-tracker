@@ -294,7 +294,7 @@ export default function GoalsTab({
                         {s.monthsLeft > 0 ? ` · ${s.monthsLeft} months left` : ' · target date reached'}
                       </p>
                     </div>
-                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-indigo-700">
+                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-slate-900">
                       {pct(s.progressPct)} reached
                     </span>
                   </div>
@@ -304,10 +304,10 @@ export default function GoalsTab({
                   <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
                     <div><dt className="text-xs text-slate-500">Current value</dt><dd className="font-semibold">{inr(s.current)}</dd></div>
                     <div><dt className="text-xs text-slate-500">Invested</dt><dd className="font-semibold">{inr(s.invested)}</dd></div>
-                    <div><dt className="text-xs text-slate-500">1-day change</dt><dd className={`font-semibold ${dayChange >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{dayChangeKnown ? `${dayChange >= 0 ? '+' : ''}${inr(dayChange)}` : '— (needs NAV)'}</dd></div>
+                    <div><dt className="text-xs text-slate-500">1-day change</dt><dd className={`font-semibold ${!dayChangeKnown ? 'text-slate-900' : dayChange >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{dayChangeKnown ? `${dayChange >= 0 ? '+' : ''}${inr(dayChange)}` : '— (needs NAV)'}</dd></div>
                     <div><dt className="text-xs text-slate-500">Blended return</dt><dd className={`font-semibold ${s.gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{pct(s.gainPct)} ({s.gain >= 0 ? '+' : ''}{inr(s.gain)})</dd></div>
                     <div><dt className="text-xs text-slate-500">Per-goal XIRR</dt><dd className="font-semibold">{x != null ? pct(x * 100, 2) : '— needs CAS'}</dd></div>
-                    <div><dt className="text-xs text-slate-500">Remaining gap</dt><dd className="font-semibold text-rose-600">{inr(s.gap)}</dd></div>
+                    <div><dt className="text-xs text-slate-500">Remaining gap</dt><dd className="font-semibold text-slate-900">{inr(s.gap)}</dd></div>
                     <div><dt className="text-xs text-slate-500">SIP needed / mo*</dt><dd className="font-semibold">{s.gap > 0 ? inr(s.sipAt10) : '—'}</dd></div>
                     <div><dt className="text-xs text-slate-500">Planned SIP / mo</dt><dd className="font-semibold">{sip > 0 ? inr(sip) : 'Not set'}</dd></div>
                     <div>
@@ -353,7 +353,7 @@ export default function GoalsTab({
                     </p>
                     <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
                       <div><p className="text-xs text-slate-500">Conservative · 8%</p><p className="font-semibold">{inr(range.conservative)}</p></div>
-                      <div><p className="text-xs text-slate-500">Expected · 11%</p><p className="font-semibold text-indigo-700">{inr(range.expected)}</p></div>
+                      <div><p className="text-xs text-slate-500">Expected · 11%</p><p className="font-semibold text-slate-900">{inr(range.expected)}</p></div>
                       <div><p className="text-xs text-slate-500">Optimistic · 14%</p><p className="font-semibold">{inr(range.optimistic)}</p></div>
                     </div>
                     <p className="mt-2 text-xs text-slate-500">

@@ -72,6 +72,12 @@ function SelectedGoalCard({
   )
 }
 
+// Colour rule for values (30 Nov 2026 — a +20.77% XIRR was showing in red and
+// reading as a loss): neutral amounts use the default text colour; signed
+// performance (gain, XIRR, 1-day change) is green when >= 0 and red when < 0;
+// red is never used for a plain amount. Brand red is for buttons/links only —
+// note text-indigo-600 renders as brand red via the index.css override, so it
+// must never be used on a number.
 function StatCard({
   label,
   value,
@@ -81,14 +87,14 @@ function StatCard({
   label: string
   value: string
   sub: string
-  accent?: 'green' | 'red' | 'indigo'
+  accent?: 'green' | 'red' | 'neutral'
 }) {
   const color =
     accent === 'green'
       ? 'text-emerald-600'
       : accent === 'red'
         ? 'text-rose-600'
-        : 'text-indigo-600'
+        : 'text-slate-900'
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
@@ -206,7 +212,17 @@ export default function Dashboard({
                 ? '*Statement XIRR — upload a Detailed CAS for a live XIRR'
                 : 'Your yearly return — upload a Detailed CAS to calculate it'
           }
-          accent="indigo"
+          accent={
+            // A positive XIRR is a gain — green. (Was indigo, which renders as
+            // brand red, so +20.77% looked like a loss.)
+            isEmpty
+              ? 'neutral'
+              : (liveXirr != null ? liveXirr * 100 : snapshotXirr) > 0
+                ? 'green'
+                : (liveXirr != null ? liveXirr * 100 : snapshotXirr) < 0
+                  ? 'red'
+                  : 'neutral'
+          }
         />
       </div>
 
