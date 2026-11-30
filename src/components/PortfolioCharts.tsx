@@ -136,7 +136,7 @@ export default function PortfolioCharts({
   const { data: hist, loading, failed } = useNavHistories(codes)
   const [range, setRange] = useState<Range>('1Y')
   const [donutMode, setDonutMode] = useState<'fund' | 'goal' | 'category'>('fund')
-  const [combineFunds, setCombineFunds] = useState(false)
+  const [combineFunds, setCombineFunds] = useState(true)
   const hasDuplicates = useMemo(() => countDuplicateGroups(holdings) > 0, [holdings])
 
   const valueSeries = useMemo(() => portfolioValueSeries(holdings, hist), [holdings, hist])
