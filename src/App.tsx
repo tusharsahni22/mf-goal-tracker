@@ -184,7 +184,17 @@ export default function App() {
           return { ...h, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue }
         } catch (e) {
           failedFunds.push(h.name.split(' — ')[0])
-          errors.push(`${h.name.split(' — ')[0]}: ${e instanceof Error ? e.message : 'NAV fetch failed'}`)
+          // Safari reports a dropped download as a bare "Load failed" — say
+          // what it means and what to do, instead of showing the raw text.
+          const raw = e instanceof Error ? e.message : 'NAV fetch failed'
+          const networkish = /load failed|failed to fetch|network|timed out/i.test(raw)
+          errors.push(
+            `${h.name.split(' — ')[0]}: ${
+              networkish
+                ? "couldn't load (network dropped the download) — tap Refresh NAV to try again"
+                : raw
+            }`,
+          )
           return h
         }
       }),

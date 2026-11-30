@@ -23,10 +23,47 @@ export interface NavPoint {
   nav: number
 }
 
-async function fetchJson(url: string): Promise<unknown> {
-  const res = await fetch(url)
-  if (!res.ok) throw new Error(`mfapi.in returned ${res.status}`)
-  return (await res.json()) as unknown
+/**
+ * Fetch with retries for transient failures. On a phone the mfapi.in download
+ * for a long-lived fund (UTI Nifty 50: 3,421 rows / ~135 KB) is the one most
+ * likely to drop mid-flight — Safari reports that as a bare "Load failed".
+ * One dropped download used to fail the whole fund's refresh; now it retries
+ * twice (1s, then 2s) before giving up. Only network errors and 5xx/429 are
+ * retried — a 4xx (e.g. wrong scheme code) fails fast, no point retrying.
+ * Each attempt also gets a 30s timeout so a hung request can't stall a refresh.
+ */
+async function fetchJson(url: string, attempts = 3): Promise<unknown> {
+  let lastError: unknown = null
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => ctrl.abort(), 30_000)
+    try {
+      const res = await fetch(url, { signal: ctrl.signal })
+      if (!res.ok) {
+        const retryable = res.status === 429 || res.status >= 500
+        if (!retryable || attempt === attempts) {
+          throw new Error(`mfapi.in returned ${res.status}`)
+        }
+        lastError = new Error(`mfapi.in returned ${res.status}`)
+      } else {
+        return (await res.json()) as unknown
+      }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') {
+        lastError = new Error('Request timed out')
+      } else if (e instanceof Error && e.message.startsWith('mfapi.in returned')) {
+        throw e
+      } else {
+        // Network failure (Safari: "Load failed", Chrome: "Failed to fetch").
+        lastError = e
+      }
+      if (attempt === attempts) break
+    } finally {
+      window.clearTimeout(timer)
+    }
+    await new Promise((r) => window.setTimeout(r, attempt === 1 ? 1000 : 2000))
+  }
+  throw lastError instanceof Error ? lastError : new Error('Network request failed')
 }
 
 /** mfapi.in dates are DD-MM-YYYY — normalise to ISO YYYY-MM-DD for sorting/display. */
