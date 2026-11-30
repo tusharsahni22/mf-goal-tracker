@@ -76,7 +76,31 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
+  const [photoError, setPhotoError] = useState(false)
+  const userMenuRef = useRef<HTMLDivElement>(null)
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle')
+
+  useEffect(() => {
+    setPhotoError(false)
+  }, [user?.uid, user?.photoURL])
+
+  useEffect(() => {
+    if (!userMenuOpen) return
+    const handleMouseDown = (e: MouseEvent) => {
+      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
+        setUserMenuOpen(false)
+      }
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setUserMenuOpen(false)
+    }
+    document.addEventListener('mousedown', handleMouseDown)
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [userMenuOpen])
   const [casRefreshKey, setCasRefreshKey] = useState(0)
   const cloudHydratedRef = useRef(false)
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -532,26 +556,26 @@ export default function App() {
       {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, auth/avatar right.
           No value/amount anywhere in the header — the selected goal's amount lives on the
           Goal card on the Dashboard/Goals tab. */}
-      <header className="glass-bar sticky top-0 z-30 -mx-4 px-4 py-3 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
+      <header className="glass-bar sticky top-0 z-30 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
         <div className="flex w-full items-center justify-between gap-2">
-          <button onClick={() => goTab('dashboard')} className="flex shrink-0 items-center gap-2 text-left" aria-label="Goal Tracker — home">
-            <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-base font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: '#d52b1e', boxShadow: 'var(--shadow-glow)' }}>
+          <button onClick={() => goTab('dashboard')} className="flex min-w-0 shrink-0 items-center gap-2 text-left" aria-label="Goal Tracker — home">
+            <span className="gt-logo-mark flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: '#d52b1e', boxShadow: 'var(--shadow-glow)' }}>
               GT
             </span>
-            <span className="shrink-0 leading-tight">
-              <span className="block whitespace-nowrap text-[15px] font-bold tracking-tight sm:text-base" style={{ color: 'var(--text-primary)' }}>
+            <span className="hidden shrink-0 leading-tight sm:block">
+              <span className="block whitespace-nowrap text-sm font-bold tracking-tight sm:text-base" style={{ color: 'var(--text-primary)' }}>
                 Goal<span style={{ color: 'var(--primary)' }}> Tracker</span>
               </span>
               <span className="block whitespace-nowrap text-[11px]" style={{ color: 'var(--text-muted)' }}>Mutual Funds</span>
             </span>
           </button>
-          <div className="flex min-w-0 shrink items-center justify-end gap-1.5 sm:gap-2">
+          <div className="flex min-w-0 shrink items-center justify-end gap-1 sm:gap-2">
             {/* Header NAV chip: only shown when there is real data — today's change
                 or a past refresh. With no holdings and no refresh it is hidden
                 entirely (no "NAV · pending" in the header). */}
             {(headerDayChange?.complete || state.lastNavRefresh) && (
             <button
-              className="nav-chip"
+              className="nav-chip min-w-0 truncate"
               onClick={() => {
                 haptics.tap()
                 setChipSheetOpen(true)
@@ -583,25 +607,52 @@ export default function App() {
             >
               {headerDayChange?.complete ? (
                 <>
-                  {headerDayChange.totalChange > 0 ? '▲' : headerDayChange.totalChange < 0 ? '▼' : '—'}{' '}
-                  {signedInr(headerDayChange.totalChange)} · {signedPct(headerDayChange.pct)} today
+                  <span className="sm:hidden">
+                    {headerDayChange.totalChange > 0 ? '▲' : headerDayChange.totalChange < 0 ? '▼' : '—'}{' '}
+                    {signedPct(headerDayChange.pct)}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {headerDayChange.totalChange > 0 ? '▲' : headerDayChange.totalChange < 0 ? '▼' : '—'}{' '}
+                    {signedInr(headerDayChange.totalChange)} · {signedPct(headerDayChange.pct)} today
+                  </span>
                 </>
               ) : (
                 <>
-                  NAV ·{' '}
-                  {state.lastNavRefresh
-                    ? new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-                    : 'pending'}
+                  <span className="sm:hidden">
+                    {state.lastNavRefresh
+                      ? new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+                      : 'NAV'}
+                  </span>
+                  <span className="hidden sm:inline">
+                    NAV ·{' '}
+                    {state.lastNavRefresh
+                      ? new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+                      : 'pending'}
+                  </span>
                 </>
               )}
             </button>
             )}
             <button
+              type="button"
+              onClick={() => {
+                haptics.tap()
+                handleRefreshNav()
+              }}
+              disabled={refreshing}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm font-bold md:hidden"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)' }}
+              aria-label={refreshing ? 'Refreshing NAV' : 'Refresh NAV'}
+              title={refreshing ? 'Refreshing NAV…' : 'Refresh NAV'}
+            >
+              <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
+            </button>
+            <button
               onClick={() => {
                 haptics.tap()
                 setHelpOpen(true)
               }}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-sm font-bold sm:h-10 sm:w-10"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label="Help & Glossary"
               title="Help & Glossary"
@@ -613,7 +664,7 @@ export default function App() {
                 haptics.tap()
                 setTheme(theme === 'dark' ? 'light' : 'dark')
               }}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-base"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm sm:h-10 sm:w-10 sm:text-base"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -623,23 +674,33 @@ export default function App() {
               </span>
             </button>
             {user ? (
-              <div className="relative">
+              <div ref={userMenuRef} className="relative shrink-0">
                 <button
                   type="button"
                   onClick={() => {
                     haptics.tap()
                     setUserMenuOpen((v) => !v)
                   }}
-                  className="flex h-9 items-center gap-2 rounded-full border px-2.5 text-xs font-semibold sm:h-10"
+                  className="flex h-8 items-center gap-2 rounded-full border px-1.5 text-xs font-semibold sm:h-10 sm:px-2.5"
                   style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                   title={user.email ?? 'Account'}
                 >
-                  <span
-                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
-                    style={{ background: 'var(--gradient-brand)' }}
-                  >
-                    {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
-                  </span>
+                  {user.photoURL && !photoError ? (
+                    <img
+                      src={user.photoURL}
+                      alt={user.displayName || 'Profile'}
+                      referrerPolicy="no-referrer"
+                      onError={() => setPhotoError(true)}
+                      className="h-6 w-6 shrink-0 rounded-full object-cover"
+                    />
+                  ) : (
+                    <span
+                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                      style={{ background: 'var(--gradient-brand)' }}
+                    >
+                      {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
+                    </span>
+                  )}
                   <span className="hidden sm:inline">
                     {syncStatus === 'syncing'
                       ? 'Syncing…'
@@ -657,10 +718,30 @@ export default function App() {
                       color: 'var(--text)',
                     }}
                   >
-                    <p className="truncate text-xs font-semibold">{user.displayName || 'Signed in'}</p>
-                    <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                      {user.email}
-                    </p>
+                    <div className="flex items-center gap-2.5">
+                      {user.photoURL && !photoError ? (
+                        <img
+                          src={user.photoURL}
+                          alt={user.displayName || 'Profile'}
+                          referrerPolicy="no-referrer"
+                          onError={() => setPhotoError(true)}
+                          className="h-8 w-8 shrink-0 rounded-full object-cover"
+                        />
+                      ) : (
+                        <span
+                          className="header-popover-span flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                          style={{ background: 'var(--gradient-brand)' }}
+                        >
+                          {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold">{user.displayName || 'Signed in'}</p>
+                        <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                          {user.email}
+                        </p>
+                      </div>
+                    </div>
                     <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
                     <button
                       type="button"
@@ -705,46 +786,48 @@ export default function App() {
         </div>
       </header>
 
-      <div className="py-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold tracking-tight sm:text-2xl" style={{ color: 'var(--text)' }}>
-              Your money, mapped to your <span className="gradient-text">goals</span>
-            </h1>
-            <p className="mt-1 max-w-2xl text-sm" style={{ color: 'var(--muted)' }}>
-              {user
-                ? `Signed in as ${user.email ?? user.displayName} — goals, CAS snapshots, and older assets sync to MongoDB. CAS PDFs are parsed locally in your browser.`
-                : 'Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or use locally in this browser.'}
-            </p>
+      <div className="pt-4 pb-2 md:py-5">
+        <div className="hidden md:block">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-xl font-bold tracking-tight sm:text-2xl" style={{ color: 'var(--text)' }}>
+                Your money, mapped to your <span className="gradient-text">goals</span>
+              </h1>
+              <p className="mt-1 max-w-2xl text-sm" style={{ color: 'var(--muted)' }}>
+                {user
+                  ? `Signed in as ${user.email ?? user.displayName} — goals, CAS snapshots, and older assets sync to MongoDB. CAS PDFs are parsed locally in your browser.`
+                  : 'Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or use locally in this browser.'}
+              </p>
+            </div>
+            <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
+              <button
+                onClick={handleRefreshNav}
+                disabled={refreshing}
+                className="btn-primary w-full sm:w-auto"
+              >
+                <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
+                {refreshing ? ' Refreshing NAV…' : ' Refresh NAV'}
+              </button>
+              <p className="text-xs" style={{ color: 'var(--muted)' }}>
+                {state.lastNavRefresh
+                  ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
+                  : 'NAV refresh pending…'}
+                {dayChange != null && (
+                  <span className="ml-2 font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+                    1-day: {dayChange >= 0 ? '+' : ''}{inr(dayChange)}
+                  </span>
+                )}
+              </p>
+            </div>
           </div>
-          <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
-            <button
-              onClick={handleRefreshNav}
-              disabled={refreshing}
-              className="btn-primary w-full sm:w-auto"
-            >
-              <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
-              {refreshing ? ' Refreshing NAV…' : ' Refresh NAV'}
-            </button>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>
-              {state.lastNavRefresh
-                ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
-                : 'NAV refresh pending…'}
-              {dayChange != null && (
-                <span className="ml-2 font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-                  1-day: {dayChange >= 0 ? '+' : ''}{inr(dayChange)}
-                </span>
-              )}
-            </p>
-          </div>
+          <p className="mt-3 rounded-2xl border px-4 py-2.5 text-xs leading-relaxed" style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--muted)' }}>
+            MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live. NAV data
+            is AMFI's own, via mfapi.in. This is a tracking tool, not investment advice.
+          </p>
         </div>
-        <p className="mt-3 rounded-2xl border px-4 py-2.5 text-xs leading-relaxed" style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--muted)' }}>
-          MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live. NAV data
-          is AMFI's own, via mfapi.in. This is a tracking tool, not investment advice.
-        </p>
         {notice && (
           <div
-            className="mt-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm"
+            className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm md:mb-0 md:mt-3"
             style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}
             role="status"
           >
@@ -762,7 +845,7 @@ export default function App() {
           </div>
         )}
         {state.navError && (
-          <p className="mt-3 rounded-2xl border px-4 py-2.5 text-xs" style={{ borderColor: 'rgba(245,158,11,.35)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
+          <p className="mb-3 rounded-2xl border px-4 py-2.5 text-xs md:mb-0 md:mt-3" style={{ borderColor: 'rgba(245,158,11,.35)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
             NAV errors: {state.navError}
           </p>
         )}
@@ -810,6 +893,39 @@ export default function App() {
               onCreateGoal={() => goTab('goals', 'primary')}
               onRefreshNav={handleRefreshNav}
               refreshing={refreshing}
+              mobileIntro={
+                <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--muted)' }}>
+                    <span>
+                      {state.lastNavRefresh
+                        ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
+                        : 'NAV refresh pending…'}
+                    </span>
+                    {dayChange != null && (
+                      <span className="font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+                        1-day: {dayChange >= 0 ? '+' : ''}{inr(dayChange)}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <p className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--primary)' }}>
+                      Goal Tracker · Mutual Funds
+                    </p>
+                    <h1 className="mt-1 text-lg font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                      Your money, mapped to your <span className="gradient-text">goals</span>
+                    </h1>
+                    <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+                      {user
+                        ? `Signed in as ${user.email ?? user.displayName} — goals, CAS snapshots, and older assets sync to MongoDB. CAS PDFs are parsed locally in your browser.`
+                        : 'Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or use locally in this browser.'}
+                    </p>
+                  </div>
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                    MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live. NAV data
+                    is AMFI's own, via mfapi.in. This is a tracking tool, not investment advice.
+                  </p>
+                </div>
+              }
             />
           </>
         )}

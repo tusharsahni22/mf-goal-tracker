@@ -31,17 +31,10 @@ export default function GoalSelector({
   return (
     <div
       ref={listRef}
-      className="mb-5 -mx-4 flex gap-2 overflow-x-auto px-4 pb-1"
+      className="mb-5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1"
       role="tablist"
       aria-label="Select a goal"
-      style={{
-        scrollbarWidth: 'none',
-        // Edge fade so the half-cut chips at either end look intentional.
-        WebkitMaskImage:
-          'linear-gradient(90deg, transparent, black 24px, black calc(100% - 24px), transparent)',
-        maskImage:
-          'linear-gradient(90deg, transparent, black 24px, black calc(100% - 24px), transparent)',
-      }}
+      style={{ scrollbarWidth: 'none' }}
     >
       {goals.map((g) => {
         const active = g.id === selectedId

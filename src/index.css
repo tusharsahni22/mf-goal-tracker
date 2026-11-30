@@ -1069,7 +1069,7 @@ nav.bottom-nav,
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 4px;
+  bottom: 5px;
   text-align: center;
   font-size: 9px;
   font-weight: 600;
@@ -1080,16 +1080,16 @@ nav.bottom-nav,
    top inset, dark bottom inset, red glow. */
 .bottom-nav .nav-fab {
   position: absolute;
-  left: calc(50% - 26px);
-  top: -35px;
-  width: 52px;
-  height: 52px;
+  left: calc(50% - 24px);
+  top: -28px;
+  width: 48px;
+  height: 48px;
   border-radius: var(--radius-full);
   background:
     radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.55), transparent 55%),
     var(--gradient-brand);
   color: #fff;
-  font-size: 26px;
+  font-size: 24px;
   line-height: 1;
   display: flex;
   align-items: center;

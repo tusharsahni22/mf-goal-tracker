@@ -9,7 +9,7 @@ import Explain from './Explain'
 import PortfolioCharts, { EngagementCards } from './PortfolioCharts'
 import { useNavHistories } from '../lib/useNavHistory'
 import { portfolioValueSeries } from '../lib/charts'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
 
 /**
@@ -99,10 +99,10 @@ function StatCard({
         ? 'text-rose-600'
         : 'text-slate-900'
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p>
-      <p className={`mt-2 break-words text-xl font-bold sm:text-2xl ${color}`}>{value}</p>
-      <p className="mt-1 text-xs text-slate-500">{sub}</p>
+    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-5">
+      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:text-xs">{label}</p>
+      <p className={`mt-1.5 break-words text-lg font-bold sm:mt-2 sm:text-2xl ${color}`}>{value}</p>
+      <p className="mt-1 text-[11px] leading-snug text-slate-500 sm:text-xs">{sub}</p>
     </div>
   )
 }
@@ -123,6 +123,7 @@ export default function Dashboard({
   onCreateGoal,
   onRefreshNav,
   refreshing,
+  mobileIntro,
 }: {
   holdings: Holding[]
   goals: Goal[]
@@ -139,6 +140,7 @@ export default function Dashboard({
   onImportCas: () => void
   onAddFund: () => void
   onCreateGoal: () => void
+  mobileIntro?: ReactNode
 }) {
   const [combineHoldingsTable, setCombineHoldingsTable] = useState(true)
   const hasDupes = useMemo(() => countDuplicateGroups(holdings) > 0, [holdings])
@@ -194,7 +196,7 @@ export default function Dashboard({
         </div>
       )}
 
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
         <StatCard
           label="Invested"
           value={inr(invested)}
@@ -234,6 +236,8 @@ export default function Dashboard({
           }
         />
       </div>
+
+      {mobileIntro && <div className="md:hidden">{mobileIntro}</div>}
 
       <div className="flex flex-wrap gap-x-6">
         <Explain label="What is XIRR?">
