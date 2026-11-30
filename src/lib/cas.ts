@@ -42,16 +42,21 @@ function toDate(v: unknown): string {
   return s
 }
 
+export function isStampDutyTx(description?: string | null): boolean {
+  return Boolean(description && /stamp\s*duty/i.test(description))
+}
+
 function parseTx(raw: Record<string, unknown>): Tx | null {
   const date = toDate(raw.date ?? raw.transaction_date)
   const amount = toNum(raw.amount ?? raw.value)
-  if (!date || amount === null) return null
+  const description = typeof raw.description === 'string' ? raw.description : undefined
+  if (!date || amount === null || isStampDutyTx(description)) return null
   return {
     date,
     amount,
     units: toNum(raw.units ?? raw.balance),
     nav: toNum(raw.nav),
-    description: typeof raw.description === 'string' ? raw.description : undefined,
+    description,
   }
 }
 
@@ -282,7 +287,7 @@ export function parseMfCentralText(pages: string[]): ParsedCas | null {
       let units = parseAmount(rowMatch[4])
       const nav = parseAmount(rowMatch[5])
       const description = rowMatch[2].trim()
-      if (!date || amount === 0) continue // non-cash events (address update, cancelled, nominee)
+      if (!date || amount === 0 || isStampDutyTx(description)) continue // non-cash events & stamp duty
       if (/redempt/i.test(description)) {
         amount = -Math.abs(amount)
         units = -Math.abs(units)

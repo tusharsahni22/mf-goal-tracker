@@ -183,10 +183,20 @@ export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
   }
 }
 
-/** Full NAV history, oldest first. Can be long — callers should slice what they need. */
+/** Full NAV history (up to 5Y), oldest first. Uses startDate/endDate to avoid dropped downloads on mfapi.in. */
 export async function fetchNavHistory(schemeCode: number): Promise<NavPoint[]> {
-  const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}`)) as {
+  const end = new Date()
+  const start = new Date(end.getTime() - 5 * 365 * 24 * 3600 * 1000)
+  const fmt = (d: Date) => d.toISOString().slice(0, 10)
+  let json = (await fetchJson(
+    `https://api.mfapi.in/mf/${schemeCode}?startDate=${fmt(start)}&endDate=${fmt(end)}`,
+  )) as {
     data?: { date: string; nav: string }[]
+  }
+  if (!json.data || json.data.length === 0) {
+    json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}`)) as {
+      data?: { date: string; nav: string }[]
+    }
   }
   const rows = (json.data ?? [])
     .map((d) => ({ date: toISODate(d.date), nav: parseFloat(d.nav) }))

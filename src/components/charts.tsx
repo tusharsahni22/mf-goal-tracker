@@ -50,6 +50,7 @@ export function LineChart({
   target,
   targetLabel,
   yZero = false,
+  showDiff = false,
 }: {
   series: ChartSeries[]
   height?: number
@@ -59,6 +60,7 @@ export function LineChart({
   target?: number
   targetLabel?: string
   yZero?: boolean
+  showDiff?: boolean
 }) {
   const { ref, w } = useWidth()
   const gid = useId()
@@ -229,6 +231,20 @@ export function LineChart({
                 </div>
               )
             })}
+            {showDiff && series.length >= 2 && series[0].points[sel] && series[1].points[sel] && (() => {
+              const v = series[0].points[sel].y
+              const inv = series[1].points[sel].y
+              const diff = v - inv
+              const pctDiff = inv > 0 ? (diff / inv) * 100 : 0
+              return (
+                <div className="mt-1 flex items-center justify-between gap-3 border-t pt-1" style={{ borderColor: 'var(--border)' }}>
+                  <span style={{ color: 'var(--text-secondary)' }}>{diff >= 0 ? 'Profit' : 'Loss'}</span>
+                  <span className="font-bold tabular-nums" style={{ color: diff >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+                    {diff >= 0 ? '+' : ''}{valFmt(diff)} ({pctDiff >= 0 ? '+' : ''}{pctDiff.toFixed(1)}%)
+                  </span>
+                </div>
+              )
+            })()}
           </div>
         )}
       </div>
@@ -239,6 +255,17 @@ export function LineChart({
           {series
             .map((s) => `${s.label}: ${valFmt(s.points[sel]?.y ?? 0)}`)
             .join(' · ')}
+          {showDiff && series.length >= 2 && series[0].points[sel] && series[1].points[sel] && (() => {
+            const v = series[0].points[sel].y
+            const inv = series[1].points[sel].y
+            const diff = v - inv
+            const pctDiff = inv > 0 ? (diff / inv) * 100 : 0
+            return (
+              <span className="ml-2 font-semibold" style={{ color: diff >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+                · {diff >= 0 ? 'Profit' : 'Loss'}: {diff >= 0 ? '+' : ''}{valFmt(diff)} ({pctDiff >= 0 ? '+' : ''}{pctDiff.toFixed(1)}%)
+              </span>
+            )
+          })()}
         </p>
       )}
       <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">

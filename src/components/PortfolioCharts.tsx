@@ -219,6 +219,7 @@ export default function PortfolioCharts({
               yFmt={(n) => inrShort(n)}
               tooltipYFmt={(n) => inr(n)}
               xFmt={shortDate}
+              showDiff={hasTxns}
               series={[
                 {
                   label: 'Value',

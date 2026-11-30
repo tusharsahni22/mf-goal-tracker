@@ -68,8 +68,21 @@ export function portfolioValueSeries(
     for (const h of withUnits) {
       const held = unitsOnDate(h, date)
       if (held <= 0) continue
-      const nav = navOnOrBefore(histories[h.schemeCode as number] ?? [], date)
-      if (nav != null) value += held * nav
+      const hist = histories[h.schemeCode as number] ?? []
+      const nav = navOnOrBefore(hist, date)
+      if (nav != null) {
+        value += held * nav
+      } else if (hist.length === 0) {
+        // If this fund's NAV history failed to download, fall back to its invested cash flows
+        // up to `date` (or latest known NAV) so the portfolio value line isn't artificially understated.
+        if (h.nav != null) {
+          value += held * h.nav
+        } else {
+          for (const t of h.transactions ?? []) {
+            if (t.date <= date) value += t.amount
+          }
+        }
+      }
     }
     let invested: number | null = null
     if (hasTxns) {

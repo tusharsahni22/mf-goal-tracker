@@ -109,6 +109,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
           yFmt={(n) => inrShort(n)}
           tooltipYFmt={(n) => inr(n)}
           xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+          showDiff={growthSeries.some((p) => p.invested != null)}
           series={[
             {
               label: 'Value',
