@@ -18,12 +18,16 @@ export default function CasTab({
   user,
   onOpenAuth,
   casRefreshKey = 0,
+  isCombined = false,
+  onUndoCombine,
 }: {
   holdings: Holding[]
   onApplyParsed: (parsed: ParsedCas, mode: 'replace' | 'merge') => void
   user?: User | null
   onOpenAuth?: () => void
   casRefreshKey?: number
+  isCombined?: boolean
+  onUndoCombine?: () => void
 }) {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
@@ -123,6 +127,11 @@ export default function CasTab({
 
   const apply = (mode: 'replace' | 'merge') => {
     if (!parsed) return
+    if (mode === 'merge' && isCombined) {
+      haptics.error()
+      setError('Please separate (undo) combined funds first before merging a CAS file.')
+      return
+    }
     haptics.success()
     onApplyParsed(parsed, mode)
     setParsed(null)
@@ -265,6 +274,28 @@ export default function CasTab({
               </tbody>
             </table>
           </div>
+          {isCombined && (
+            <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              <p className="font-semibold">
+                Combined funds detected — undo combine before merging CAS
+              </p>
+              <p className="mt-1">
+                Some holdings currently have combined folios (Demat + Non-Demat). Merging a CAS file while funds are combined can duplicate or overwrite values. Please separate combined funds first before merging.
+              </p>
+              {onUndoCombine && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onUndoCombine()
+                    haptics.tap()
+                  }}
+                  className="mt-2 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                >
+                  Separate combined funds (Undo)
+                </button>
+              )}
+            </div>
+          )}
           <div className="mt-5 flex flex-wrap gap-2">
             <button
               onClick={() => apply('replace')}
@@ -274,7 +305,9 @@ export default function CasTab({
             </button>
             <button
               onClick={() => apply('merge')}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+              disabled={isCombined}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+              title={isCombined ? 'Separate combined funds first before merging' : undefined}
             >
               Merge — keep existing, add new ones
             </button>

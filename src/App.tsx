@@ -117,6 +117,8 @@ export default function App() {
         setSyncStatus('idle')
         return
       }
+      setNotice('')
+      setUndoable(false)
       setSyncStatus('syncing')
       fetchCloudState()
         .then(({ exists, state: cloud }) => {
@@ -417,7 +419,12 @@ export default function App() {
     snapshot()
     if (mode === 'replace') {
       const rebuilt = seedAllocations(holdings, state.goals)
-      update({ holdings, allocations: rebuilt })
+      try {
+        localStorage.removeItem('mf-goal-tracker-pre-combine')
+      } catch {
+        // ignore
+      }
+      update({ holdings, allocations: rebuilt, preCombine: null })
     } else {
       update({ holdings, allocations })
     }
@@ -855,6 +862,22 @@ export default function App() {
             user={user}
             onOpenAuth={() => setAuthModalOpen(true)}
             casRefreshKey={casRefreshKey}
+            isCombined={Boolean(state.preCombine) || state.holdings.some((h) => (h.folio ?? '').includes(','))}
+            onUndoCombine={
+              state.preCombine
+                ? () => {
+                    const prev = state.preCombine!
+                    snapshot()
+                    update({ holdings: prev.holdings, allocations: prev.allocations, preCombine: null })
+                    try {
+                      localStorage.removeItem('mf-goal-tracker-pre-combine')
+                    } catch {
+                      // ignore
+                    }
+                    showNotice(`Separated combined folios — now ${prev.holdings.length} holdings.`, true)
+                  }
+                : undefined
+            }
           />
         )}
         {tab === 'analysis' && (
