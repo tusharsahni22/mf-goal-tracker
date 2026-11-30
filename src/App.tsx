@@ -148,7 +148,29 @@ export default function App() {
     })
   }
 
+  // Local (device-timezone) YYYY-MM-DD — the UTC slice of an ISO timestamp is
+  // yesterday in IST evenings, so never use toISOString().slice(0, 10) for dates
+  // the user reads (30 Nov 2026 bug: empty app showed "Last NAV refresh: 29 Nov").
+  const localToday = () => {
+    const d = new Date()
+    const p = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+  }
+  // Format an ISO timestamp as a date in the DEVICE's timezone, not UTC.
+  const fmtLocalDate = (iso: string) => {
+    const d = new Date(iso)
+    const p = (n: number) => String(n).padStart(2, '0')
+    return fmtDate(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`)
+  }
+
   const refreshNav = async (holdings: Holding[], quiet = false) => {
+    // Nothing to refresh: no holdings with a scheme code. Do NOT stamp a
+    // "last refresh" or show a "NAV refreshed" notice — nothing was refreshed,
+    // and the header must stay honestly on "NAV · pending".
+    if (holdings.filter((h) => h.schemeCode != null).length === 0) {
+      setRefreshing(false)
+      return
+    }
     setRefreshing(true)
     if (!quiet) setNotice('')
     const errors: string[] = []
@@ -170,23 +192,26 @@ export default function App() {
     // Check-in streak: a day counts when the app was opened and at least one
     // fund's NAV refreshed successfully. Local only, never leaves the device.
     const succeeded = holdings.filter((h) => h.schemeCode != null).length - failedFunds.length
-    const today = new Date().toISOString().slice(0, 10)
+    const today = localToday()
     const checkIns =
       succeeded > 0 && !(state.checkIns ?? []).includes(today)
         ? [...(state.checkIns ?? []), today].slice(-365)
         : state.checkIns
     update({
       holdings: updated,
-      lastNavRefresh: new Date().toISOString(),
+      // Stamp the refresh only when at least one fund actually refreshed.
+      lastNavRefresh: succeeded > 0 ? new Date().toISOString() : state.lastNavRefresh,
       navError: errors.length > 0 ? errors.join(' · ') : null,
       navFailedFunds: failedFunds,
       checkIns,
     })
     if (!quiet) {
       setNotice(
-        errors.length > 0
-          ? `NAV refreshed with ${errors.length} error(s) — see below.`
-          : 'NAV refreshed from mfapi.in (AMFI data).',
+        succeeded === 0
+          ? 'NAV refresh failed for every fund — check your connection and try again.'
+          : errors.length > 0
+            ? `NAV refreshed with ${errors.length} error(s) — see below.`
+            : 'NAV refreshed from mfapi.in (AMFI data).',
       )
     }
     setRefreshing(false)
@@ -351,6 +376,10 @@ export default function App() {
             </span>
           </button>
           <div className="flex min-w-0 shrink items-center justify-end gap-1.5 sm:gap-2">
+            {/* Header NAV chip: only shown when there is real data — today's change
+                or a past refresh. With no holdings and no refresh it is hidden
+                entirely (no "NAV · pending" in the header). */}
+            {(headerDayChange?.complete || state.lastNavRefresh) && (
             <button
               className="nav-chip"
               onClick={() => {
@@ -361,7 +390,7 @@ export default function App() {
                 headerDayChange?.complete
                   ? "Today's change — tap for the fund-wise breakdown"
                   : state.lastNavRefresh
-                    ? `NAV last refreshed ${fmtDate(state.lastNavRefresh.slice(0, 10))} — tap for details`
+                    ? `NAV last refreshed ${fmtLocalDate(state.lastNavRefresh)} — tap for details`
                     : 'NAV not refreshed yet — tap for details'
               }
               aria-label={
@@ -390,12 +419,13 @@ export default function App() {
               ) : (
                 <>
                   NAV ·{' '}
-                  {headerDayChange != null && state.lastNavRefresh
+                  {state.lastNavRefresh
                     ? new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
                     : 'pending'}
                 </>
               )}
             </button>
+            )}
             <button
               onClick={() => {
                 haptics.tap()
@@ -439,7 +469,7 @@ export default function App() {
             </button>
             <p className="text-xs" style={{ color: 'var(--muted)' }}>
               {state.lastNavRefresh
-                ? `Last NAV refresh: ${fmtDate(state.lastNavRefresh.slice(0, 10))}`
+                ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
                 : 'NAV refresh pending…'}
               {dayChange != null && (
                 <span className="ml-2 font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>

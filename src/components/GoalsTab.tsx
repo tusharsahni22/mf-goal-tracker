@@ -19,6 +19,93 @@ function ProgressBar({ value }: { value: number }) {
   )
 }
 
+function GoalForm({
+  draft,
+  setDraft,
+  error,
+  onSave,
+  onCancel,
+  saveLabel,
+}: {
+  draft: Goal
+  setDraft: (g: Goal) => void
+  error: string
+  onSave: () => void
+  onCancel: () => void
+  saveLabel: string
+}) {
+  return (
+    <div className="space-y-3">
+      <label className="block text-xs font-medium text-slate-500">
+        Goal name
+        <input
+          value={draft.name}
+          onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+          placeholder="e.g. Marriage, New car, Emergency fund"
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
+          aria-label="Goal name"
+        />
+      </label>
+      <div className="grid grid-cols-2 gap-3">
+        <label className="text-xs font-medium text-slate-500">
+          Target amount (₹)
+          <input
+            type="number"
+            value={draft.targetAmount || ''}
+            placeholder="1500000"
+            onChange={(e) => setDraft({ ...draft, targetAmount: Number(e.target.value) })}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </label>
+        <label className="text-xs font-medium text-slate-500">
+          Target date
+          <input
+            type="date"
+            value={draft.targetDate}
+            onChange={(e) => setDraft({ ...draft, targetDate: e.target.value })}
+            className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+          />
+        </label>
+      </div>
+      <label className="block text-xs font-medium text-slate-500">
+        Planned monthly SIP (₹/mo) — used for projections &amp; finish date
+        <input
+          type="number"
+          value={draft.monthlySip ?? 0}
+          onChange={(e) => setDraft({ ...draft, monthlySip: Number(e.target.value) || 0 })}
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+      </label>
+      <label className="block text-xs font-medium text-slate-500">
+        Note
+        <input
+          value={draft.note ?? ''}
+          onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+          className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+        />
+      </label>
+      {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
+      <div className="flex gap-2">
+        <button
+          onClick={() => {
+            haptics.success()
+            onSave()
+          }}
+          className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white"
+        >
+          {saveLabel}
+        </button>
+        <button
+          onClick={onCancel}
+          className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700"
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  )
+}
+
 export default function GoalsTab({
   goals,
   holdings,
@@ -33,13 +120,22 @@ export default function GoalsTab({
   onUpdateGoals: (goals: Goal[]) => void
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState<Goal | null>(null)
   const [editError, setEditError] = useState('')
   const stats = computeGoalStats(goals, holdings, allocations)
 
   const startEdit = (g: Goal) => {
     setEditingId(g.id)
+    setCreating(false)
     setDraft({ ...g })
+    setEditError('')
+  }
+  const cancelForm = () => {
+    // Creating or editing, cancelling discards the draft — nothing is added.
+    setEditingId(null)
+    setCreating(false)
+    setDraft(null)
     setEditError('')
   }
   const saveEdit = () => {
@@ -48,23 +144,31 @@ export default function GoalsTab({
       setEditError('Fill in a name, a target amount above ₹0, and a target date.')
       return
     }
-    onUpdateGoals(goals.map((g) => (g.id === draft.id ? draft : g)))
+    if (creating) {
+      // New goal is only added to the list now that its details are filled in.
+      onUpdateGoals([...goals, draft])
+    } else {
+      onUpdateGoals(goals.map((g) => (g.id === draft.id ? draft : g)))
+    }
     setEditingId(null)
+    setCreating(false)
     setDraft(null)
     setEditError('')
   }
   const addGoal = () => {
-    // Blank on purpose — every field is user-entered, nothing pre-filled.
-    const g: Goal = {
+    // Ask for the details FIRST — no blank goal is added to the list until
+    // the user fills the form and saves. Cancelling creates nothing.
+    setDraft({
       id: uid('goal'),
       name: '',
       targetAmount: 0,
       targetDate: '',
       monthlySip: 0,
       note: '',
-    }
-    onUpdateGoals([...goals, g])
-    startEdit(g)
+    })
+    setEditingId(null)
+    setCreating(true)
+    setEditError('')
   }
   const deleteGoal = (id: string) => {
     if (!window.confirm('Delete this goal? Holdings linked to it will become unallocated.')) return
@@ -74,19 +178,33 @@ export default function GoalsTab({
   if (goals.length === 0) {
     return (
       <div className="space-y-6">
-        <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
-          <p className="text-lg font-bold text-slate-900">No goals yet</p>
-          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-slate-500">
-            Create your first goal — name it, set the amount and target date, and add a monthly SIP.
-            Then link holdings to it from the Holdings tab, or import a CAS first.
-          </p>
-          <button
-            onClick={addGoal}
-            className="mt-4 w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white sm:w-auto"
-          >
-            + Create your first goal
-          </button>
-        </div>
+        {creating && draft ? (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <p className="mb-3 text-base font-semibold text-slate-900">New goal</p>
+            <GoalForm
+              draft={draft}
+              setDraft={setDraft}
+              error={editError}
+              onSave={saveEdit}
+              onCancel={cancelForm}
+              saveLabel="Create goal"
+            />
+          </div>
+        ) : (
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center shadow-sm">
+            <p className="text-lg font-bold text-slate-900">No goals yet</p>
+            <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-slate-500">
+              Create your first goal — name it, set the amount and target date, and add a monthly SIP.
+              Then link holdings to it from the Holdings tab, or import a CAS first.
+            </p>
+            <button
+              onClick={addGoal}
+              className="mt-4 w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white sm:w-auto"
+            >
+              + Create your first goal
+            </button>
+          </div>
+        )}
       </div>
     )
   }
@@ -116,6 +234,20 @@ export default function GoalsTab({
         </button>
       </div>
 
+      {creating && draft && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+          <p className="mb-3 text-base font-semibold text-slate-900">New goal</p>
+          <GoalForm
+            draft={draft}
+            setDraft={setDraft}
+            error={editError}
+            onSave={saveEdit}
+            onCancel={cancelForm}
+            saveLabel="Create goal"
+          />
+        </div>
+      )}
+
       <div className="grid gap-4 lg:grid-cols-2">
         {stats.map((s) => {
           const g = s.goal
@@ -144,69 +276,14 @@ export default function GoalsTab({
           return (
             <div key={g.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               {isEditing && draft ? (
-                <div className="space-y-3">
-                  <input
-                    value={draft.name}
-                    onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-                    className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
-                    aria-label="Goal name"
-                  />
-                  <div className="grid grid-cols-2 gap-3">
-                    <label className="text-xs font-medium text-slate-500">
-                      Target amount (₹)
-                      <input
-                        type="number"
-                        value={draft.targetAmount}
-                        onChange={(e) => setDraft({ ...draft, targetAmount: Number(e.target.value) })}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                      />
-                    </label>
-                    <label className="text-xs font-medium text-slate-500">
-                      Target date
-                      <input
-                        type="date"
-                        value={draft.targetDate}
-                        onChange={(e) => setDraft({ ...draft, targetDate: e.target.value })}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                      />
-                    </label>
-                  </div>
-                  <label className="block text-xs font-medium text-slate-500">
-                    Planned monthly SIP (₹/mo) — used for projections &amp; finish date
-                    <input
-                      type="number"
-                      value={draft.monthlySip ?? 0}
-                      onChange={(e) => setDraft({ ...draft, monthlySip: Number(e.target.value) || 0 })}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </label>
-                  <label className="block text-xs font-medium text-slate-500">
-                    Note
-                    <input
-                      value={draft.note ?? ''}
-                      onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    />
-                  </label>
-                  {editError && <p className="text-xs font-medium text-rose-600">{editError}</p>}
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => {
-                        haptics.success()
-                        saveEdit()
-                      }}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-sm font-semibold text-white"
-                    >
-                      Save
-                    </button>
-                    <button
-                      onClick={() => { setEditingId(null); setDraft(null) }}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
+                <GoalForm
+                  draft={draft}
+                  setDraft={setDraft}
+                  error={editError}
+                  onSave={saveEdit}
+                  onCancel={cancelForm}
+                  saveLabel="Save"
+                />
               ) : (
                 <>
                   <div className="flex items-start justify-between gap-3">
