@@ -66,6 +66,7 @@ export default function App() {
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreClosing, setMoreClosing] = useState(false)
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
+  const [focusHoldingId, setFocusHoldingId] = useState<string | null>(null)
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
   const [chipSheetOpen, setChipSheetOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
@@ -767,6 +768,8 @@ export default function App() {
             onAddHolding={handleAddHolding}
             forceAdd={holdingsForceAdd}
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
+            focusHoldingId={focusHoldingId}
+            onFocusConsumed={() => setFocusHoldingId(null)}
             onPreviewTax={(id) => {
               setRedeemHoldingId(id)
               goTab('analysis')
@@ -905,6 +908,10 @@ export default function App() {
         dayChange={headerDayChange}
         lastNavRefresh={state.lastNavRefresh ?? null}
         onImportCas={() => goTab('cas')}
+        onSelectHolding={(id) => {
+          setFocusHoldingId(id)
+          goTab('holdings')
+        }}
       />
 
       <AuthModal

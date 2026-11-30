@@ -5,6 +5,7 @@
  * The header chip only ever shows a COMPLETE total; when any priceable fund
  * is missing history the sheet says so plainly and withholds the total.
  */
+import { useEffect } from 'react'
 import { HeaderDayChange, signedInr, signedPct } from '../lib/dayChange'
 import { brokerDisplayName } from '../lib/broker'
 import { fmtDate, inr, inrPrecise, pct } from '../lib/format'
@@ -26,13 +27,27 @@ export default function DayChangeSheet({
   dayChange,
   lastNavRefresh,
   onImportCas,
+  onSelectHolding,
 }: {
   open: boolean
   onClose: () => void
   dayChange: HeaderDayChange | null
   lastNavRefresh: string | null
   onImportCas: () => void
+  onSelectHolding?: (holdingId: string) => void
 }) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        haptics.tap()
+        onClose()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
   if (!open) return null
   const d = direction(dayChange?.totalChange ?? 0)
   const refreshLabel = lastNavRefresh
@@ -125,68 +140,89 @@ export default function DayChangeSheet({
                 const fd = direction(f.change)
                 const broker = brokerDisplayName(f.holding.broker)
                 return (
-                  <li
-                    key={f.holding.id}
-                    className="flex items-start justify-between gap-3 rounded-2xl border px-4 py-3"
-                    style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
-                  >
-                    <div className="min-w-0">
-                      <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                        {shortName(f.holding.name)}
-                      </p>
-                      <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                        NAV {inrPrecise(f.nav)} · {f.navDate ? fmtDate(f.navDate) : '—'}
-                        {broker ? ` · via ${broker}` : ''}
-                        {f.holding.folio ? ` · Folio ${f.holding.folio}` : ''}
-                      </p>
-                    </div>
-                    <div className="shrink-0 text-right">
-                      <p className="text-sm font-bold" style={{ color: fd.color }}>
-                        {fd.symbol} {signedInr(f.change)}
-                      </p>
-                      <p className="mt-0.5 text-xs font-semibold" style={{ color: fd.color }}>
-                        {signedPct(f.changePct)}
-                      </p>
-                    </div>
+                  <li key={f.holding.id}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap()
+                        onClose()
+                        onSelectHolding?.(f.holding.id)
+                      }}
+                      className="flex w-full items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition hover:opacity-85"
+                      style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                          {shortName(f.holding.name)}
+                        </p>
+                        <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                          NAV {inrPrecise(f.nav)} · {f.navDate ? fmtDate(f.navDate) : '—'}
+                          {broker ? ` · via ${broker}` : ''}
+                          {f.holding.folio ? ` · Folio ${f.holding.folio}` : ''}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-bold" style={{ color: fd.color }}>
+                          {fd.symbol} {signedInr(f.change)}
+                        </p>
+                        <p className="mt-0.5 text-xs font-semibold" style={{ color: fd.color }}>
+                          {signedPct(f.changePct)}
+                        </p>
+                      </div>
+                    </button>
                   </li>
                 )
               })}
               {dayChange.missing.map((h) => (
-                <li
-                  key={h.id}
-                  className="flex items-start justify-between gap-3 rounded-2xl border px-4 py-3"
-                  style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                      {shortName(h.name)}
+                <li key={h.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap()
+                      onClose()
+                      onSelectHolding?.(h.id)
+                    }}
+                    className="flex w-full items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition hover:opacity-85"
+                    style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                        {shortName(h.name)}
+                      </p>
+                      <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                        NAV history unavailable — tap to view fund in Holdings.
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
+                      —
                     </p>
-                    <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                      NAV history unavailable — not counted in today&rsquo;s change.
-                    </p>
-                  </div>
-                  <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
-                    —
-                  </p>
+                  </button>
                 </li>
               ))}
               {dayChange.excludedNoCode.map((h) => (
-                <li
-                  key={h.id}
-                  className="flex items-start justify-between gap-3 rounded-2xl border px-4 py-3"
-                  style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                      {shortName(h.name)}
+                <li key={h.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      haptics.tap()
+                      onClose()
+                      onSelectHolding?.(h.id)
+                    }}
+                    className="flex w-full items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition hover:opacity-85"
+                    style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
+                  >
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                        {shortName(h.name)}
+                      </p>
+                      <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                        No scheme code linked — tap to link or view in Holdings.
+                      </p>
+                    </div>
+                    <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
+                      —
                     </p>
-                    <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                      No scheme code linked — NAV unavailable, not counted in today&rsquo;s change.
-                    </p>
-                  </div>
-                  <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
-                    —
-                  </p>
+                  </button>
                 </li>
               ))}
             </ul>

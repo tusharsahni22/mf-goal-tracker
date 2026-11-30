@@ -25,6 +25,8 @@ export default function HoldingsTab({
   onPreviewTax,
   forceAdd,
   onForceAddConsumed,
+  focusHoldingId,
+  onFocusConsumed,
 }: {
   holdings: Holding[]
   goals: Goal[]
@@ -35,6 +37,8 @@ export default function HoldingsTab({
   onPreviewTax?: (holdingId: string) => void
   forceAdd?: boolean
   onForceAddConsumed?: () => void
+  focusHoldingId?: string | null
+  onFocusConsumed?: () => void
 }) {
   // First run (no holdings): show the add form straight away.
   const [showAdd, setShowAdd] = useState(holdings.length === 0)
@@ -84,6 +88,17 @@ export default function HoldingsTab({
       onForceAddConsumed?.()
     }
   }, [forceAdd, onForceAddConsumed])
+
+  // Redirected from Today's change popup: expand chart/orders and scroll to the fund card.
+  useEffect(() => {
+    if (!focusHoldingId) return
+    setExpandedChart(focusHoldingId)
+    setExpandedOrders(focusHoldingId)
+    window.setTimeout(() => {
+      document.getElementById(`holding-card-${focusHoldingId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }, 80)
+    onFocusConsumed?.()
+  }, [focusHoldingId, onFocusConsumed])
 
   const doMove = (holdingId: string) => {
     const m = move[holdingId]
@@ -523,7 +538,7 @@ export default function HoldingsTab({
           const total = allocationTotalForHolding(allocations, h.id, goals.map((g) => g.id))
           const isLinking = linkingId === h.id
           return (
-            <div key={h.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div key={h.id} id={`holding-card-${h.id}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="font-semibold text-slate-900">{h.name}</h3>

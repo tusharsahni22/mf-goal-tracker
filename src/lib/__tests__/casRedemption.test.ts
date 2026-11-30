@@ -1,11 +1,18 @@
 import { describe, expect, it } from 'vitest'
-import { computeRemainingInvested, isRedemptionTx, isStampDutyTx } from '../cas'
+import { computeRemainingInvested, isRedemptionTx, isStampDutyTx, parseAmount } from '../cas'
 
 describe('CAS parser — Stamp duty exclusion & Redemption FIFO invested', () => {
-  it('excludes stamp duty descriptions', () => {
+  it('excludes stamp duty and STT paid descriptions', () => {
     expect(isStampDutyTx('*** Stamp Duty ***')).toBe(true)
     expect(isStampDutyTx('Stamp Duty')).toBe(true)
+    expect(isStampDutyTx('*** STT Paid ***')).toBe(true)
     expect(isStampDutyTx('Purchase-BSE - Online')).toBe(false)
+  })
+
+  it('parses parenthesized negative amounts and units from CAMS/MFCentral CAS', () => {
+    expect(parseAmount('(4,962.96)')).toBeCloseTo(-4962.96, 2)
+    expect(parseAmount('(34.547)')).toBeCloseTo(-34.547, 3)
+    expect(parseAmount('143.66')).toBeCloseTo(143.66, 2)
   })
 
   it('detects redemptions, switch-outs, and SWP', () => {

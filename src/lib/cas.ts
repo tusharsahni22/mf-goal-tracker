@@ -43,7 +43,7 @@ function toDate(v: unknown): string {
 }
 
 export function isStampDutyTx(description?: string | null): boolean {
-  return Boolean(description && /stamp\s*duty/i.test(description))
+  return Boolean(description && /stamp\s*duty|\bstt\s*paid\b|\*\*\*\s*stt\b/i.test(description))
 }
 
 export function isRedemptionTx(description?: string | null, type?: unknown): boolean {
@@ -135,8 +135,12 @@ function dmyToIso(d: string): string {
   return `${m[3]}-${mo}-${m[1]}`
 }
 
-function parseAmount(s: string): number {
-  return parseFloat(s.replace(/,/g, ''))
+export function parseAmount(s: string): number {
+  const trimmed = s.trim()
+  const neg = trimmed.startsWith('(') && trimmed.endsWith(')')
+  const clean = trimmed.replace(/[(),]/g, '')
+  const val = parseFloat(clean)
+  return neg ? -Math.abs(val) : val
 }
 
 /**
@@ -337,7 +341,8 @@ export function parseMfCentralText(pages: string[]): ParsedCas | null {
     }
 
     // Transaction row: "DD-MMM-YYYY  <desc>  <amount>  <units>  <price>  <balance>"
-    const rowMatch = /^(\d{2}-[A-Za-z]{3}-\d{4})\s+(.+?)\s+(-?[\d,]+\.\d{2})\s+(-?[\d,]+\.\d{3})\s+(-?[\d,]+\.\d{2})\s+(-?[\d,]+\.\d{3})\s*$/.exec(line)
+    // Supports both -1,234.56 and (1,234.56) parenthesized negatives used in CAMS/MFCentral CAS PDFs.
+    const rowMatch = /^(\d{2}-[A-Za-z]{3}-\d{4})\s+(.+?)\s+(\(?-?[\d,]+\.\d{2}\)?)\s+(\(?-?[\d,]+\.\d{3}\)?)\s+(-?[\d,]+\.\d{2})\s+(-?[\d,]+\.\d{3})\s*$/.exec(line)
     if (rowMatch && current) {
       const key = rowMatch.slice(1).join('|')
       if (current.seen.has(key)) continue // Stimulsoft repeats the last row across page breaks
