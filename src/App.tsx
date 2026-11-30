@@ -124,7 +124,9 @@ export default function App() {
             setState({ ...cloud, navError: null, navFailedFunds: [] })
             cloudHydratedRef.current = true
             setSyncStatus('synced')
-            void refreshNav(cloud.holdings, true)
+            if (needsDailyNavRefresh(cloud.lastNavRefresh, cloud.holdings)) {
+              void refreshNav(cloud.holdings, true)
+            }
           } else {
             // First-time cloud login: push existing local state if non-empty
             cloudHydratedRef.current = true
@@ -305,11 +307,39 @@ export default function App() {
     setRefreshing(false)
   }
 
-  // Auto-refresh NAV on load (once, even under StrictMode's double effect).
+  /** True when NAV has not been refreshed since the latest 11:00 PM IST publish, or any MF holding lacks a NAV. */
+  const needsDailyNavRefresh = (lastIso: string | null | undefined, list: Holding[]): boolean => {
+    const hasMissing = list.some(
+      (h) => (h.assetType ?? 'mf') === 'mf' && (h.schemeCode == null || h.nav == null),
+    )
+    if (hasMissing) return true
+    if (!lastIso) return true
+    const refreshedAt = new Date(lastIso).getTime()
+    if (!Number.isFinite(refreshedAt)) return true
+
+    // Latest 23:00 IST (UTC+05:30) publish timestamp
+    const nowUtc = Date.now()
+    const istOffsetMs = 5.5 * 3600 * 1000
+    const istNow = new Date(nowUtc + istOffsetMs)
+    const cutoffIst = Date.UTC(
+      istNow.getUTCFullYear(),
+      istNow.getUTCMonth(),
+      istNow.getUTCDate(),
+      23,
+      0,
+      0,
+    ) - istOffsetMs
+    const latestPublishMs = nowUtc >= cutoffIst ? cutoffIst : cutoffIst - 24 * 3600 * 1000
+    return refreshedAt < latestPublishMs
+  }
+
+  // Auto-refresh NAV on load only when needed (once, even under StrictMode's double effect).
   useEffect(() => {
     if (refreshedOnce.current) return
     refreshedOnce.current = true
-    void refreshNav(state.holdings)
+    if (needsDailyNavRefresh(state.lastNavRefresh, state.holdings)) {
+      void refreshNav(state.holdings)
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -765,16 +795,22 @@ export default function App() {
             allocations={state.allocations}
             onUpdateAllocations={handleUpdateAllocations}
             onUpdateHoldings={(h) => update({ holdings: h })}
-            onCombineHoldings={(nextHoldings, nextAllocations) => {
+            onCombineHoldings={(nextHoldings, nextAllocations, preCombine) => {
               snapshot()
-              update({ holdings: nextHoldings, allocations: nextAllocations })
-              showNotice(`Combined duplicate folios — now ${nextHoldings.length} holdings.`, true)
+              update({ holdings: nextHoldings, allocations: nextAllocations, preCombine: preCombine ?? null })
+              showNotice(
+                preCombine
+                  ? `Combined duplicate folios — now ${nextHoldings.length} holdings.`
+                  : `Separated combined folios — now ${nextHoldings.length} holdings.`,
+                true,
+              )
             }}
             onAddHolding={handleAddHolding}
             forceAdd={holdingsForceAdd}
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
             focusHoldingId={focusHoldingId}
             onFocusConsumed={() => setFocusHoldingId(null)}
+            cloudPreCombine={state.preCombine ?? null}
             onPreviewTax={(id) => {
               setRedeemHoldingId(id)
               goTab('analysis')

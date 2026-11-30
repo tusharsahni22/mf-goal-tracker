@@ -192,6 +192,8 @@ export interface AppState {
   recurringExpenses?: RecurringExpenseRule[]
   /** Phase 9: Family / Household members */
   householdMembers?: HouseholdMember[]
+  /** Snapshot before combining duplicate folios so Undo works across devices. */
+  preCombine?: { holdings: Holding[]; allocations: Allocations } | null
 }
 
 export interface ParsedHolding {

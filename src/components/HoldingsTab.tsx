@@ -28,19 +28,25 @@ export default function HoldingsTab({
   onForceAddConsumed,
   focusHoldingId,
   onFocusConsumed,
+  cloudPreCombine,
 }: {
   holdings: Holding[]
   goals: Goal[]
   allocations: Allocations
   onUpdateAllocations: (a: Allocations) => void
   onUpdateHoldings: (h: Holding[]) => void
-  onCombineHoldings?: (h: Holding[], a: Allocations) => void
+  onCombineHoldings?: (
+    h: Holding[],
+    a: Allocations,
+    preCombine: { holdings: Holding[]; allocations: Allocations } | null,
+  ) => void
   onAddHolding: (h: Holding) => void
   onPreviewTax?: (holdingId: string) => void
   forceAdd?: boolean
   onForceAddConsumed?: () => void
   focusHoldingId?: string | null
   onFocusConsumed?: () => void
+  cloudPreCombine?: { holdings: Holding[]; allocations: Allocations } | null
 }) {
   // First run (no holdings): show the add form straight away.
   const [showAdd, setShowAdd] = useState(holdings.length === 0)
@@ -234,18 +240,16 @@ export default function HoldingsTab({
               type="button"
               onClick={() => {
                 if (!window.confirm('Combine duplicate folios (Demat + Non-Demat) of the same fund into one summed holding?')) return
+                const prevSnap = { holdings, allocations }
                 try {
-                  localStorage.setItem(
-                    'mf-goal-tracker-pre-combine',
-                    JSON.stringify({ holdings, allocations }),
-                  )
+                  localStorage.setItem('mf-goal-tracker-pre-combine', JSON.stringify(prevSnap))
                   setHasPreCombine(true)
                 } catch {
                   // ignore storage quota errors
                 }
                 const merged = combineSameHoldings(holdings, allocations, goals)
                 if (onCombineHoldings) {
-                  onCombineHoldings(merged.holdings, merged.allocations)
+                  onCombineHoldings(merged.holdings, merged.allocations, prevSnap)
                 } else {
                   onUpdateHoldings(merged.holdings)
                   onUpdateAllocations(merged.allocations)
@@ -256,16 +260,16 @@ export default function HoldingsTab({
             >
               Combine same funds ({countDuplicateGroups(holdings)})
             </button>
-          ) : hasPreCombine ? (
+          ) : (cloudPreCombine || hasPreCombine) ? (
             <button
               type="button"
               onClick={() => {
                 try {
                   const raw = localStorage.getItem('mf-goal-tracker-pre-combine')
-                  if (!raw) return
-                  const prev = JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations }
+                  const prev = cloudPreCombine ?? (raw ? (JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations }) : null)
+                  if (!prev) return
                   if (onCombineHoldings) {
-                    onCombineHoldings(prev.holdings, prev.allocations)
+                    onCombineHoldings(prev.holdings, prev.allocations, null)
                   } else {
                     onUpdateHoldings(prev.holdings)
                     onUpdateAllocations(prev.allocations)
