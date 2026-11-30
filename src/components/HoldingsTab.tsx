@@ -82,6 +82,13 @@ export default function HoldingsTab({
   const [assetTenureMonths, setAssetTenureMonths] = useState('12')
   const [assetCurrentVal, setAssetCurrentVal] = useState('')
   const [assetStockPrice, setAssetStockPrice] = useState('')
+  const [hasPreCombine, setHasPreCombine] = useState<boolean>(() => {
+    try {
+      return Boolean(localStorage.getItem('mf-goal-tracker-pre-combine'))
+    } catch {
+      return false
+    }
+  })
 
   // "Add a fund" from the Dashboard opens this form straight away.
   useEffect(() => {
@@ -222,11 +229,20 @@ export default function HoldingsTab({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-slate-900">Holdings &amp; goal linking</h2>
         <div className="flex flex-wrap items-center gap-2">
-          {countDuplicateGroups(holdings) > 0 && (
+          {countDuplicateGroups(holdings) > 0 ? (
             <button
               type="button"
               onClick={() => {
                 if (!window.confirm('Combine duplicate folios (Demat + Non-Demat) of the same fund into one summed holding?')) return
+                try {
+                  localStorage.setItem(
+                    'mf-goal-tracker-pre-combine',
+                    JSON.stringify({ holdings, allocations }),
+                  )
+                  setHasPreCombine(true)
+                } catch {
+                  // ignore storage quota errors
+                }
                 const merged = combineSameHoldings(holdings, allocations, goals)
                 if (onCombineHoldings) {
                   onCombineHoldings(merged.holdings, merged.allocations)
@@ -240,7 +256,32 @@ export default function HoldingsTab({
             >
               Combine same funds ({countDuplicateGroups(holdings)})
             </button>
-          )}
+          ) : hasPreCombine ? (
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  const raw = localStorage.getItem('mf-goal-tracker-pre-combine')
+                  if (!raw) return
+                  const prev = JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations }
+                  if (onCombineHoldings) {
+                    onCombineHoldings(prev.holdings, prev.allocations)
+                  } else {
+                    onUpdateHoldings(prev.holdings)
+                    onUpdateAllocations(prev.allocations)
+                  }
+                  localStorage.removeItem('mf-goal-tracker-pre-combine')
+                  setHasPreCombine(false)
+                  haptics.tap()
+                } catch {
+                  // ignore
+                }
+              }}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Separate combined funds (Undo)
+            </button>
+          ) : null}
           <button
             onClick={() => setShowAdd((v) => !v)}
             className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 sm:w-auto"

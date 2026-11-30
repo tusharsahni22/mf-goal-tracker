@@ -9,7 +9,8 @@ import Explain from './Explain'
 import PortfolioCharts, { EngagementCards } from './PortfolioCharts'
 import { useNavHistories } from '../lib/useNavHistory'
 import { portfolioValueSeries } from '../lib/charts'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
 
 /**
  * Selected-goal card — the ONLY place the selected goal's amount lives
@@ -139,6 +140,12 @@ export default function Dashboard({
   onAddFund: () => void
   onCreateGoal: () => void
 }) {
+  const [combineHoldingsTable, setCombineHoldingsTable] = useState(true)
+  const hasDupes = useMemo(() => countDuplicateGroups(holdings) > 0, [holdings])
+  const displayedHoldings = useMemo(
+    () => (combineHoldingsTable ? combineSameHoldings(holdings, allocations, goals).holdings : holdings),
+    [combineHoldingsTable, holdings, allocations, goals],
+  )
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
   const current = holdings.reduce((s, h) => s + h.currentValue, 0)
   const gain = current - invested
@@ -330,18 +337,35 @@ export default function Dashboard({
 
       {!isEmpty && (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-semibold text-slate-900">Holdings</h2>
-          <button onClick={onAddFund} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
-            + Add a fund
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasDupes && (
+              <button
+                type="button"
+                onClick={() => setCombineHoldingsTable((v) => !v)}
+                aria-pressed={combineHoldingsTable}
+                className="rounded-full border px-3 py-1.5 text-xs font-semibold"
+                style={
+                  combineHoldingsTable
+                    ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
+                    : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                }
+              >
+                {combineHoldingsTable ? '✓ Combined (Demat + Non-Demat)' : 'Combine same fund'}
+              </button>
+            )}
+            <button onClick={onAddFund} className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white">
+              + Add a fund
+            </button>
+          </div>
         </div>
         <p className="mt-1 text-xs text-slate-500">
           {withUnits} of {holdings.length} have units — NAV refresh can only revalue holdings with units.
         </p>
         {/* Mobile: stacked cards (no horizontal scroll) */}
         <div className="mt-4 space-y-2 md:hidden">
-          {holdings.map((h) => {
+          {displayedHoldings.map((h) => {
             const g = h.currentValue - h.invested
             return (
               <div key={h.id} className="rounded-xl border border-slate-200 p-3">
@@ -349,6 +373,7 @@ export default function Dashboard({
                 <p className="mt-0.5 text-xs text-slate-500">
                   {h.source === 'snapshot' ? `Snapshot · ${fmtDate(h.snapshotDate)}` : h.source === 'cas' ? 'From CAS' : 'Added manually'}
                   {h.schemeCode ? ` · AMFI ${h.schemeCode}` : ' · NAV not linked'}
+                  {h.folio ? ` · Folio ${h.folio}` : ''}
                 </p>
                 <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
                   <p className="text-xs text-slate-500">Invested</p><p className="text-right font-medium">{inr(h.invested)}</p>
@@ -365,6 +390,7 @@ export default function Dashboard({
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
                 <th className="py-2 pr-3 font-semibold">Fund</th>
+                <th className="py-2 pr-3 font-semibold">Folio No.</th>
                 <th className="py-2 pr-3 font-semibold">Units</th>
                 <th className="py-2 pr-3 font-semibold">Invested</th>
                 <th className="py-2 pr-3 font-semibold">Current</th>
@@ -373,7 +399,7 @@ export default function Dashboard({
               </tr>
             </thead>
             <tbody>
-              {holdings.map((h) => {
+              {displayedHoldings.map((h) => {
                 const g = h.currentValue - h.invested
                 return (
                   <tr key={h.id} className="border-b border-slate-100 last:border-0">
@@ -383,6 +409,9 @@ export default function Dashboard({
                         {h.source === 'snapshot' ? `Snapshot · ${fmtDate(h.snapshotDate)}` : h.source === 'cas' ? 'From CAS' : 'Added manually'}
                         {h.schemeCode ? ` · AMFI ${h.schemeCode}` : ' · NAV not linked'}
                       </p>
+                    </td>
+                    <td className="py-3 pr-3 text-xs text-slate-600">
+                      {h.folio || '—'}
                     </td>
                     <td className="py-3 pr-3 text-slate-700">
                       {h.units != null ? h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
