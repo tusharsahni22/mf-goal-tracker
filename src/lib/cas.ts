@@ -46,15 +46,76 @@ export function isStampDutyTx(description?: string | null): boolean {
   return Boolean(description && /stamp\s*duty/i.test(description))
 }
 
+export function isRedemptionTx(description?: string | null, type?: unknown): boolean {
+  const d = (description ?? '').toLowerCase()
+  const t = typeof type === 'string' ? type.toLowerCase() : ''
+  return /redempt|switch[\s_-]*out|swp\b|\bsell\b|lateral\s*shift\s*out|withdrawal/.test(`${d} ${t}`)
+}
+
+/**
+ * Compute remaining invested cost basis after FIFO redemptions.
+ * If there are no redemptions, equals sum of all purchase amounts.
+ */
+export function computeRemainingInvested(txns: Tx[]): number {
+  const sorted = [...txns]
+    .filter((t) => t.amount !== 0)
+    .sort((a, b) => a.date.localeCompare(b.date))
+  if (sorted.length === 0) return 0
+
+  const lots: { units: number; cost: number }[] = []
+  for (const t of sorted) {
+    if (t.amount > 0) {
+      const u = t.units != null && t.units > 0 ? t.units : t.nav && t.nav > 0 ? t.amount / t.nav : t.amount
+      lots.push({ units: u, cost: t.amount })
+    } else {
+      let sellU = t.units != null ? Math.abs(t.units) : t.nav && t.nav > 0 ? Math.abs(t.amount) / t.nav : 0
+      if (sellU <= 0) {
+        let remAmt = Math.abs(t.amount)
+        while (remAmt > 1e-6 && lots.length > 0) {
+          const lot = lots[0]
+          if (lot.cost <= remAmt) {
+            remAmt -= lot.cost
+            lots.shift()
+          } else {
+            const frac = remAmt / lot.cost
+            lot.units *= 1 - frac
+            lot.cost -= remAmt
+            remAmt = 0
+          }
+        }
+        continue
+      }
+      while (sellU > 1e-6 && lots.length > 0) {
+        const lot = lots[0]
+        if (lot.units <= sellU + 1e-9) {
+          sellU -= lot.units
+          lots.shift()
+        } else {
+          const frac = sellU / lot.units
+          lot.cost *= 1 - frac
+          lot.units -= sellU
+          sellU = 0
+        }
+      }
+    }
+  }
+  return lots.reduce((s, l) => s + Math.max(0, l.cost), 0)
+}
+
 function parseTx(raw: Record<string, unknown>): Tx | null {
   const date = toDate(raw.date ?? raw.transaction_date)
-  const amount = toNum(raw.amount ?? raw.value)
+  let amount = toNum(raw.amount ?? raw.value)
   const description = typeof raw.description === 'string' ? raw.description : undefined
   if (!date || amount === null || isStampDutyTx(description)) return null
+  let units = toNum(raw.units ?? raw.balance)
+  if (isRedemptionTx(description, raw.type)) {
+    amount = -Math.abs(amount)
+    if (units != null) units = -Math.abs(units)
+  }
   return {
     date,
     amount,
-    units: toNum(raw.units ?? raw.balance),
+    units,
     nav: toNum(raw.nav),
     description,
   }
@@ -189,8 +250,7 @@ export function parseMfCentralText(pages: string[]): ParsedCas | null {
 
   const finish = () => {
     if (!current) return
-    const buys = current.txns.filter((t) => t.amount > 0)
-    const invested = buys.reduce((s, t) => s + t.amount, 0)
+    const invested = computeRemainingInvested(current.txns)
     const h: ParsedHolding = {
       name: current.name,
       amc: current.amc,
@@ -288,7 +348,7 @@ export function parseMfCentralText(pages: string[]): ParsedCas | null {
       const nav = parseAmount(rowMatch[5])
       const description = rowMatch[2].trim()
       if (!date || amount === 0 || isStampDutyTx(description)) continue // non-cash events & stamp duty
-      if (/redempt/i.test(description)) {
+      if (isRedemptionTx(description) || amount < 0 || units < 0) {
         amount = -Math.abs(amount)
         units = -Math.abs(units)
       }
@@ -389,11 +449,10 @@ export async function parseCasPdf(file: File, password: string): Promise<ParsedC
       const schemes = (folio.schemes ?? []) as Record<string, unknown>[]
       const folioNo = String(folio.folio ?? folio.number ?? '')
       const parsed = schemes.map((s) => readScheme(s, folioNo))
-      // Invested = sum of purchase cash flows, when transactions are present.
+      // Invested = remaining FIFO cost basis after accounting for redemptions.
       for (const p of parsed) {
-        const buys = p.transactions.filter((t) => t.amount > 0)
-        if (buys.length > 0) {
-          p.invested = buys.reduce((sum, t) => sum + t.amount, 0)
+        if (p.transactions.length > 0) {
+          p.invested = computeRemainingInvested(p.transactions)
         }
       }
       folios.push({ folio: folioNo, amc: typeof folio.amc === 'string' ? folio.amc : undefined, schemes: parsed })

@@ -183,6 +183,14 @@ export const handler: Handler = async (event) => {
     }
 
     if (event.httpMethod === 'DELETE') {
+      const scope = event.queryStringParameters?.scope
+      if (scope === 'all') {
+        await Promise.all([
+          snapshotsCol.deleteMany({ userId: user.uid }),
+          archivedCol.deleteMany({ userId: user.uid }),
+        ])
+        return json(200, { ok: true, cleared: 'all' })
+      }
       const id = event.queryStringParameters?.id || ''
       if (!ObjectId.isValid(id)) {
         return json(400, { error: 'Valid snapshot id is required.' })

@@ -1,22 +1,34 @@
 import { useRef, useState } from 'react'
+import type { User } from 'firebase/auth'
 import type { AppState } from '../lib/types'
 import { exportJson, importJson } from '../lib/store'
 import { haptics, isHapticsEnabled, setHapticsEnabled } from '../lib/haptics'
 
 export default function BackupTab({
   state,
+  user,
   onImport,
   onReset,
   onLoadDemo,
+  onDeleteGoalsOnly,
+  onDeleteHoldingsOnly,
+  onDeleteBucketsOnly,
+  onDeleteCasHistoryOnly,
 }: {
   state: AppState
+  user?: User | null
   onImport: (s: AppState) => void
   onReset: () => void
   onLoadDemo: () => void
+  onDeleteGoalsOnly?: () => void
+  onDeleteHoldingsOnly?: () => void
+  onDeleteBucketsOnly?: () => void
+  onDeleteCasHistoryOnly?: () => Promise<void> | void
 }) {
   const fileRef = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState('')
   const [vibration, setVibration] = useState(isHapticsEnabled())
+  const [busyCasDelete, setBusyCasDelete] = useState(false)
 
   const doExport = () => {
     const blob = new Blob([exportJson(state)], { type: 'application/json' })
@@ -127,19 +139,81 @@ export default function BackupTab({
       </div>
 
       <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5">
-        <h3 className="font-semibold text-rose-800">Danger zone</h3>
+        <h3 className="font-semibold text-rose-800">Delete data selectively or reset</h3>
         <p className="mt-1 text-sm text-rose-700">
-          Clear all data resets the tracker to EMPTY — no holdings, no goals, zero totals. Export a
-          backup first if you have added anything you want to keep.
+          Delete only one part of your data (for example, Goals only or Saved CAS history only) without erasing
+          everything else — or do a full reset below.
         </p>
-        <button
-          onClick={() => {
-            if (window.confirm('Clear ALL data and reset to empty?')) onReset()
-          }}
-          className="mt-3 rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white"
-        >
-          Clear all data &amp; reset to empty
-        </button>
+
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">
+          {onDeleteGoalsOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(`Delete all ${state.goals.length} goal(s) and their links? Your holdings and CAS history will stay intact.`)) return
+                onDeleteGoalsOnly()
+                setMessage('All goals deleted. Holdings and CAS history were kept.')
+              }}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              Delete Goals only ({state.goals.length})
+            </button>
+          )}
+          {onDeleteHoldingsOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm(`Delete all ${state.holdings.length} holding(s)? Your goals and saved CAS history will stay intact.`)) return
+                onDeleteHoldingsOnly()
+                setMessage('All holdings deleted. Goals and saved CAS history were kept.')
+              }}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              Delete Holdings only ({state.holdings.length})
+            </button>
+          )}
+          {user && onDeleteCasHistoryOnly && (
+            <button
+              type="button"
+              disabled={busyCasDelete}
+              onClick={() => {
+                if (!window.confirm('Delete all saved CAS snapshots & archived older assets from MongoDB? Current holdings and goals will stay intact.')) return
+                setBusyCasDelete(true)
+                Promise.resolve(onDeleteCasHistoryOnly())
+                  .then(() => setMessage('Saved CAS history & archived assets deleted from MongoDB.'))
+                  .catch((e) => setMessage(e instanceof Error ? e.message : 'Failed to delete CAS history.'))
+                  .finally(() => setBusyCasDelete(false))
+              }}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+            >
+              {busyCasDelete ? 'Deleting CAS history…' : 'Delete Saved CAS History only (MongoDB)'}
+            </button>
+          )}
+          {onDeleteBucketsOnly && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm('Delete all buckets, fund groups, and activity log? Holdings and goals will stay intact.')) return
+                onDeleteBucketsOnly()
+                setMessage('Buckets, fund groups, and activity log cleared.')
+              }}
+              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              Delete Buckets &amp; Activity only
+            </button>
+          )}
+        </div>
+
+        <div className="mt-4 border-t border-rose-200 pt-3">
+          <button
+            onClick={() => {
+              if (window.confirm('Clear ALL data and reset to empty?')) onReset()
+            }}
+            className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white"
+          >
+            Clear all data &amp; reset to empty
+          </button>
+        </div>
       </div>
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

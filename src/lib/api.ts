@@ -103,3 +103,9 @@ export async function deleteCasSnapshot(id: string): Promise<{ ok: boolean; dele
     method: 'DELETE',
   })
 }
+
+export async function deleteAllCasHistory(): Promise<{ ok: boolean }> {
+  return authedFetch('/api/cas?scope=all', {
+    method: 'DELETE',
+  })
+}

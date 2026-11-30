@@ -13,6 +13,7 @@ import { computeHeaderDayChange, signedInr, signedPct } from './lib/dayChange'
 import { haptics } from './lib/haptics'
 import { logout, subscribeAuth } from './lib/firebase'
 import {
+  deleteAllCasHistory,
   deleteIndividualGoal,
   fetchCloudState,
   saveCasSnapshot,
@@ -802,6 +803,7 @@ export default function App() {
         {tab === 'backup' && (
           <BackupTab
             state={state}
+            user={user}
             onImport={(s) => {
               update({ ...s })
               setNotice('Backup imported.')
@@ -814,6 +816,21 @@ export default function App() {
             onLoadDemo={() => {
               setState(seedState())
               setNotice('Demo data loaded (29 Nov 2026 snapshot — sample data, not your data). Reset to empty any time from this tab.')
+            }}
+            onDeleteGoalsOnly={() => {
+              setGoals([])
+              update({ allocations: {} })
+            }}
+            onDeleteHoldingsOnly={() => {
+              update({ holdings: [], allocations: {}, lastNavRefresh: null, navError: null, navFailedFunds: [] })
+            }}
+            onDeleteBucketsOnly={() => {
+              update({ buckets: [], fundGroups: [], goalEvents: [] })
+            }}
+            onDeleteCasHistoryOnly={async () => {
+              await deleteAllCasHistory()
+              setCasRefreshKey((k) => k + 1)
+              setNotice('Saved CAS history & archived assets deleted from MongoDB.')
             }}
           />
         )}
