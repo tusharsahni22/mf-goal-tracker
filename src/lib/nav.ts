@@ -134,38 +134,52 @@ export async function fetchNavHistoryCached(schemeCode: number): Promise<NavPoin
 }
 
 export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
-  try {
-    // Same endpoint and payload as the history fetch — reuse it so charts share the cache.
-    const hist = await fetchNavHistoryCached(schemeCode)
-    const latest = hist[hist.length - 1]
-    if (!latest) throw new Error(`No NAV found for scheme ${schemeCode}`)
-    const prev = hist[hist.length - 2]
+  // Fetch only the last 14 days (~400 bytes) instead of the full multi-year history,
+  // so every fund gets both latest NAV and previous-day NAV fast without dropped downloads.
+  const end = new Date()
+  const start = new Date(end.getTime() - 14 * 24 * 3600 * 1000)
+  const fmt = (d: Date) => d.toISOString().slice(0, 10)
+
+  const recentJson = (await fetchJson(
+    `https://api.mfapi.in/mf/${schemeCode}?startDate=${fmt(start)}&endDate=${fmt(end)}`,
+  )) as {
+    meta?: { scheme_name?: string }
+    data?: { date: string; nav: string }[]
+  }
+
+  const rows = (recentJson.data ?? [])
+    .map((d) => ({ date: toISODate(d.date), nav: parseFloat(d.nav) }))
+    .filter((d) => Number.isFinite(d.nav) && d.date)
+    .sort((a, b) => a.date.localeCompare(b.date))
+
+  if (rows.length > 0) {
+    const latest = rows[rows.length - 1]
+    const prev = rows.length >= 2 ? rows[rows.length - 2] : null
     return {
       nav: latest.nav,
       date: latest.date,
-      schemeName: '',
+      schemeName: recentJson.meta?.scheme_name ?? '',
       prevNav: prev ? prev.nav : null,
       prevDate: prev ? prev.date : null,
     }
-  } catch (err) {
-    // Fallback to the lightweight /latest endpoint (~300 bytes) if the full-history
-    // download was dropped or timed out on mfapi.in.
-    const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}/latest`)) as {
-      meta?: { scheme_name?: string }
-      data?: { date: string; nav: string }[]
-    }
-    const row = json.data?.[0]
-    const nav = row ? parseFloat(row.nav) : NaN
-    if (!row || !Number.isFinite(nav)) {
-      throw err instanceof Error ? err : new Error(`No NAV found for scheme ${schemeCode}`)
-    }
-    return {
-      nav,
-      date: toISODate(row.date),
-      schemeName: json.meta?.scheme_name ?? '',
-      prevNav: null,
-      prevDate: null,
-    }
+  }
+
+  // Fallback to /latest if no NAVs were published in the last 14 days
+  const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}/latest`)) as {
+    meta?: { scheme_name?: string }
+    data?: { date: string; nav: string }[]
+  }
+  const row = json.data?.[0]
+  const nav = row ? parseFloat(row.nav) : NaN
+  if (!row || !Number.isFinite(nav)) {
+    throw new Error(`No NAV found for scheme ${schemeCode}`)
+  }
+  return {
+    nav,
+    date: toISODate(row.date),
+    schemeName: json.meta?.scheme_name ?? '',
+    prevNav: null,
+    prevDate: null,
   }
 }
 
@@ -187,4 +201,44 @@ export async function searchSchemes(query: string): Promise<SchemeSearchResult[]
   )) as { schemeCode: number; schemeName: string }[]
   if (!Array.isArray(json)) return []
   return json.slice(0, 12).map((s) => ({ schemeCode: s.schemeCode, schemeName: s.schemeName }))
+}
+
+/**
+ * Auto-resolve an AMFI schemeCode from a CAS scheme name via mfapi.in search.
+ * Matches Direct/Regular and Growth/IDCW preferences.
+ */
+export async function resolveSchemeCodeByName(rawName: string): Promise<number | null> {
+  const cleaned = rawName
+    .replace(/\s*-\s*(direct|regular)\s*plan.*$/i, '')
+    .replace(/\s+(direct|regular)\s*plan.*$/i, '')
+    .replace(/\s*-\s*(growth|idcw|dividend).*$/i, '')
+    .replace(/\([^)]*\)/g, '')
+    .trim()
+  const query = cleaned.length >= 4 ? cleaned : rawName.trim().slice(0, 40)
+  if (query.length < 3) return null
+
+  try {
+    const results = await searchSchemes(query)
+    if (results.length === 0) return null
+    const wantDirect = /direct/i.test(rawName)
+    const wantGrowth = /growth/i.test(rawName) || !/idcw|dividend/i.test(rawName)
+
+    let best: SchemeSearchResult | null = null
+    let bestScore = -1
+    for (const r of results) {
+      let score = 0
+      const isDirect = /direct/i.test(r.schemeName)
+      const isGrowth = /growth/i.test(r.schemeName) && !/idcw|dividend/i.test(r.schemeName)
+      if (wantDirect === isDirect) score += 4
+      if (wantGrowth === isGrowth) score += 3
+      if (r.schemeName.toLowerCase().includes(cleaned.toLowerCase())) score += 2
+      if (score > bestScore) {
+        bestScore = score
+        best = r
+      }
+    }
+    return best?.schemeCode ?? results[0].schemeCode
+  } catch {
+    return null
+  }
 }

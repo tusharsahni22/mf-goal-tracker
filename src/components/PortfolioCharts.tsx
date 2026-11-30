@@ -12,6 +12,7 @@ import {
 } from '../lib/charts'
 import { DonutChart, GroupedBars, LineChart, ProgressRing } from './charts'
 import { shortHoldingName } from '../lib/activity'
+import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
 import { milestones, streak, todayInsight } from '../lib/insights'
 
 /**
@@ -135,6 +136,8 @@ export default function PortfolioCharts({
   const { data: hist, loading, failed } = useNavHistories(codes)
   const [range, setRange] = useState<Range>('1Y')
   const [donutMode, setDonutMode] = useState<'fund' | 'goal' | 'category'>('fund')
+  const [combineFunds, setCombineFunds] = useState(false)
+  const hasDuplicates = useMemo(() => countDuplicateGroups(holdings) > 0, [holdings])
 
   const valueSeries = useMemo(() => portfolioValueSeries(holdings, hist), [holdings, hist])
   const hasUnits = codes.length > 0
@@ -151,7 +154,8 @@ export default function PortfolioCharts({
 
   const donutSegments = useMemo(() => {
     if (donutMode === 'fund') {
-      return holdings
+      const list = combineFunds ? combineSameHoldings(holdings, allocations, goals).holdings : holdings
+      return list
         .filter((h) => h.currentValue > 0)
         .map((h, i) => ({ label: shortHoldingName(h.name), value: h.currentValue, color: CHART_COLORS[i % CHART_COLORS.length] }))
     }
@@ -250,26 +254,43 @@ export default function PortfolioCharts({
           <ChartEmpty>Add a fund or import a CAS and your allocation will show up here.</ChartEmpty>
         ) : (
           <>
-            <div className="mb-3 flex gap-2" role="group" aria-label="Allocation view">
-              {([
-                ['fund', 'By fund'],
-                ['goal', 'By goal'],
-                ['category', 'By type'],
-              ] as const).map(([m, label]) => (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2" role="group" aria-label="Allocation view">
+              <div className="flex gap-2">
+                {([
+                  ['fund', 'By fund'],
+                  ['goal', 'By goal'],
+                  ['category', 'By type'],
+                ] as const).map(([m, label]) => (
+                  <button
+                    key={m}
+                    onClick={() => setDonutMode(m)}
+                    aria-pressed={donutMode === m}
+                    className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
+                    style={
+                      donutMode === m
+                        ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                        : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {donutMode === 'fund' && hasDuplicates && (
                 <button
-                  key={m}
-                  onClick={() => setDonutMode(m)}
-                  aria-pressed={donutMode === m}
-                  className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
+                  type="button"
+                  onClick={() => setCombineFunds((v) => !v)}
+                  aria-pressed={combineFunds}
+                  className="rounded-full border px-3 py-1.5 text-xs font-semibold"
                   style={
-                    donutMode === m
-                      ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
-                      : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                    combineFunds
+                      ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
+                      : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
                   }
                 >
-                  {label}
+                  {combineFunds ? '✓ Combined (Demat + Non-Demat)' : 'Combine same fund'}
                 </button>
-              ))}
+              )}
             </div>
             {donutSegments.length === 0 ? (
               <ChartEmpty>Nothing allocated yet — link your funds to goals from the Holdings tab.</ChartEmpty>

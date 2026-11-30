@@ -1,19 +1,22 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import type { Holding } from '../lib/types'
-import { inrShort } from '../lib/format'
+import { inr, inrShort, pct } from '../lib/format'
 import { useNavHistories } from '../lib/useNavHistory'
-import { toMs } from '../lib/charts'
+import { portfolioValueSeries, toMs } from '../lib/charts'
 import { LineChart } from './charts'
 import { shortHoldingName } from '../lib/activity'
 
-/** Per-holding NAV history line chart (1Y range). Tap the chart to read NAVs. */
+/** Per-holding Growth / P&L (Value vs Invested) and 12M NAV chart. */
 export default function HoldingChart({ holding }: { holding: Holding }) {
+  const [mode, setMode] = useState<'growth' | 'nav'>('growth')
   const { data, loading } = useNavHistories(holding.schemeCode != null ? [holding.schemeCode] : [])
   const hist = holding.schemeCode != null ? data[holding.schemeCode] ?? [] : []
+
   const year = useMemo(() => {
     const cutoff = Date.now() - 365 * 24 * 3600 * 1000
     return hist.filter((p) => toMs(p.date) >= cutoff)
   }, [hist])
+
   const change1y = useMemo(() => {
     if (year.length < 2) return null
     const first = year[0].nav
@@ -21,50 +24,132 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     return first > 0 ? ((last - first) / first) * 100 : null
   }, [year])
 
+  const growthSeries = useMemo(() => {
+    if (holding.schemeCode == null || hist.length === 0) return []
+    const pts = portfolioValueSeries([holding], { [holding.schemeCode]: hist })
+    if (pts.length === 0) return []
+    const firstTxnDate = (holding.transactions ?? [])
+      .map((t) => t.date)
+      .sort()[0]
+    if (!firstTxnDate) return pts.slice(-260)
+    return pts.filter((p) => p.date >= firstTxnDate)
+  }, [holding, hist])
+
+  const gain = holding.currentValue - holding.invested
+  const gainPct = holding.invested > 0 ? (gain / holding.invested) * 100 : 0
+
   if (holding.schemeCode == null) {
     return (
       <p className="mt-2 text-sm leading-relaxed text-slate-500">
-        Link this fund to a scheme (Holdings → Edit, or search by name) to see its NAV chart.
+        Link this fund to a scheme (Holdings → Link NAV scheme) to see its Growth, Profit/Loss, and NAV chart.
       </p>
     )
   }
-  if (loading) return <p className="mt-2 text-sm text-slate-500">Loading NAV history…</p>
-  if (year.length < 2) {
+  if (loading) return <p className="mt-2 text-sm text-slate-500">Loading NAV &amp; growth history…</p>
+  if (hist.length < 2) {
     return (
       <p className="mt-2 text-sm leading-relaxed text-slate-500">
         NAV history didn&rsquo;t load for this fund — check your connection and tap Refresh NAV.
       </p>
     )
   }
+
   return (
-    <div className="mt-3">
-      <p className="mb-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-        NAV, last 12 months
-        {change1y != null && (
-          <>
-            {' — '}
-            <strong style={{ color: change1y >= 0 ? 'var(--success)' : 'var(--error)' }}>
-              {change1y >= 0 ? '+' : ''}{change1y.toFixed(1)}% in 1Y
-            </strong>
-          </>
-        )}
-      </p>
-      <LineChart
-        height={180}
-        yFmt={(n) => `₹${n.toFixed(2)}`}
-        xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
-        series={[
-          {
-            label: shortHoldingName(holding.name),
-            color: 'var(--primary)',
-            area: true,
-            points: year.map((p) => ({ x: toMs(p.date), y: p.nav })),
-          },
-        ]}
-      />
-      <p className="mt-1 text-sm text-slate-500">
+    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+          {mode === 'growth' ? (
+            <>
+              Growth &amp; Profit/Loss —{' '}
+              <strong style={{ color: gain >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                {gain >= 0 ? '+' : ''}{inr(gain)} ({pct(gainPct, 1)})
+              </strong>
+            </>
+          ) : (
+            <>
+              NAV, last 12 months
+              {change1y != null && (
+                <>
+                  {' — '}
+                  <strong style={{ color: change1y >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                    {change1y >= 0 ? '+' : ''}{change1y.toFixed(1)}% in 1Y
+                  </strong>
+                </>
+              )}
+            </>
+          )}
+        </div>
+        <div className="flex gap-1.5">
+          <button
+            type="button"
+            onClick={() => setMode('growth')}
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              mode === 'growth' ? 'bg-indigo-600 text-white' : 'border border-slate-300 bg-white text-slate-700'
+            }`}
+            style={{ minHeight: 0 }}
+          >
+            Growth &amp; P/L
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('nav')}
+            className={`rounded-full px-3 py-1 text-xs font-semibold ${
+              mode === 'nav' ? 'bg-indigo-600 text-white' : 'border border-slate-300 bg-white text-slate-700'
+            }`}
+            style={{ minHeight: 0 }}
+          >
+            NAV (12M)
+          </button>
+        </div>
+      </div>
+
+      {mode === 'growth' && growthSeries.length >= 2 ? (
+        <LineChart
+          height={200}
+          yFmt={(n) => inrShort(n)}
+          tooltipYFmt={(n) => inr(n)}
+          xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+          series={[
+            {
+              label: 'Value',
+              color: 'var(--primary)',
+              area: true,
+              points: growthSeries.map((p) => ({ x: toMs(p.date), y: p.value })),
+            },
+            ...(growthSeries.some((p) => p.invested != null)
+              ? [
+                  {
+                    label: 'Invested',
+                    color: '#9ca3af',
+                    dashed: true,
+                    points: growthSeries
+                      .filter((p) => p.invested != null)
+                      .map((p) => ({ x: toMs(p.date), y: p.invested as number })),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      ) : (
+        <LineChart
+          height={180}
+          yFmt={(n) => `₹${n.toFixed(2)}`}
+          tooltipYFmt={(n) => `₹${n.toFixed(2)}`}
+          xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}
+          series={[
+            {
+              label: shortHoldingName(holding.name),
+              color: 'var(--primary)',
+              area: true,
+              points: year.map((p) => ({ x: toMs(p.date), y: p.nav })),
+            },
+          ]}
+        />
+      )}
+
+      <p className="mt-1 text-xs text-slate-500">
         Latest NAV ₹{hist[hist.length - 1]?.nav.toFixed(2) ?? '—'} as on{' '}
-        {hist[hist.length - 1]?.date ?? '—'} · {inrShort(holding.currentValue)} current value.
+        {hist[hist.length - 1]?.date ?? '—'} · Invested {inr(holding.invested)} · Value {inrShort(holding.currentValue)}.
       </p>
     </div>
   )

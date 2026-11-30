@@ -6,6 +6,7 @@ import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
+import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
 import {
   ASSET_TYPE_LABELS,
   fdMaturityValue,
@@ -50,6 +51,21 @@ export default function HoldingsTab({
   const [assignGoal, setAssignGoal] = useState('goal-retirement')
   const [move, setMove] = useState<Record<string, { from: string; to: string; pct: string }>>({})
   const [expandedChart, setExpandedChart] = useState<string | null>(null)
+  const [expandedOrders, setExpandedOrders] = useState<string | null>(null)
+  const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null)
+  const [editDraft, setEditDraft] = useState<{ name: string; invested: string; currentValue: string; units: string }>({
+    name: '',
+    invested: '',
+    currentValue: '',
+    units: '',
+  })
+  const [newOrder, setNewOrder] = useState<{ date: string; kind: 'buy' | 'sell'; amount: string; units: string; note: string }>({
+    date: new Date().toISOString().slice(0, 10),
+    kind: 'buy',
+    amount: '',
+    units: '',
+    note: '',
+  })
   const [assetType, setAssetType] = useState<AssetType>('mf')
   const [assetName, setAssetName] = useState('')
   const [assetRate, setAssetRate] = useState('7.1')
@@ -188,12 +204,29 @@ export default function HoldingsTab({
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-slate-900">Holdings &amp; goal linking</h2>
-        <button
-          onClick={() => setShowAdd((v) => !v)}
-          className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 sm:w-auto"
-        >
-          + Add holding manually
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {countDuplicateGroups(holdings) > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!window.confirm('Combine duplicate folios (Demat + Non-Demat) of the same fund into one summed holding?')) return
+                const merged = combineSameHoldings(holdings, allocations, goals)
+                onUpdateHoldings(merged.holdings)
+                onUpdateAllocations(merged.allocations)
+                haptics.success()
+              }}
+              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+            >
+              Combine same funds ({countDuplicateGroups(holdings)})
+            </button>
+          )}
+          <button
+            onClick={() => setShowAdd((v) => !v)}
+            className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 sm:w-auto"
+          >
+            + Add holding manually
+          </button>
+        </div>
       </div>
 
       {showAdd && (
@@ -508,16 +541,43 @@ export default function HoldingsTab({
                     ) : null
                   })()}
                 </div>
-                <div className="flex gap-2">
+                <div className="flex flex-wrap gap-2">
                   {h.schemeCode && (
                     <button
                       onClick={() => setExpandedChart(expandedChart === h.id ? null : h.id)}
                       className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
                       aria-expanded={expandedChart === h.id}
                     >
-                      {expandedChart === h.id ? 'Hide NAV chart' : 'NAV chart'}
+                      {expandedChart === h.id ? 'Hide P&L / NAV chart' : 'Growth & P/L chart'}
                     </button>
                   )}
+                  <button
+                    onClick={() => setExpandedOrders(expandedOrders === h.id ? null : h.id)}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    aria-expanded={expandedOrders === h.id}
+                  >
+                    {expandedOrders === h.id
+                      ? 'Hide orders'
+                      : `Orders & monthly (${(h.transactions ?? []).length})`}
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (editingHoldingId === h.id) {
+                        setEditingHoldingId(null)
+                      } else {
+                        setEditingHoldingId(h.id)
+                        setEditDraft({
+                          name: h.name,
+                          invested: String(h.invested),
+                          currentValue: String(h.currentValue),
+                          units: h.units != null ? String(h.units) : '',
+                        })
+                      }
+                    }}
+                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                  >
+                    {editingHoldingId === h.id ? 'Cancel edit' : 'Edit asset'}
+                  </button>
                   {!h.schemeCode && (
                     <button
                       onClick={() => { setLinkingId(isLinking ? null : h.id); setLinkResults([]); setLinkQuery('') }}
@@ -538,7 +598,316 @@ export default function HoldingsTab({
                 </div>
               </div>
 
+              {editingHoldingId === h.id && (
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Manage asset details
+                  </p>
+                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+                    <label className="text-xs text-slate-500">
+                      Name
+                      <input
+                        value={editDraft.name}
+                        onChange={(e) => setEditDraft((d) => ({ ...d, name: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      />
+                    </label>
+                    <label className="text-xs text-slate-500">
+                      Invested (₹)
+                      <input
+                        type="number"
+                        value={editDraft.invested}
+                        onChange={(e) => setEditDraft((d) => ({ ...d, invested: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      />
+                    </label>
+                    <label className="text-xs text-slate-500">
+                      Current Value (₹)
+                      <input
+                        type="number"
+                        value={editDraft.currentValue}
+                        onChange={(e) => setEditDraft((d) => ({ ...d, currentValue: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      />
+                    </label>
+                    <label className="text-xs text-slate-500">
+                      Units (optional)
+                      <input
+                        type="number"
+                        step="any"
+                        value={editDraft.units}
+                        onChange={(e) => setEditDraft((d) => ({ ...d, units: e.target.value }))}
+                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                      />
+                    </label>
+                  </div>
+                  <div className="mt-2 flex gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateHoldings(
+                          holdings.map((x) =>
+                            x.id === h.id
+                              ? {
+                                  ...x,
+                                  name: editDraft.name.trim() || x.name,
+                                  invested: Number(editDraft.invested) || 0,
+                                  currentValue: Number(editDraft.currentValue) || 0,
+                                  units: editDraft.units.trim() ? Number(editDraft.units) || 0 : null,
+                                }
+                              : x,
+                          ),
+                        )
+                        setEditingHoldingId(null)
+                        haptics.success()
+                      }}
+                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                      style={{ minHeight: 0 }}
+                    >
+                      Save asset
+                    </button>
+                  </div>
+                </div>
+              )}
+
               {expandedChart === h.id && <HoldingChart holding={h} />}
+
+              {expandedOrders === h.id && (() => {
+                const txns = [...(h.transactions ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+                const monthlyMap = new Map<string, { orders: number; added: number }>()
+                for (const t of txns) {
+                  const ym = t.date.slice(0, 7)
+                  const cur = monthlyMap.get(ym) ?? { orders: 0, added: 0 }
+                  cur.orders += 1
+                  cur.added += t.amount
+                  monthlyMap.set(ym, cur)
+                }
+                let running = 0
+                const monthlyRows = [...monthlyMap.entries()]
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([ym, info]) => {
+                    running += info.added
+                    const label = new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-IN', {
+                      month: 'short',
+                      year: 'numeric',
+                    })
+                    return { ym, label, orders: info.orders, added: info.added, cumulative: running }
+                  })
+
+                const addOrderToHolding = () => {
+                  const rawAmt = parseFloat(newOrder.amount)
+                  if (!newOrder.date || !Number.isFinite(rawAmt) || rawAmt <= 0) return
+                  const signedAmt = newOrder.kind === 'sell' ? -Math.abs(rawAmt) : Math.abs(rawAmt)
+                  const rawUnits = parseFloat(newOrder.units)
+                  const signedUnits =
+                    Number.isFinite(rawUnits) && rawUnits > 0
+                      ? newOrder.kind === 'sell'
+                        ? -Math.abs(rawUnits)
+                        : Math.abs(rawUnits)
+                      : null
+                  const nextTxns = [
+                    ...(h.transactions ?? []),
+                    {
+                      date: newOrder.date,
+                      amount: signedAmt,
+                      units: signedUnits,
+                      description:
+                        newOrder.note.trim() || (newOrder.kind === 'sell' ? 'Redemption (Manual)' : 'Purchase / SIP (Manual)'),
+                    },
+                  ]
+                  onUpdateHoldings(
+                    holdings.map((x) =>
+                      x.id === h.id
+                        ? {
+                            ...x,
+                            transactions: nextTxns,
+                            invested: Math.max(0, x.invested + signedAmt),
+                            currentValue: Math.max(0, x.currentValue + signedAmt),
+                            units: signedUnits != null ? Math.max(0, (x.units ?? 0) + signedUnits) : x.units,
+                          }
+                        : x,
+                    ),
+                  )
+                  setNewOrder({
+                    date: new Date().toISOString().slice(0, 10),
+                    kind: 'buy',
+                    amount: '',
+                    units: '',
+                    note: '',
+                  })
+                  haptics.success()
+                }
+
+                const deleteOrderFromHolding = (idxInSorted: number) => {
+                  const target = txns[idxInSorted]
+                  if (!target) return
+                  const remaining = [...(h.transactions ?? [])]
+                  const pos = remaining.findIndex(
+                    (t) => t.date === target.date && t.amount === target.amount && t.description === target.description,
+                  )
+                  if (pos >= 0) remaining.splice(pos, 1)
+                  onUpdateHoldings(
+                    holdings.map((x) =>
+                      x.id === h.id
+                        ? {
+                            ...x,
+                            transactions: remaining,
+                            invested: Math.max(0, x.invested - target.amount),
+                            units:
+                              target.units != null && x.units != null
+                                ? Math.max(0, x.units - target.units)
+                                : x.units,
+                          }
+                        : x,
+                    ),
+                  )
+                }
+
+                return (
+                  <div className="mt-3 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Monthly Investment Breakdown &amp; All Orders (Start → End)
+                      </p>
+                      <span className="text-xs text-slate-600">
+                        Total Invested: <strong className="text-slate-900">{inr(h.invested)}</strong> · Current:{' '}
+                        <strong className="text-slate-900">{inr(h.currentValue)}</strong>
+                      </span>
+                    </div>
+
+                    {monthlyRows.length > 0 ? (
+                      <div>
+                        <p className="mb-1.5 text-xs font-semibold text-slate-700">Month-by-month additions</p>
+                        <div className="max-h-52 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-500">
+                                <th className="px-3 py-1.5 font-medium">Month</th>
+                                <th className="px-3 py-1.5 font-medium">Orders</th>
+                                <th className="px-3 py-1.5 font-medium">Added in month</th>
+                                <th className="px-3 py-1.5 font-medium">Cumulative invested</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {monthlyRows.map((r) => (
+                                <tr key={r.ym} className="border-b border-slate-100 last:border-0">
+                                  <td className="px-3 py-1.5 font-medium text-slate-900">{r.label}</td>
+                                  <td className="px-3 py-1.5 text-slate-600">{r.orders}</td>
+                                  <td className={`px-3 py-1.5 font-semibold ${r.added >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                    {r.added >= 0 ? '+' : ''}{inr(r.added)}
+                                  </td>
+                                  <td className="px-3 py-1.5 font-medium text-slate-900">{inr(r.cumulative)}</td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-slate-500">
+                        No individual orders recorded yet — import a Detailed CAS or add an order below.
+                      </p>
+                    )}
+
+                    {txns.length > 0 && (
+                      <div>
+                        <p className="mb-1.5 text-xs font-semibold text-slate-700">All orders ({txns.length})</p>
+                        <div className="max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                          <table className="w-full text-left text-xs">
+                            <thead>
+                              <tr className="border-b border-slate-200 text-slate-500">
+                                <th className="px-3 py-1.5 font-medium">Date</th>
+                                <th className="px-3 py-1.5 font-medium">Order / Description</th>
+                                <th className="px-3 py-1.5 font-medium">Units</th>
+                                <th className="px-3 py-1.5 font-medium">NAV</th>
+                                <th className="px-3 py-1.5 font-medium">Amount</th>
+                                <th className="px-3 py-1.5 font-medium" />
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {txns.map((t, idx) => (
+                                <tr key={`${t.date}-${idx}`} className="border-b border-slate-100 last:border-0">
+                                  <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">{fmtDate(t.date)}</td>
+                                  <td className="px-3 py-1.5 text-slate-800">{t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}</td>
+                                  <td className="px-3 py-1.5 text-slate-600">
+                                    {t.units != null ? t.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
+                                  </td>
+                                  <td className="px-3 py-1.5 text-slate-600">{t.nav != null ? `₹${t.nav.toFixed(2)}` : '—'}</td>
+                                  <td className={`px-3 py-1.5 font-semibold whitespace-nowrap ${t.amount >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
+                                    {t.amount >= 0 ? '+' : ''}{inr(t.amount)}
+                                  </td>
+                                  <td className="px-2 py-1.5 text-right">
+                                    <button
+                                      type="button"
+                                      onClick={() => deleteOrderFromHolding(idx)}
+                                      className="text-rose-600 hover:underline"
+                                      title="Delete order"
+                                    >
+                                      ✕
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Add Buy / Sell / SIP order */}
+                    <div className="border-t border-slate-200 pt-3">
+                      <p className="mb-2 text-xs font-semibold text-slate-700">+ Add Buy / Sell / SIP order</p>
+                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                        <input
+                          type="date"
+                          value={newOrder.date}
+                          onChange={(e) => setNewOrder((o) => ({ ...o, date: e.target.value }))}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <select
+                          value={newOrder.kind}
+                          onChange={(e) => setNewOrder((o) => ({ ...o, kind: e.target.value as 'buy' | 'sell' }))}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
+                        >
+                          <option value="buy">Buy / SIP (+)</option>
+                          <option value="sell">Sell / Redeem (−)</option>
+                        </select>
+                        <input
+                          type="number"
+                          placeholder="Amount (₹)"
+                          value={newOrder.amount}
+                          onChange={(e) => setNewOrder((o) => ({ ...o, amount: e.target.value }))}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <input
+                          type="number"
+                          step="any"
+                          placeholder="Units (optional)"
+                          value={newOrder.units}
+                          onChange={(e) => setNewOrder((o) => ({ ...o, units: e.target.value }))}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                        />
+                        <div className="flex gap-2">
+                          <input
+                            placeholder="Note (e.g. Monthly SIP)"
+                            value={newOrder.note}
+                            onChange={(e) => setNewOrder((o) => ({ ...o, note: e.target.value }))}
+                            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={addOrderToHolding}
+                            className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                            style={{ minHeight: 0 }}
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })()}
 
               {/* Tax if you sell today — from CAS purchase dates (FIFO). Estimate, not tax advice. */}
               {(() => {

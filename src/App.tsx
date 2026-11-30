@@ -3,7 +3,7 @@ import type { User } from 'firebase/auth'
 import type { Allocations, AppState, Bucket, Expense, Goal, Holding, ParsedCas } from './lib/types'
 import { clearState, loadState, saveState } from './lib/store'
 import { emptyState, seedAllocations, seedState } from './lib/seed'
-import { fetchLatestNav } from './lib/nav'
+import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
 import { xirr } from './lib/xirr'
 import { classifyHolding, dayChangeForHolding } from './lib/analysis'
 import { fmtDate, inr } from './lib/format'
@@ -233,10 +233,8 @@ export default function App() {
   }
 
   const refreshNav = async (holdings: Holding[], quiet = false) => {
-    // Nothing to refresh: no holdings with a scheme code. Do NOT stamp a
-    // "last refresh" or show a "NAV refreshed" notice — nothing was refreshed,
-    // and the header must stay honestly on "NAV · pending".
-    if (holdings.filter((h) => h.schemeCode != null).length === 0) {
+    const mfHoldings = holdings.filter((h) => (h.assetType ?? 'mf') === 'mf')
+    if (mfHoldings.length === 0) {
       setRefreshing(false)
       return
     }
@@ -244,13 +242,25 @@ export default function App() {
     if (!quiet) setNotice('')
     const errors: string[] = []
     const failedFunds: string[] = []
+    const codeCache = new Map<string, number | null>()
     const updated = await Promise.all(
       holdings.map(async (h) => {
-        if (h.schemeCode == null) return h
+        if ((h.assetType ?? 'mf') !== 'mf') return h
+        let code = h.schemeCode ?? null
+        if (code == null) {
+          const key = h.name.trim().toLowerCase()
+          if (codeCache.has(key)) {
+            code = codeCache.get(key) ?? null
+          } else {
+            code = await resolveSchemeCodeByName(h.name)
+            codeCache.set(key, code)
+          }
+        }
+        if (code == null) return h
         try {
-          const r = await fetchLatestNav(h.schemeCode)
+          const r = await fetchLatestNav(code)
           const currentValue = h.units != null ? h.units * r.nav : h.currentValue
-          return { ...h, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue }
+          return { ...h, schemeCode: code, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue }
         } catch (e) {
           failedFunds.push(h.name.split(' — ')[0])
           // Safari reports a dropped download as a bare "Load failed" — say
@@ -264,13 +274,13 @@ export default function App() {
                 : raw
             }`,
           )
-          return h
+          return { ...h, schemeCode: code }
         }
       }),
     )
     // Check-in streak: a day counts when the app was opened and at least one
     // fund's NAV refreshed successfully. Local only, never leaves the device.
-    const succeeded = holdings.filter((h) => h.schemeCode != null).length - failedFunds.length
+    const succeeded = updated.filter((h) => h.schemeCode != null).length - failedFunds.length
     const today = localToday()
     const checkIns =
       succeeded > 0 && !(state.checkIns ?? []).includes(today)
