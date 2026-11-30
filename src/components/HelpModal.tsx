@@ -42,9 +42,9 @@ const HELP_ENTRIES = [
     text: 'Track all assets in one portfolio and link them to goals. EPF (8.25%) and PPF (7.1%) defaults are configurable; SGB pays 2.5% p.a. half-yearly on issue price.',
   },
   {
-    term: 'CAS Import & CSV Statement Import',
-    section: 'Import CAS / Expenses',
-    text: 'Both Detailed CAS PDFs and bank/card CSV statements are parsed 100% in your browser. Nothing is uploaded unless you sign in to sync with MongoDB.',
+    term: 'CAS Import',
+    section: 'Import CAS',
+    text: 'Detailed CAS PDFs are parsed 100% in your browser. Nothing is uploaded unless you sign in to sync with MongoDB.',
   },
 ]
 

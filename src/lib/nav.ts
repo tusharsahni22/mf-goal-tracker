@@ -133,54 +133,91 @@ export async function fetchNavHistoryCached(schemeCode: number): Promise<NavPoin
   return p
 }
 
-export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
+/** In-memory cache & deduplication for latest NAV (15m TTL) so duplicate folios share 1 request. */
+const latestCache = new Map<number, { at: number; data: NavResult }>()
+const latestInflight = new Map<number, Promise<NavResult>>()
+
+async function fetchLatestNavDirect(schemeCode: number): Promise<NavResult> {
   // Fetch only the last 14 days (~400 bytes) instead of the full multi-year history,
   // so every fund gets both latest NAV and previous-day NAV fast without dropped downloads.
   const end = new Date()
   const start = new Date(end.getTime() - 14 * 24 * 3600 * 1000)
   const fmt = (d: Date) => d.toISOString().slice(0, 10)
 
-  const recentJson = (await fetchJson(
-    `https://api.mfapi.in/mf/${schemeCode}?startDate=${fmt(start)}&endDate=${fmt(end)}`,
-  )) as {
-    meta?: { scheme_name?: string }
-    data?: { date: string; nav: string }[]
-  }
-
-  const rows = (recentJson.data ?? [])
-    .map((d) => ({ date: toISODate(d.date), nav: parseFloat(d.nav) }))
-    .filter((d) => Number.isFinite(d.nav) && d.date)
-    .sort((a, b) => a.date.localeCompare(b.date))
-
-  if (rows.length > 0) {
-    const latest = rows[rows.length - 1]
-    const prev = rows.length >= 2 ? rows[rows.length - 2] : null
-    return {
-      nav: latest.nav,
-      date: latest.date,
-      schemeName: recentJson.meta?.scheme_name ?? '',
-      prevNav: prev ? prev.nav : null,
-      prevDate: prev ? prev.date : null,
+  try {
+    const recentJson = (await fetchJson(
+      `https://api.mfapi.in/mf/${schemeCode}?startDate=${fmt(start)}&endDate=${fmt(end)}`,
+    )) as {
+      meta?: { scheme_name?: string }
+      data?: { date: string; nav: string }[]
     }
+
+    const rows = (recentJson.data ?? [])
+      .map((d) => ({ date: toISODate(d.date), nav: parseFloat(d.nav) }))
+      .filter((d) => Number.isFinite(d.nav) && d.date)
+      .sort((a, b) => a.date.localeCompare(b.date))
+
+    if (rows.length > 0) {
+      const latest = rows[rows.length - 1]
+      const prev = rows.length >= 2 ? rows[rows.length - 2] : null
+      return {
+        nav: latest.nav,
+        date: latest.date,
+        schemeName: recentJson.meta?.scheme_name ?? '',
+        prevNav: prev ? prev.nav : null,
+        prevDate: prev ? prev.date : null,
+      }
+    }
+  } catch {
+    // Fall through to /latest and server-side AMFI fallback
   }
 
-  // Fallback to /latest if no NAVs were published in the last 14 days
-  const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}/latest`)) as {
-    meta?: { scheme_name?: string }
-    data?: { date: string; nav: string }[]
+  try {
+    const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}/latest`)) as {
+      meta?: { scheme_name?: string }
+      data?: { date: string; nav: string }[]
+    }
+    const row = json.data?.[0]
+    const nav = row ? parseFloat(row.nav) : NaN
+    if (row && Number.isFinite(nav)) {
+      return {
+        nav,
+        date: toISODate(row.date),
+        schemeName: json.meta?.scheme_name ?? '',
+        prevNav: null,
+        prevDate: null,
+      }
+    }
+  } catch {
+    // Fall through to server-side /api/nav (AMFI NAVAll.txt fallback)
   }
-  const row = json.data?.[0]
-  const nav = row ? parseFloat(row.nav) : NaN
-  if (!row || !Number.isFinite(nav)) {
-    throw new Error(`No NAV found for scheme ${schemeCode}`)
-  }
-  return {
-    nav,
-    date: toISODate(row.date),
-    schemeName: json.meta?.scheme_name ?? '',
-    prevNav: null,
-    prevDate: null,
-  }
+
+  const res = await fetch(`/api/nav?code=${schemeCode}`)
+  if (!res.ok) throw new Error(`No NAV found for scheme ${schemeCode}`)
+  const data = (await res.json()) as NavResult
+  if (!Number.isFinite(data.nav)) throw new Error(`No NAV found for scheme ${schemeCode}`)
+  return data
+}
+
+export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
+  const hit = latestCache.get(schemeCode)
+  if (hit && Date.now() - hit.at < 15 * 60 * 1000) return hit.data
+  const pending = latestInflight.get(schemeCode)
+  if (pending) return pending
+  const p = runLimited(() => fetchLatestNavDirect(schemeCode)).then((data) => {
+    latestCache.set(schemeCode, { at: Date.now(), data })
+    return data
+  })
+  latestInflight.set(schemeCode, p)
+  void p.then(
+    () => {
+      if (latestInflight.get(schemeCode) === p) latestInflight.delete(schemeCode)
+    },
+    () => {
+      if (latestInflight.get(schemeCode) === p) latestInflight.delete(schemeCode)
+    },
+  )
+  return p
 }
 
 /** Full NAV history (up to 5Y), oldest first. Uses startDate/endDate to avoid dropped downloads on mfapi.in. */

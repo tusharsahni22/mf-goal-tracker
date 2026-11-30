@@ -78,18 +78,14 @@ describe('Phase 10 — Sharpe, Sortino, SGB, US shares & Spreadsheet round-trip'
     expect(m.dayChangeInr).toBe(4200)
   })
 
-  it('Spreadsheet CSV round-trip restores assets, expenses, and loans', () => {
+  it('Spreadsheet CSV round-trip restores assets', () => {
     const s = emptyState()
     s.holdings = [
       { id: 'h1', name: 'Nifty 50', assetType: 'mf', invested: 10_000, currentValue: 12_000, snapshotDate: '2026-11-30', source: 'manual' },
     ]
-    s.expenses = [{ id: 'e1', date: '2026-11-10', category: 'Food', amount: 500, note: 'Lunch' }]
-    s.loans = [{ id: 'l1', name: 'Home Loan', principal: 1_000_000, annualRatePct: 9, tenureMonths: 240 }]
     const csv = exportSpreadsheetCsv(s)
     const parsed = importSpreadsheetCsv(csv)
     expect(parsed.holdings).toHaveLength(1)
     expect(parsed.holdings[0].currentValue).toBe(12_000)
-    expect(parsed.expenses[0].amount).toBe(500)
-    expect(parsed.loans[0].principal).toBe(1_000_000)
   })
 })

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
-import type { Allocations, AppState, Bucket, Expense, Goal, Holding, ParsedCas } from './lib/types'
+import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas } from './lib/types'
 import { clearState, loadState, saveState } from './lib/store'
 import { emptyState, seedAllocations, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
@@ -28,12 +28,10 @@ import GoalsTab from './components/GoalsTab'
 import HoldingsTab from './components/HoldingsTab'
 import CasTab, { parsedToHoldings } from './components/CasTab'
 import AnalysisTab from './components/AnalysisTab'
-import DiscoverTab from './components/DiscoverTab'
 import BackupTab from './components/BackupTab'
 import RetirementTab from './components/RetirementTab'
-import ExpensesTab from './components/ExpensesTab'
 
-type Tab = 'dashboard' | 'goals' | 'holdings' | 'cas' | 'analysis' | 'discover' | 'retirement' | 'expenses' | 'backup'
+type Tab = 'dashboard' | 'goals' | 'holdings' | 'cas' | 'analysis' | 'retirement' | 'backup'
 
 const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'dashboard', label: 'Dashboard', short: 'Home' },
@@ -41,13 +39,11 @@ const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'holdings', label: 'Holdings', short: 'Holdings' },
   { id: 'cas', label: 'Import CAS', short: 'Upload' },
   { id: 'analysis', label: 'Analysis', short: 'Analysis' },
-  { id: 'discover', label: 'Discover', short: 'Discover' },
   { id: 'retirement', label: 'Retirement', short: 'Retire' },
-  { id: 'expenses', label: 'Expenses', short: 'Expenses' },
   { id: 'backup', label: 'Backup', short: 'Backup' },
 ]
 
-const MORE_TABS: Tab[] = ['holdings', 'discover', 'retirement', 'expenses', 'backup']
+const MORE_TABS: Tab[] = ['holdings', 'retirement', 'backup']
 // 5-slot bottom nav (PDFTool): Home | Goals | Upload FAB (true centre) | Analysis | More.
 // Holdings lives in the More menu (and stays reachable from the Dashboard holdings card).
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis']
@@ -123,14 +119,15 @@ export default function App() {
       fetchCloudState()
         .then(({ exists, state: cloud }) => {
           if (exists && cloud) {
-            setState(cloud)
+            setState({ ...cloud, navError: null, navFailedFunds: [] })
             cloudHydratedRef.current = true
             setSyncStatus('synced')
+            void refreshNav(cloud.holdings, true)
           } else {
             // First-time cloud login: push existing local state if non-empty
             cloudHydratedRef.current = true
             const current = loadState()
-            if (current.holdings.length > 0 || current.goals.length > 0 || (current.expenses?.length ?? 0) > 0) {
+            if (current.holdings.length > 0 || current.goals.length > 0) {
               saveCloudState(current)
                 .then(() => setSyncStatus('synced'))
                 .catch(() => setSyncStatus('error'))
@@ -438,8 +435,6 @@ export default function App() {
     showNotice(`Done — ${h.name.split(' — ')[0]} is now in your holdings.`, true)
   }
   const setBuckets = (buckets: Bucket[]) => update({ buckets })
-  const setExpenses = (expenses: Expense[]) => update({ expenses })
-  const setExpenseBudgets = (expenseBudgets: Record<string, number>) => update({ expenseBudgets })
 
   const goTab = (t: Tab, buzz: 'tap' | 'primary' | 'selection' | 'none' = 'tap') => {
     if (buzz === 'tap') haptics.tap()
@@ -469,7 +464,7 @@ export default function App() {
   }
 
   const moreIcon = (t: Tab): string =>
-    t === 'holdings' ? '▤' : t === 'retirement' ? '◐' : t === 'expenses' ? '₹' : '⤓'
+    t === 'holdings' ? '▤' : t === 'retirement' ? '◐' : '⤓'
 
   const navIcon = (t: Tab): string =>
     t === 'dashboard' ? '⌂' : t === 'goals' ? '◎' : t === 'holdings' ? '▤' : t === 'cas' ? '+' : t === 'analysis' ? '▦' : '⋯'
@@ -796,21 +791,12 @@ export default function App() {
             redeemHoldingId={redeemHoldingId}
           />
         )}
-        {tab === 'discover' && <DiscoverTab />}
         {tab === 'retirement' && (
           <RetirementTab
             goals={state.goals}
             holdings={state.holdings}
             allocations={state.allocations}
             onUpdateGoals={setGoals}
-          />
-        )}
-        {tab === 'expenses' && (
-          <ExpensesTab
-            expenses={state.expenses ?? []}
-            budgets={state.expenseBudgets ?? {}}
-            onUpdateExpenses={setExpenses}
-            onUpdateBudgets={setExpenseBudgets}
           />
         )}
         {tab === 'backup' && (

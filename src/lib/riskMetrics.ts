@@ -1,4 +1,4 @@
-import type { AppState, Expense, Holding, LoanItem } from './types'
+import type { AppState, Holding } from './types'
 
 export const DEFAULT_TBILL_91D_PCT = 6.5 // 91-day India T-bill indicative yield (configurable)
 
@@ -63,7 +63,7 @@ export function usShareMetrics(h: Holding): {
   return { valueUsd, valueInr, dayChangeUsd, dayChangeInr }
 }
 
-/** Spreadsheet (CSV/Excel-compatible) round-trip export for assets, expenses, and loans. */
+/** Spreadsheet (CSV/Excel-compatible) round-trip export for assets. */
 export function exportSpreadsheetCsv(state: AppState): string {
   const rows: string[] = ['Kind,Id,Name,CategoryOrType,AmountOrValue,Extra1,Extra2,Extra3']
   const esc = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`
@@ -82,37 +82,14 @@ export function exportSpreadsheetCsv(state: AppState): string {
       ].join(','),
     )
   }
-  for (const e of state.expenses ?? []) {
-    rows.push(
-      ['EXPENSE', esc(e.id), esc(e.note ?? ''), esc(e.category), e.amount, esc(e.date), '', ''].join(','),
-    )
-  }
-  for (const l of state.loans ?? []) {
-    rows.push(
-      [
-        'LOAN',
-        esc(l.id),
-        esc(l.name),
-        'loan',
-        l.principal,
-        l.annualRatePct,
-        l.tenureMonths,
-        '',
-      ].join(','),
-    )
-  }
   return rows.join('\n')
 }
 
 export function importSpreadsheetCsv(csvText: string): {
   holdings: Holding[]
-  expenses: Expense[]
-  loans: LoanItem[]
 } {
   const lines = csvText.split(/\r?\n/).filter(Boolean)
   const holdings: Holding[] = []
-  const expenses: Expense[] = []
-  const loans: LoanItem[] = []
 
   const parseLine = (line: string) => {
     const out: string[] = []
@@ -152,23 +129,7 @@ export function importSpreadsheetCsv(csvText: string): {
         source: 'manual',
         memberId: cols[7] || 'self',
       })
-    } else if (kind === 'EXPENSE') {
-      expenses.push({
-        id: cols[1],
-        note: cols[2],
-        category: cols[3] || 'Other',
-        amount: Number(cols[4]) || 0,
-        date: cols[5] || new Date().toISOString().slice(0, 10),
-      })
-    } else if (kind === 'LOAN') {
-      loans.push({
-        id: cols[1],
-        name: cols[2],
-        principal: Number(cols[4]) || 0,
-        annualRatePct: Number(cols[5]) || 9,
-        tenureMonths: Number(cols[6]) || 120,
-      })
     }
   }
-  return { holdings, expenses, loans }
+  return { holdings }
 }

@@ -1,7 +1,32 @@
 import type { NavPoint } from './nav'
-import { annualisedVolatilityPct, worstDrawdownPct } from './research'
 
 export type RebalanceFreq = 'never' | 'quarterly' | 'half-yearly' | 'yearly'
+
+function annualisedVolatilityPct(history: NavPoint[]): number | null {
+  if (history.length < 20) return null
+  const rets: number[] = []
+  for (let i = 1; i < history.length; i++) {
+    if (history[i - 1].nav > 0) rets.push((history[i].nav - history[i - 1].nav) / history[i - 1].nav)
+  }
+  if (rets.length < 10) return null
+  const mean = rets.reduce((s, r) => s + r, 0) / rets.length
+  const variance = rets.reduce((s, r) => s + (r - mean) ** 2, 0) / (rets.length - 1)
+  return Math.sqrt(variance) * Math.sqrt(252) * 100
+}
+
+function worstDrawdownPct(history: NavPoint[]): number | null {
+  if (history.length < 2) return null
+  let peak = history[0].nav
+  let worst = 0
+  for (const p of history) {
+    if (p.nav > peak) peak = p.nav
+    if (peak > 0) {
+      const dd = ((p.nav - peak) / peak) * 100
+      if (dd < worst) worst = dd
+    }
+  }
+  return worst
+}
 
 /**
  * Pearson correlation coefficient between two equal-length return series.

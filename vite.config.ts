@@ -16,7 +16,7 @@ function localNetlifyApiPlugin(): Plugin {
 
         const url = new URL(urlStr, 'http://localhost')
         const fnName = url.pathname.replace(/^\/api\//, '').split('/')[0]
-        if (!['state', 'goals', 'cas'].includes(fnName)) return next()
+        if (!['state', 'goals', 'cas', 'nav'].includes(fnName)) return next()
 
         try {
           const chunks: Buffer[] = []
