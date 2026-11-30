@@ -1,16 +1,29 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
+import type { User } from 'firebase/auth'
 import type { Holding, ParsedCas } from '../lib/types'
 import { parseCasPdf } from '../lib/cas'
-import { inr, pct, uid } from '../lib/format'
+import { fmtDate, inr, pct, uid } from '../lib/format'
 import { xirr } from '../lib/xirr'
 import { haptics } from '../lib/haptics'
+import {
+  deleteCasSnapshot,
+  fetchCasHistory,
+  type ArchivedAssetRecord,
+  type CasSnapshotRecord,
+} from '../lib/api'
 
 export default function CasTab({
   holdings,
   onApplyParsed,
+  user,
+  onOpenAuth,
+  casRefreshKey = 0,
 }: {
   holdings: Holding[]
   onApplyParsed: (parsed: ParsedCas, mode: 'replace' | 'merge') => void
+  user?: User | null
+  onOpenAuth?: () => void
+  casRefreshKey?: number
 }) {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
@@ -18,6 +31,48 @@ export default function CasTab({
   const [error, setError] = useState('')
   const [needsPassword, setNeedsPassword] = useState(false)
   const [parsed, setParsed] = useState<ParsedCas | null>(null)
+  const [snapshots, setSnapshots] = useState<CasSnapshotRecord[]>([])
+  const [archivedAssets, setArchivedAssets] = useState<ArchivedAssetRecord[]>([])
+  const [loadingHistory, setLoadingHistory] = useState(false)
+  const [historyError, setHistoryError] = useState('')
+  const [expandedSnapId, setExpandedSnapId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!user) {
+      setSnapshots([])
+      setArchivedAssets([])
+      setHistoryError('')
+      return
+    }
+    let cancelled = false
+    setLoadingHistory(true)
+    setHistoryError('')
+    fetchCasHistory()
+      .then((res) => {
+        if (cancelled) return
+        setSnapshots(res.snapshots)
+        setArchivedAssets(res.archivedAssets)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setHistoryError(err instanceof Error ? err.message : 'Could not load CAS history.')
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingHistory(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [user, casRefreshKey])
+
+  const handleDeleteSnapshot = async (id: string) => {
+    try {
+      await deleteCasSnapshot(id)
+      setSnapshots((prev) => prev.filter((s) => s.id !== id))
+    } catch (err) {
+      setHistoryError(err instanceof Error ? err.message : 'Failed to delete snapshot.')
+    }
+  }
 
   // Password is OPTIONAL: most MFCentral Detailed CAS files are not encrypted
   // and need no password at all. Always try first; only ask for the password
@@ -239,6 +294,161 @@ export default function CasTab({
           </p>
         </div>
       )}
+
+      {/* MongoDB CAS History & Older Assets */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-semibold text-slate-900">Saved CAS History &amp; Older Assets</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Every CAS import is archived to MongoDB so you keep historical CAS values and older/exited funds.
+            </p>
+          </div>
+          {!user && onOpenAuth && (
+            <button onClick={onOpenAuth} className="btn-primary text-xs">
+              Sign in to save &amp; view history
+            </button>
+          )}
+        </div>
+
+        {user && loadingHistory && (
+          <p className="mt-4 text-xs text-slate-500">Loading saved CAS snapshots from MongoDB…</p>
+        )}
+        {user && historyError && (
+          <p className="mt-4 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{historyError}</p>
+        )}
+
+        {user && !loadingHistory && snapshots.length === 0 && archivedAssets.length === 0 && !historyError && (
+          <p className="mt-4 text-xs text-slate-500">
+            No CAS snapshots saved yet. Import a Detailed CAS above to start recording your history.
+          </p>
+        )}
+
+        {user && snapshots.length > 0 && (
+          <div className="mt-4 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              CAS Snapshots ({snapshots.length})
+            </h3>
+            <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
+              {snapshots.map((snap) => {
+                const gain = snap.totalCurrentValue - snap.totalInvested
+                const expanded = expandedSnapId === snap.id
+                return (
+                  <div key={snap.id} className="rounded-xl border border-slate-200 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900">
+                          CAS on {fmtDate(snap.statementDate)}
+                        </div>
+                        <div className="text-xs text-slate-500">
+                          Uploaded {new Date(snap.uploadedAt).toLocaleString('en-IN')} · {snap.holdingsCount} funds ·{' '}
+                          <span className="uppercase">{snap.mode}</span>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <button
+                          onClick={() => setExpandedSnapId(expanded ? null : snap.id)}
+                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700"
+                        >
+                          {expanded ? 'Hide funds' : 'View funds'}
+                        </button>
+                        <button
+                          onClick={() => void handleDeleteSnapshot(snap.id)}
+                          className="rounded-lg px-2 py-1 text-xs text-rose-600 hover:bg-rose-50"
+                          title="Delete snapshot"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </div>
+                    <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                      <div>
+                        <span className="text-slate-500">Invested</span>
+                        <div className="font-semibold text-slate-900">{inr(snap.totalInvested)}</div>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">CAS Value</span>
+                        <div className="font-semibold text-slate-900">{inr(snap.totalCurrentValue)}</div>
+                      </div>
+                      <div>
+                        <span className="text-slate-500">Gain / Loss</span>
+                        <div className={`font-semibold ${gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          {gain >= 0 ? '+' : ''}{inr(gain)}
+                        </div>
+                      </div>
+                    </div>
+
+                    {expanded && snap.holdings.length > 0 && (
+                      <div className="mt-3 overflow-x-auto border-t border-slate-100 pt-3">
+                        <table className="w-full text-left text-xs">
+                          <thead>
+                            <tr className="text-slate-500">
+                              <th className="pb-1.5 pr-2 font-medium">Scheme</th>
+                              <th className="pb-1.5 pr-2 font-medium">Units</th>
+                              <th className="pb-1.5 pr-2 font-medium">Invested</th>
+                              <th className="pb-1.5 font-medium">Value</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {snap.holdings.map((h, idx) => (
+                              <tr key={`${h.folio ?? ''}-${idx}`} className="border-t border-slate-100">
+                                <td className="py-1.5 pr-2 font-medium text-slate-800">{h.name}</td>
+                                <td className="py-1.5 pr-2 text-slate-600">
+                                  {(h.units ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })}
+                                </td>
+                                <td className="py-1.5 pr-2 text-slate-600">{h.invested != null ? inr(h.invested) : '—'}</td>
+                                <td className="py-1.5 font-medium text-slate-800">
+                                  {h.currentValue != null ? inr(h.currentValue) : '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {user && archivedAssets.length > 0 && (
+          <div className="mt-6 space-y-3">
+            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Older / Archived Assets ({archivedAssets.length})
+            </h3>
+            <div className="overflow-x-auto rounded-xl border border-slate-200">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-slate-200 text-slate-500">
+                    <th className="px-3 py-2 font-medium">Scheme</th>
+                    <th className="px-3 py-2 font-medium">Folio</th>
+                    <th className="px-3 py-2 font-medium">Last Units</th>
+                    <th className="px-3 py-2 font-medium">Invested</th>
+                    <th className="px-3 py-2 font-medium">Last CAS Value</th>
+                    <th className="px-3 py-2 font-medium">As of</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {archivedAssets.map((a) => (
+                    <tr key={a.assetKey} className="border-b border-slate-100 last:border-0">
+                      <td className="px-3 py-2 font-medium text-slate-900">{a.name}</td>
+                      <td className="px-3 py-2 text-slate-600">{a.folio ?? '—'}</td>
+                      <td className="px-3 py-2 text-slate-700">
+                        {a.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}
+                      </td>
+                      <td className="px-3 py-2 text-slate-700">{inr(a.invested)}</td>
+                      <td className="px-3 py-2 font-medium text-slate-900">{inr(a.currentValue)}</td>
+                      <td className="px-3 py-2 text-slate-500">{fmtDate(a.snapshotDate)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

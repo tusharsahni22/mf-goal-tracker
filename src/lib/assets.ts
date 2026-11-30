@@ -1,0 +1,97 @@
+import type { AssetType, Holding } from './types'
+
+export const ASSET_TYPE_LABELS: Record<AssetType, string> = {
+  mf: 'Mutual Fund',
+  epf: 'EPF',
+  ppf: 'PPF',
+  nps: 'NPS',
+  fd: 'Fixed Deposit (FD)',
+  rd: 'Recurring Deposit (RD)',
+  stock: 'Stocks',
+  bond: 'Bonds / SGB',
+}
+
+export const STATUTORY_RATES = {
+  epf: { ratePct: 8.25, verifiedAsOf: '2026-11-30', source: 'EPFO FY 2024-25 notified rate (configurable)' },
+  ppf: { ratePct: 7.1, verifiedAsOf: '2026-11-30', source: 'Ministry of Finance Q3/Q4 small savings rate (configurable)' },
+} as const
+
+/**
+ * FD maturity value: P * (1 + r/n)^(n * years)
+ * V4 check: ₹1,00,000 @ 7% p.a. compounded quarterly (n=4) for 1 year → ₹1,07,185.90.
+ */
+export function fdMaturityValue(
+  principal: number,
+  annualRatePct: number,
+  years: number,
+  compoundingPerYear = 4,
+): number {
+  if (principal <= 0 || years <= 0) return Math.max(0, principal)
+  const r = Math.max(0, annualRatePct) / 100
+  const n = Math.max(1, compoundingPerYear)
+  return principal * Math.pow(1 + r / n, n * years)
+}
+
+/**
+ * RD maturity value using standard quarterly-compounded recurring deposit formula:
+ * Each monthly instalment i (1..months) compounds for (months - i + 1) months at quarterly rate.
+ */
+export function rdMaturityValue(
+  monthlyInstalment: number,
+  annualRatePct: number,
+  months: number,
+  compoundingPerYear = 4,
+): number {
+  if (monthlyInstalment <= 0 || months <= 0) return 0
+  const r = Math.max(0, annualRatePct) / 100
+  const n = Math.max(1, compoundingPerYear)
+  let total = 0
+  for (let m = 0; m < months; m++) {
+    const remYears = (months - m) / 12
+    total += monthlyInstalment * Math.pow(1 + r / n, n * remYears)
+  }
+  return total
+}
+
+/**
+ * PPF annual interest:
+ * Interest accrues monthly on the minimum balance between the 5th and last day of each month,
+ * and is credited once at the end of the financial year.
+ * V6 check: ₹1,50,000 held all 12 months @ 7.1% → ₹10,650 interest.
+ */
+export function ppfAnnualInterest(
+  monthlyMinBalances: number[],
+  annualRatePct: number = STATUTORY_RATES.ppf.ratePct,
+): number {
+  const r = Math.max(0, annualRatePct) / 100
+  let interest = 0
+  for (let i = 0; i < Math.min(12, monthlyMinBalances.length); i++) {
+    const bal = Math.max(0, monthlyMinBalances[i] || 0)
+    interest += (bal * r) / 12
+  }
+  return interest
+}
+
+/** Convenience: project PPF balance over `years` given starting balance and yearly contribution (deposited before 5th April). */
+export function projectPpfBalance(
+  openingBalance: number,
+  yearlyContribution: number,
+  annualRatePct: number,
+  years: number,
+): number {
+  let bal = Math.max(0, openingBalance)
+  for (let y = 0; y < years; y++) {
+    const effective = bal + Math.max(0, yearlyContribution)
+    const interest = ppfAnnualInterest(Array(12).fill(effective), annualRatePct)
+    bal = effective + interest
+  }
+  return bal
+}
+
+export function nonMfAssetCurrentValue(h: Holding): number {
+  const t = h.assetType ?? 'mf'
+  if (t === 'stock' && h.units != null && h.stockPrice != null) {
+    return Math.max(0, h.units * h.stockPrice)
+  }
+  return Math.max(0, h.currentValue)
+}

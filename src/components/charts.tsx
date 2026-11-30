@@ -45,6 +45,7 @@ export function LineChart({
   series,
   height = 220,
   yFmt,
+  tooltipYFmt,
   xFmt,
   target,
   targetLabel,
@@ -53,6 +54,7 @@ export function LineChart({
   series: ChartSeries[]
   height?: number
   yFmt: (n: number) => string
+  tooltipYFmt?: (n: number) => string
   xFmt: (x: number) => string
   target?: number
   targetLabel?: string
@@ -90,9 +92,9 @@ export function LineChart({
   const ticks = niceTicks(yMin, yMax)
   const xTicks = [0, 1, 2, 3].map((i) => xMin + ((xMax - xMin) * i) / 3)
 
-  const onTap = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = (e.currentTarget as SVGSVGElement).getBoundingClientRect()
-    const mx = ((e.clientX - rect.left) / rect.width) * w
+  const selectAtClientX = (svg: SVGSVGElement, clientX: number) => {
+    const rect = svg.getBoundingClientRect()
+    const mx = ((clientX - rect.left) / Math.max(1, rect.width)) * w
     const base = series[0].points
     if (base.length === 0) return
     let best = 0
@@ -107,17 +109,37 @@ export function LineChart({
     setSel(best)
   }
 
+  const onTap = (e: React.MouseEvent<SVGSVGElement>) => {
+    selectAtClientX(e.currentTarget, e.clientX)
+  }
+
+  const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    selectAtClientX(e.currentTarget, e.clientX)
+  }
+
+  const onTouch = (e: React.TouchEvent<SVGSVGElement>) => {
+    const touch = e.touches[0]
+    if (touch) selectAtClientX(e.currentTarget, touch.clientX)
+  }
+
   const selX = sel != null ? series[0].points[sel]?.x : null
+  const valFmt = tooltipYFmt ?? yFmt
+  const selLeftPx = selX != null ? X(selX) : null
+  const tipOnLeft = selLeftPx != null && selLeftPx > w * 0.62
   return (
     <div>
-      <div ref={ref} className="w-full">
+      <div ref={ref} className="relative w-full">
         <svg
           width={w}
           height={height}
           onClick={onTap}
+          onMouseMove={onMove}
+          onMouseLeave={() => setSel(null)}
+          onTouchStart={onTouch}
+          onTouchMove={onTouch}
           role="img"
-          aria-label="Line chart — tap a point to see values"
-          style={{ display: 'block', touchAction: 'manipulation' }}
+          aria-label="Line chart — hover or tap a point to see values"
+          style={{ display: 'block', touchAction: 'pan-y', cursor: 'crosshair' }}
         >
           <defs>
             <linearGradient id={`${gid}-area`} x1="0" y1="0" x2="0" y2="1">
@@ -178,13 +200,44 @@ export function LineChart({
             </g>
           )}
         </svg>
+        {sel != null && selX != null && selLeftPx != null && (
+          <div
+            className="pointer-events-none absolute top-2 z-10 rounded-xl border px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+            style={{
+              left: tipOnLeft ? undefined : Math.min(Math.max(8, selLeftPx + 10), Math.max(8, w - 190)),
+              right: tipOnLeft ? Math.max(8, w - selLeftPx + 10) : undefined,
+              background: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text)',
+            }}
+          >
+            <div className="mb-1 font-bold" style={{ color: 'var(--text-primary)' }}>
+              {xFmt(selX)}
+            </div>
+            {series.map((s) => {
+              const pt = s.points[sel]
+              if (!pt) return null
+              return (
+                <div key={s.label} className="flex items-center justify-between gap-3">
+                  <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                    <span className="inline-block h-2 w-2 rounded-full" style={{ background: s.color }} />
+                    {s.label}
+                  </span>
+                  <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {valFmt(pt.y)}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        )}
       </div>
       {sel != null && selX != null && (
         <p className="mt-1 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
           <strong style={{ color: 'var(--text-primary)' }}>{xFmt(selX)}</strong>
           {' — '}
           {series
-            .map((s) => `${s.label}: ${yFmt(s.points[sel]?.y ?? 0)}`)
+            .map((s) => `${s.label}: ${valFmt(s.points[sel]?.y ?? 0)}`)
             .join(' · ')}
         </p>
       )}

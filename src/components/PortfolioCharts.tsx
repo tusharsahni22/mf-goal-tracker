@@ -213,6 +213,7 @@ export default function PortfolioCharts({
             <LineChart
               height={220}
               yFmt={(n) => inrShort(n)}
+              tooltipYFmt={(n) => inr(n)}
               xFmt={shortDate}
               series={[
                 {

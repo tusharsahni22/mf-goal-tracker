@@ -16,12 +16,13 @@
       rel="stylesheet"
     />
     <script>
-      // Apply the saved theme before first paint (dark by default) to avoid a light flash.
+      // Apply the saved theme before first paint (lilly by default) to avoid a flash.
       try {
+        var savedTheme = localStorage.getItem('mf-goal-tracker-theme')
         document.documentElement.dataset.theme =
-          localStorage.getItem('mf-goal-tracker-theme') || 'dark'
+          savedTheme === 'light' || savedTheme === 'dark' ? savedTheme : 'lilly'
       } catch (e) {
-        document.documentElement.dataset.theme = 'dark'
+        document.documentElement.dataset.theme = 'lilly'
       }
     </script>
   </head>

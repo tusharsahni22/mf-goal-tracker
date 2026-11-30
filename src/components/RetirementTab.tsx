@@ -1,8 +1,14 @@
 import { useMemo, useState } from 'react'
 import type { Allocations, Goal, Holding } from '../lib/types'
 import { computeGoalStats } from '../lib/goals'
-import { projectRange, projectValue } from '../lib/analysis'
+import { classifyHolding, projectRange, projectValue } from '../lib/analysis'
 import { fmtDate, inr, inrShort, pct } from '../lib/format'
+import {
+  blendAssumptions,
+  DEFAULT_MC_ASSUMPTIONS,
+  runRetirementMonteCarlo,
+  type MonteCarloAssumptions,
+} from '../lib/montecarlo'
 
 /**
  * Retirement Planner — InvestApps' fourth app, as a dedicated tab.
@@ -27,6 +33,12 @@ export default function RetirementTab({
 
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<Goal | null>(null)
+  const [currentAge, setCurrentAge] = useState(26)
+  const [retireAge, setRetireAge] = useState(50)
+  const [planToAge, setPlanToAge] = useState(85)
+  const [monthlyExpenseToday, setMonthlyExpenseToday] = useState(50_000)
+  const [inflationPct, setInflationPct] = useState(6)
+  const [mcAssumptions, setMcAssumptions] = useState<MonteCarloAssumptions>(DEFAULT_MC_ASSUMPTIONS)
 
   if (!goal || !s) {
     return (
@@ -69,6 +81,33 @@ export default function RetirementTab({
     setEditing(false)
     setDraft(null)
   }
+
+  const verdict = useMemo(() => {
+    const weights = { equity: 0, debt: 0, gold: 0 }
+    for (const h of holdings) {
+      const p = allocations[h.id]?.[goal.id] ?? 0
+      if (p > 0) weights[classifyHolding(h)] += (h.currentValue * p) / 100
+    }
+    const blended = blendAssumptions(weights, mcAssumptions)
+    const accMonths = s.monthsLeft
+    const retYears = Math.max(1, planToAge - retireAge)
+    const retMonths = retYears * 12
+    const inf = Math.max(0, inflationPct) / 100
+    const monthlyWithdrawalAtRetirement =
+      monthlyExpenseToday * Math.pow(1 + inf, accMonths / 12)
+    const mc = runRetirementMonteCarlo({
+      current: s.current,
+      monthlySip: sip,
+      accumulationMonths: accMonths,
+      retirementMonths: retMonths,
+      monthlyWithdrawalAtRetirement,
+      inflationRate: inf,
+      annualReturn: blended.annualReturn,
+      annualVol: blended.annualVol,
+      retirementAge: retireAge,
+    })
+    return { mc, blended, monthlyWithdrawalAtRetirement, retYears }
+  }, [holdings, allocations, goal.id, mcAssumptions, s.monthsLeft, s.current, sip, planToAge, retireAge, inflationPct, monthlyExpenseToday])
 
   return (
     <div className="space-y-6">
@@ -160,6 +199,164 @@ export default function RetirementTab({
           * SIP needed assumes 10% p.a. and equal monthly SIPs, on top of the current pot. Projections are
           illustrative, not predictions — and they use the planned SIP only, so a ₹0 planned SIP means the
           pot grows by returns alone. Age shown is approximate (born Jul 2000).
+        </p>
+      </div>
+
+      {/* Retirement Verdict: Sequence-of-returns Monte Carlo (accumulation + withdrawal) */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">
+              Retirement Verdict (Monte Carlo · 10,000 paths)
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Simulates accumulation until age {retireAge}, then inflation-adjusted monthly withdrawals until age{' '}
+              {planToAge} with random market ups &amp; downs (sequence-of-returns risk).
+            </p>
+          </div>
+          <span
+            className={`rounded-full px-3 py-1 text-xs font-bold ${
+              verdict.mc.survivalPct >= 80
+                ? 'bg-emerald-50 text-emerald-700'
+                : verdict.mc.survivalPct >= 50
+                  ? 'bg-amber-50 text-amber-700'
+                  : 'bg-rose-50 text-rose-700'
+            }`}
+          >
+            {pct(verdict.mc.survivalPct, 0)} corpus survives to age {planToAge}
+          </span>
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <label className="text-xs text-slate-500">
+            Current age
+            <input
+              type="number"
+              min={18}
+              max={80}
+              value={currentAge}
+              onChange={(e) => setCurrentAge(Math.max(18, Number(e.target.value) || 26))}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+            />
+          </label>
+          <label className="text-xs text-slate-500">
+            Retire age
+            <input
+              type="number"
+              min={currentAge + 1}
+              max={85}
+              value={retireAge}
+              onChange={(e) => setRetireAge(Math.max(currentAge + 1, Number(e.target.value) || 50))}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+            />
+          </label>
+          <label className="text-xs text-slate-500">
+            Plan until age
+            <input
+              type="number"
+              min={retireAge + 1}
+              max={105}
+              value={planToAge}
+              onChange={(e) => setPlanToAge(Math.max(retireAge + 1, Number(e.target.value) || 85))}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+            />
+          </label>
+          <label className="text-xs text-slate-500">
+            Monthly spend today (₹)
+            <input
+              type="number"
+              min={0}
+              step={1000}
+              value={monthlyExpenseToday}
+              onChange={(e) => setMonthlyExpenseToday(Math.max(0, Number(e.target.value) || 0))}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+            />
+          </label>
+          <label className="text-xs text-slate-500">
+            Inflation (% p.a.)
+            <input
+              type="number"
+              min={0}
+              step={0.5}
+              value={inflationPct}
+              onChange={(e) => setInflationPct(Math.max(0, Number(e.target.value) || 0))}
+              className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-semibold text-slate-900"
+            />
+          </label>
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          {(['equity', 'debt', 'gold'] as const).map((cls) => (
+            <div key={cls} className="rounded-xl bg-slate-50 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">{cls} assumptions</p>
+              <div className="mt-1.5 grid grid-cols-2 gap-2">
+                <label className="text-[11px] text-slate-500">
+                  Return %
+                  <input
+                    type="number"
+                    step="0.5"
+                    value={mcAssumptions[cls].returnPct}
+                    onChange={(e) =>
+                      setMcAssumptions((prev) => ({
+                        ...prev,
+                        [cls]: { ...prev[cls], returnPct: Number(e.target.value) || 0 },
+                      }))
+                    }
+                    className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs font-semibold"
+                  />
+                </label>
+                <label className="text-[11px] text-slate-500">
+                  Swings %
+                  <input
+                    type="number"
+                    step="0.5"
+                    min={0}
+                    value={mcAssumptions[cls].volPct}
+                    onChange={(e) =>
+                      setMcAssumptions((prev) => ({
+                        ...prev,
+                        [cls]: { ...prev[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
+                      }))
+                    }
+                    className="mt-0.5 w-full rounded border border-slate-300 px-2 py-1 text-xs font-semibold"
+                  />
+                </label>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-xs text-slate-500">Survival rate</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">{pct(verdict.mc.survivalPct, 1)}</p>
+            <p className="text-xs text-slate-500">paths last to age {planToAge}</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-xs text-slate-500">Median shortfall age</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">
+              {verdict.mc.medianShortfallAge != null ? `Age ${verdict.mc.medianShortfallAge}` : 'None (100% survive)'}
+            </p>
+            <p className="text-xs text-slate-500">on paths that run out</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-xs text-slate-500">Median pot at retirement</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">{inrShort(verdict.mc.p50AtRetirement)}</p>
+            <p className="text-xs text-slate-500">
+              10th: {inrShort(verdict.mc.p10AtRetirement)} · 90th: {inrShort(verdict.mc.p90AtRetirement)}
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-3">
+            <p className="text-xs text-slate-500">Starting withdrawal / mo</p>
+            <p className="mt-1 text-lg font-bold text-slate-900">{inr(verdict.monthlyWithdrawalAtRetirement)}</p>
+            <p className="text-xs text-slate-500">
+              {inr(monthlyExpenseToday)}/mo today at {inflationPct}% inflation
+            </p>
+          </div>
+        </div>
+        <p className="mt-2 text-[11px] text-slate-500">
+          Assumes blended {verdict.blended.returnPct.toFixed(1)}% return, {verdict.blended.volPct.toFixed(1)}% swings,{' '}
+          {inflationPct}% inflation across 10,000 simulated paths.
         </p>
       </div>
 

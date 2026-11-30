@@ -1,6 +1,8 @@
 import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
 import { fmtDate, inr, inrShort, pct } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
+import { CPI_META, realGain, realXirr } from '../lib/cpi'
+import { extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
 import { finishDateISO, monthsToReach } from '../lib/analysis'
 import ActivityFeed from './ActivityFeed'
 import Explain from './Explain'
@@ -238,6 +240,38 @@ export default function Dashboard({
         </Explain>
       </div>
 
+      {!isEmpty && (() => {
+        const allTxns = holdings.flatMap((h) => h.transactions ?? [])
+        if (allTxns.length === 0) return null
+        const today = new Date().toISOString().slice(0, 10)
+        const rXirr = realXirr(allTxns, current, today)
+        const rGain = realGain(allTxns, current, today)
+        return (
+          <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <span className="font-semibold text-slate-700">Inflation-adjusted (Real):</span>
+                <span>
+                  Real gain:{' '}
+                  <strong className={rGain >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                    {rGain >= 0 ? '+' : ''}{inr(rGain)}
+                  </strong>
+                </span>
+                <span>
+                  Real XIRR:{' '}
+                  <strong className={rXirr != null && rXirr >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
+                    {rXirr != null ? pct(rXirr * 100, 2) : '—'}
+                  </strong>
+                </span>
+              </div>
+              <span className="text-[11px] text-slate-500">
+                CPI source: {CPI_META.source} (as of {CPI_META.asOf})
+              </span>
+            </div>
+          </div>
+        )
+      })()}
+
       {/* Selected-goal amount card — the only place this number lives */}
       {goals.length > 0 && (
         <SelectedGoalCard goals={goals} holdings={holdings} allocations={allocations} selectedGoalId={selectedGoalId} />
@@ -259,6 +293,40 @@ export default function Dashboard({
         onRefreshNav={onRefreshNav}
         refreshing={refreshing}
       />
+
+      {/* Active & Upcoming SIPs (Phase 5) */}
+      {!isEmpty && (() => {
+        const detectedSips = extractSipsFromHoldings(holdings)
+        if (detectedSips.length === 0) return null
+        const totalSip = totalMonthlySip(detectedSips)
+        const upcoming = upcomingSipsNext30Days(detectedSips)
+        return (
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-base font-semibold text-slate-900">Active &amp; Upcoming SIPs (Next 30 Days)</h3>
+                <p className="text-xs text-slate-500">
+                  Detected from your CAS systematic rows · Total monthly SIP commitment:{' '}
+                  <strong className="text-slate-900">{inr(totalSip)}/mo</strong>
+                </p>
+              </div>
+            </div>
+            {upcoming.length > 0 && (
+              <ul className="mt-3 divide-y divide-slate-100 text-sm">
+                {upcoming.map((u) => (
+                  <li key={u.sip.id} className="flex items-center justify-between gap-2 py-2">
+                    <span className="min-w-0 truncate text-slate-700">{u.sip.name}</span>
+                    <span className="shrink-0 text-xs text-slate-500">
+                      {fmtDate(u.dueDate)} ({u.daysAway === 0 ? 'today' : `in ${u.daysAway}d`}) ·{' '}
+                      <strong className="text-slate-900">{inr(u.sip.amount)}</strong>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )
+      })()}
 
       {!isEmpty && (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">

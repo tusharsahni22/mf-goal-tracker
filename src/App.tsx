@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { User } from 'firebase/auth'
 import type { Allocations, AppState, Bucket, Expense, Goal, Holding, ParsedCas } from './lib/types'
 import { clearState, loadState, saveState } from './lib/store'
 import { emptyState, seedAllocations, seedState } from './lib/seed'
@@ -10,6 +11,16 @@ import { computeGoalStats } from './lib/goals'
 import { allocationMoveEvents } from './lib/activity'
 import { computeHeaderDayChange, signedInr, signedPct } from './lib/dayChange'
 import { haptics } from './lib/haptics'
+import { logout, subscribeAuth } from './lib/firebase'
+import {
+  deleteIndividualGoal,
+  fetchCloudState,
+  saveCasSnapshot,
+  saveCloudState,
+  saveIndividualGoal,
+} from './lib/api'
+import AuthModal from './components/AuthModal'
+import HelpModal from './components/HelpModal'
 import DayChangeSheet from './components/DayChangeSheet'
 import GoalSelector from './components/GoalSelector'
 import Dashboard from './components/Dashboard'
@@ -17,11 +28,12 @@ import GoalsTab from './components/GoalsTab'
 import HoldingsTab from './components/HoldingsTab'
 import CasTab, { parsedToHoldings } from './components/CasTab'
 import AnalysisTab from './components/AnalysisTab'
+import DiscoverTab from './components/DiscoverTab'
 import BackupTab from './components/BackupTab'
 import RetirementTab from './components/RetirementTab'
 import ExpensesTab from './components/ExpensesTab'
 
-type Tab = 'dashboard' | 'goals' | 'holdings' | 'cas' | 'analysis' | 'retirement' | 'expenses' | 'backup'
+type Tab = 'dashboard' | 'goals' | 'holdings' | 'cas' | 'analysis' | 'discover' | 'retirement' | 'expenses' | 'backup'
 
 const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'dashboard', label: 'Dashboard', short: 'Home' },
@@ -29,24 +41,31 @@ const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'holdings', label: 'Holdings', short: 'Holdings' },
   { id: 'cas', label: 'Import CAS', short: 'Upload' },
   { id: 'analysis', label: 'Analysis', short: 'Analysis' },
+  { id: 'discover', label: 'Discover', short: 'Discover' },
   { id: 'retirement', label: 'Retirement', short: 'Retire' },
   { id: 'expenses', label: 'Expenses', short: 'Expenses' },
   { id: 'backup', label: 'Backup', short: 'Backup' },
 ]
 
-const MORE_TABS: Tab[] = ['holdings', 'retirement', 'expenses', 'backup']
+const MORE_TABS: Tab[] = ['holdings', 'discover', 'retirement', 'expenses', 'backup']
 // 5-slot bottom nav (PDFTool): Home | Goals | Upload FAB (true centre) | Analysis | More.
 // Holdings lives in the More menu (and stays reachable from the Dashboard holdings card).
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis']
 
-type Theme = 'dark' | 'light'
+type Theme = 'lilly' | 'light' | 'dark'
 
 function loadTheme(): Theme {
   try {
-    return localStorage.getItem('mf-goal-tracker-theme') === 'light' ? 'light' : 'dark'
+    const saved = localStorage.getItem('mf-goal-tracker-theme')
+    if (saved === 'light' || saved === 'dark' || saved === 'lilly') return saved
+    return 'lilly'
   } catch {
-    return 'dark'
+    return 'lilly'
   }
+}
+
+function nextThemeOf(t: Theme): Theme {
+  return t === 'lilly' ? 'light' : t === 'light' ? 'dark' : 'lilly'
 }
 
 export default function App() {
@@ -61,6 +80,14 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
   const [undoable, setUndoable] = useState(false)
+  const [user, setUser] = useState<User | null>(null)
+  const [authModalOpen, setAuthModalOpen] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
+  const [userMenuOpen, setUserMenuOpen] = useState(false)
+  const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle')
+  const [casRefreshKey, setCasRefreshKey] = useState(0)
+  const cloudHydratedRef = useRef(false)
+  const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevStateRef = useRef<AppState | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const refreshedOnce = useRef(false)
@@ -76,7 +103,55 @@ export default function App() {
 
   useEffect(() => {
     saveState(state)
-  }, [state])
+    if (!user || !cloudHydratedRef.current) return
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
+    setSyncStatus('syncing')
+    syncTimerRef.current = setTimeout(() => {
+      saveCloudState(state)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'))
+    }, 900)
+    return () => {
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
+    }
+  }, [state, user])
+
+  // Firebase Auth listener + initial MongoDB hydration
+  useEffect(() => {
+    const unsub = subscribeAuth((nextUser) => {
+      setUser(nextUser)
+      if (!nextUser) {
+        cloudHydratedRef.current = false
+        setSyncStatus('idle')
+        return
+      }
+      setSyncStatus('syncing')
+      fetchCloudState()
+        .then(({ exists, state: cloud }) => {
+          if (exists && cloud) {
+            setState(cloud)
+            cloudHydratedRef.current = true
+            setSyncStatus('synced')
+          } else {
+            // First-time cloud login: push existing local state if non-empty
+            cloudHydratedRef.current = true
+            const current = loadState()
+            if (current.holdings.length > 0 || current.goals.length > 0 || (current.expenses?.length ?? 0) > 0) {
+              saveCloudState(current)
+                .then(() => setSyncStatus('synced'))
+                .catch(() => setSyncStatus('error'))
+            } else {
+              setSyncStatus('synced')
+            }
+          }
+        })
+        .catch(() => {
+          cloudHydratedRef.current = true
+          setSyncStatus('error')
+        })
+    })
+    return unsub
+  }, [])
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -301,6 +376,19 @@ export default function App() {
       true,
     )
     setTab('holdings')
+    if (user) {
+      void saveCasSnapshot({
+        parsedHoldings: parsed.holdings,
+        previousHoldings: state.holdings,
+        folios: parsed.folios,
+        mode,
+        statementDate: new Date().toISOString().slice(0, 10),
+      })
+        .then(() => setCasRefreshKey((k) => k + 1))
+        .catch(() => {
+          // Non-blocking: local state is already updated
+        })
+    }
     // Fresh NAVs right after import (quiet — keeps the import notice + Undo).
     // This is what gives every holding its previous-day NAV, so the header
     // chip can show today's change without an extra tap.
@@ -321,6 +409,21 @@ export default function App() {
     } else if (goals.length < prev.length) {
       snapshot()
       showNotice('Goal deleted.', true)
+    }
+    if (user) {
+      const prevMap = new Map(prev.map((g) => [g.id, g]))
+      const nextMap = new Map(goals.map((g) => [g.id, g]))
+      for (const g of goals) {
+        const old = prevMap.get(g.id)
+        if (!old || JSON.stringify(old) !== JSON.stringify(g)) {
+          void saveIndividualGoal(g).catch(() => {})
+        }
+      }
+      for (const old of prev) {
+        if (!nextMap.has(old.id)) {
+          void deleteIndividualGoal(old.id).catch(() => {})
+        }
+      }
     }
     update({ goals })
   }
@@ -368,14 +471,14 @@ export default function App() {
     t === 'dashboard' ? '⌂' : t === 'goals' ? '◎' : t === 'holdings' ? '▤' : t === 'cas' ? '+' : t === 'analysis' ? '▦' : '⋯'
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pb-[calc(108px+env(safe-area-inset-bottom,0px))] md:pb-16">
-      {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, avatar right.
+    <div className="w-full px-4 pb-[calc(108px+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-10 xl:px-12 md:pb-16">
+      {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, auth/avatar right.
           No value/amount anywhere in the header — the selected goal's amount lives on the
           Goal card on the Dashboard/Goals tab. */}
-      <header className="glass-bar sticky top-0 z-30 -mx-4 px-4 py-3">
-        <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+      <header className="glass-bar sticky top-0 z-30 -mx-4 px-4 py-3 sm:-mx-6 sm:px-6 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
+        <div className="flex w-full items-center justify-between gap-2">
           <button onClick={() => goTab('dashboard')} className="flex shrink-0 items-center gap-2 text-left" aria-label="Goal Tracker — home">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-base font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: 'var(--gradient-brand)', boxShadow: 'var(--shadow-glow)' }}>
+            <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-base font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: '#d52b1e', boxShadow: 'var(--shadow-glow)' }}>
               GT
             </span>
             <span className="shrink-0 leading-tight">
@@ -439,20 +542,96 @@ export default function App() {
             <button
               onClick={() => {
                 haptics.tap()
-                setTheme(theme === 'dark' ? 'light' : 'dark')
+                setHelpOpen(true)
               }}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-base sm:h-10 sm:w-10"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border text-sm font-bold sm:h-10 sm:w-10"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
+              aria-label="Help & Glossary"
+              title="Help & Glossary"
+            >
+              ?
+            </button>
+            <button
+              onClick={() => {
+                haptics.tap()
+                setTheme(nextThemeOf(theme))
+              }}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-base"
+              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
+              aria-label={`Switch to ${nextThemeOf(theme)} theme`}
+              title={`Theme: ${theme} (tap to switch to ${nextThemeOf(theme)})`}
             >
               <span key={theme} className="theme-icon">
-                {theme === 'dark' ? '☀' : '☾'}
+                {theme === 'lilly' ? '◈' : theme === 'dark' ? '☀' : '☾'}
               </span>
             </button>
-            <span className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-bold text-white min-[400px]:flex sm:h-10 sm:w-10" style={{ background: 'var(--gradient-brand)' }} title="Tushar Sahni">
-              TS
-            </span>
+            {user ? (
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap()
+                    setUserMenuOpen((v) => !v)
+                  }}
+                  className="flex h-9 items-center gap-2 rounded-full border px-2.5 text-xs font-semibold sm:h-10"
+                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+                  title={user.email ?? 'Account'}
+                >
+                  <span
+                    className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white"
+                    style={{ background: 'var(--gradient-brand)' }}
+                  >
+                    {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
+                  </span>
+                  <span className="hidden sm:inline">
+                    {syncStatus === 'syncing'
+                      ? 'Syncing…'
+                      : syncStatus === 'error'
+                        ? 'Sync error'
+                        : 'Synced'}
+                  </span>
+                </button>
+                {userMenuOpen && (
+                  <div
+                    className="absolute right-0 mt-2 w-60 rounded-2xl border p-3 shadow-xl z-40"
+                    style={{
+                      background: 'var(--bg-surface)',
+                      borderColor: 'var(--border-strong)',
+                      color: 'var(--text)',
+                    }}
+                  >
+                    <p className="truncate text-xs font-semibold">{user.displayName || 'Signed in'}</p>
+                    <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
+                      {user.email}
+                    </p>
+                    <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false)
+                        void logout()
+                      }}
+                      className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:opacity-80"
+                      style={{ background: 'var(--rose-soft)', color: 'var(--rose)' }}
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap()
+                  setAuthModalOpen(true)
+                }}
+                className="flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold sm:h-10"
+                style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }}
+              >
+                Sign in
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -463,9 +642,10 @@ export default function App() {
             <h1 className="text-xl font-bold tracking-tight sm:text-2xl" style={{ color: 'var(--text)' }}>
               Your money, mapped to your <span className="gradient-text">goals</span>
             </h1>
-            <p className="mt-1 max-w-xl text-sm" style={{ color: 'var(--muted)' }}>
-              Data lives only in this browser — no account, no server, nothing uploaded. CAS files are
-              parsed on your device.
+            <p className="mt-1 max-w-2xl text-sm" style={{ color: 'var(--muted)' }}>
+              {user
+                ? `Signed in as ${user.email ?? user.displayName} — goals, CAS snapshots, and older assets sync to MongoDB. CAS PDFs are parsed locally in your browser.`
+                : 'Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or use locally in this browser.'}
             </p>
           </div>
           <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
@@ -528,7 +708,7 @@ export default function App() {
             className="flex-1 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
             style={
               tab === t.id
-                ? { background: 'linear-gradient(135deg,#ef2d2d,#e53935)', color: '#fff', boxShadow: '0 6px 18px rgba(239,45,45,.35)' }
+                ? { background: 'var(--primary)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
                 : { color: 'var(--muted)' }
             }
           >
@@ -567,7 +747,14 @@ export default function App() {
         {tab === 'goals' && (
           <>
             <GoalSelector goals={state.goals} selectedId={effectiveGoalId} progressById={progressById} onSelect={setSelectedGoalId} />
-            <GoalsTab goals={state.goals} holdings={state.holdings} allocations={state.allocations} selectedGoalId={effectiveGoalId} onUpdateGoals={setGoals} />
+            <GoalsTab
+              goals={state.goals}
+              holdings={state.holdings}
+              allocations={state.allocations}
+              selectedGoalId={effectiveGoalId}
+              onUpdateGoals={setGoals}
+              onUpdateAllocations={handleUpdateAllocations}
+            />
           </>
         )}
         {tab === 'holdings' && (
@@ -586,7 +773,15 @@ export default function App() {
             }}
           />
         )}
-        {tab === 'cas' && <CasTab holdings={state.holdings} onApplyParsed={applyParsed} />}
+        {tab === 'cas' && (
+          <CasTab
+            holdings={state.holdings}
+            onApplyParsed={applyParsed}
+            user={user}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            casRefreshKey={casRefreshKey}
+          />
+        )}
         {tab === 'analysis' && (
           <AnalysisTab
             holdings={state.holdings}
@@ -597,6 +792,7 @@ export default function App() {
             redeemHoldingId={redeemHoldingId}
           />
         )}
+        {tab === 'discover' && <DiscoverTab />}
         {tab === 'retirement' && (
           <RetirementTab
             goals={state.goals}
@@ -702,6 +898,15 @@ export default function App() {
         dayChange={headerDayChange}
         lastNavRefresh={state.lastNavRefresh ?? null}
         onImportCas={() => goTab('cas')}
+      />
+
+      <AuthModal
+        open={authModalOpen}
+        onClose={() => setAuthModalOpen(false)}
+      />
+      <HelpModal
+        open={helpOpen}
+        onClose={() => setHelpOpen(false)}
       />
     </div>
   )

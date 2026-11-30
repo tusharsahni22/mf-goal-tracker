@@ -23,8 +23,31 @@ function navOnOrBefore(history: NavPoint[], date: string): number | null {
   return nav
 }
 
+/** Units held for a holding on a given date (YYYY-MM-DD), accounting for CAS transactions. */
+function unitsOnDate(h: Holding, date: string): number {
+  const currentUnits = h.units ?? 0
+  const txns = h.transactions ?? []
+  if (txns.length === 0) return currentUnits
+
+  const txUnits = (t: NonNullable<Holding['transactions']>[number]): number => {
+    if (t.units != null && Number.isFinite(t.units)) return t.units
+    if (t.nav != null && t.nav > 0) return t.amount / t.nav
+    return 0
+  }
+
+  const totalTxUnits = txns.reduce((s, t) => s + txUnits(t), 0)
+  // If the CAS has an opening balance before the first transaction in the statement,
+  // preserve that opening balance; otherwise (full CAS) openingUnits is ~0.
+  const openingUnits = Math.max(0, currentUnits - totalTxUnits)
+  let held = openingUnits
+  for (const t of txns) {
+    if (t.date <= date) held += txUnits(t)
+  }
+  return Math.max(0, held)
+}
+
 /**
- * Portfolio value over time: units × NAV per holding, summed per date.
+ * Portfolio value over time: units held on each date × NAV per holding, summed per date.
  * Invested = cumulative CAS cash flows (buys positive, redemptions negative);
  * null when the portfolio has no transactions at all.
  */
@@ -43,8 +66,10 @@ export function portfolioValueSeries(
   return sorted.map((date) => {
     let value = 0
     for (const h of withUnits) {
+      const held = unitsOnDate(h, date)
+      if (held <= 0) continue
       const nav = navOnOrBefore(histories[h.schemeCode as number] ?? [], date)
-      if (nav != null) value += (h.units as number) * nav
+      if (nav != null) value += held * nav
     }
     let invested: number | null = null
     if (hasTxns) {

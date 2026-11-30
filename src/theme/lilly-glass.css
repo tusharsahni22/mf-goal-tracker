@@ -1,0 +1,198 @@
+/* ==========================================================================
+   Lilly Glass Theme — :root[data-theme='lilly']
+   Scraped from https://www.lilly.com/ on 30 Nov 2026.
+   Font families, motion timings, and exact blur px are unverified fallbacks.
+   ========================================================================== */
+
+:root[data-theme='lilly'] {
+  color-scheme: light;
+  --font-display: Georgia, 'Times New Roman', Garamond, serif; /* unverified fallback */
+  --bg-base: #fbf5f4;
+  --bg-surface: #ffffff;
+  --bg-elevated: #f9eeed;
+  --bg-overlay: #f9eeed;
+  --nav-bg: rgba(0, 0, 0, 0.8);
+  --primary: #d31710;
+  --primary-hover: #9f180f;
+  --primary-glow: rgba(211, 23, 16, 0.25);
+  --primary-light: #d31710;
+  --text-primary: #191919;
+  --text-secondary: #333333;
+  --text-muted: #525252;
+  --card-bg: #ffffff;
+  --card-bg-hover: #f9eeed;
+  --card-border: transparent;
+  --input-bg: #f9eeed;
+  --gradient-brand: linear-gradient(135deg, #d31710 0%, #9f180f 100%);
+  --gradient-surface: #ffffff;
+  --gradient-subtle: none;
+  --modal-bg: #ffffff;
+  --shadow-sm: none;
+  --shadow-md: none;
+  --shadow-lg: none;
+  --shadow-glow: none;
+  --success: #15803d;
+  --warning: #b45309;
+  --error: #b91c1c;
+
+  /* Internal aliases */
+  --bg: var(--bg-base);
+  --bg-2: var(--bg-surface);
+  --card: var(--card-bg);
+  --card-2: var(--bg-elevated);
+  --border: rgba(25, 25, 25, 0.12);
+  --border-strong: rgba(25, 25, 25, 0.2);
+  --text: var(--text-primary);
+  --text-2: var(--text-secondary);
+  --muted: var(--text-muted);
+  --muted-2: #525252;
+  --green: var(--success);
+  --amber: var(--warning);
+  --rose: var(--error);
+  --accent: var(--primary);
+  --accent-soft: rgba(211, 23, 16, 0.1);
+  --accent-border: rgba(211, 23, 16, 0.35);
+}
+
+:root[data-theme='lilly'] body {
+  background: #fbf5f4 !important;
+  color: #191919;
+}
+
+/* Display headings in serif; body, numbers, stats, buttons stay sans */
+:root[data-theme='lilly'] h1,
+:root[data-theme='lilly'] h2,
+:root[data-theme='lilly'] h3,
+:root[data-theme='lilly'] .lilly-display {
+  font-family: var(--font-display);
+}
+
+/* Cards: #FFFFFF, 20px radius, no border, no shadow */
+:root[data-theme='lilly'] .bg-white,
+:root[data-theme='lilly'] .card,
+:root[data-theme='lilly'] .rounded-2xl.bg-white {
+  background-color: #ffffff !important;
+  border-radius: 20px !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}
+
+:root[data-theme='lilly'] .bg-slate-50,
+:root[data-theme='lilly'] .bg-slate-100 {
+  background-color: #f9eeed !important;
+}
+
+:root[data-theme='lilly'] .border-slate-100,
+:root[data-theme='lilly'] .border-slate-200,
+:root[data-theme='lilly'] .border-slate-300 {
+  border-color: rgba(25, 25, 25, 0.14) !important;
+}
+
+:root[data-theme='lilly'] .shadow-sm,
+:root[data-theme='lilly'] .shadow-md,
+:root[data-theme='lilly'] .shadow-lg,
+:root[data-theme='lilly'] .shadow-xl,
+:root[data-theme='lilly'] .shadow-2xl {
+  box-shadow: none !important;
+}
+
+:root[data-theme='lilly'] .text-slate-900 {
+  color: #191919 !important;
+}
+:root[data-theme='lilly'] .text-slate-800,
+:root[data-theme='lilly'] .text-slate-700,
+:root[data-theme='lilly'] .text-slate-600,
+:root[data-theme='lilly'] .text-slate-500 {
+  color: #333333 !important;
+}
+:root[data-theme='lilly'] .text-slate-400 {
+  color: #525252 !important;
+}
+:root[data-theme='lilly'] .text-emerald-600,
+:root[data-theme='lilly'] .text-emerald-700 {
+  color: #15803d !important;
+}
+:root[data-theme='lilly'] .text-rose-600,
+:root[data-theme='lilly'] .text-rose-700 {
+  color: #b91c1c !important;
+}
+
+/* Primary buttons: #D31710, white text, 48px high, full pill radius; hover #9F180F */
+:root[data-theme='lilly'] .btn-primary,
+:root[data-theme='lilly'] .bg-indigo-600 {
+  background: #d31710 !important;
+  background-color: #d31710 !important;
+  color: #ffffff !important;
+  min-height: 48px !important;
+  border-radius: 9999px !important;
+  box-shadow: none !important;
+}
+:root[data-theme='lilly'] .btn-primary:hover,
+:root[data-theme='lilly'] .bg-indigo-600:hover {
+  background: #9f180f !important;
+  background-color: #9f180f !important;
+  color: #ffffff !important;
+}
+
+/* Progress bar fill inside rounded-full track should not inherit 48px height */
+:root[data-theme='lilly'] .h-2\.5 > .bg-indigo-600 {
+  min-height: 0 !important;
+}
+
+/* Links on light backgrounds: #D31710 underlined */
+:root[data-theme='lilly'] main a {
+  color: #d31710;
+  text-decoration: underline;
+}
+
+/* Floating black glass pill header */
+:root[data-theme='lilly'] header.glass-bar {
+  background: rgba(0, 0, 0, 0.8) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border: none !important;
+  border-radius: 9999px !important;
+  color: #ffffff !important;
+  margin-top: 12px;
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  top: 12px !important;
+  box-shadow: none !important;
+  text-shadow: none !important;
+}
+:root[data-theme='lilly'] header.glass-bar button,
+:root[data-theme='lilly'] header.glass-bar span {
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+}
+:root[data-theme='lilly'] header.glass-bar .nav-chip {
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+:root[data-theme='lilly'] header.glass-bar .gt-logo-mark {
+  background: #d52b1e !important;
+}
+
+/* Floating black glass pill bottom dock */
+:root[data-theme='lilly'] nav.bottom-nav {
+  background: rgba(0, 0, 0, 0.8) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(18px) saturate(1.4);
+  border: none !important;
+  border-radius: 9999px !important;
+  box-shadow: none !important;
+}
+:root[data-theme='lilly'] nav.bottom-nav::before,
+:root[data-theme='lilly'] nav.bottom-nav::after {
+  display: none !important;
+}
+:root[data-theme='lilly'] nav.bottom-nav button {
+  color: #ffffff !important;
+}
+:root[data-theme='lilly'] nav.bottom-nav button.active {
+  color: #d31710 !important;
+}
+:root[data-theme='lilly'] nav.bottom-nav .nav-fab {
+  background: linear-gradient(135deg, #d31710 0%, #9f180f 100%) !important;
+  color: #ffffff !important;
+}

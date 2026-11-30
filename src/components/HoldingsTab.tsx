@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react'
-import type { Allocations, Goal, Holding } from '../lib/types'
+import type { Allocations, AssetType, Goal, Holding } from '../lib/types'
 import { allocationTotalForHolding } from '../lib/goals'
 import { fmtDate, inr, uid } from '../lib/format'
 import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
+import {
+  ASSET_TYPE_LABELS,
+  fdMaturityValue,
+  rdMaturityValue,
+  STATUTORY_RATES,
+} from '../lib/assets'
 import HoldingChart from './HoldingChart'
 
 export default function HoldingsTab({
@@ -44,6 +50,16 @@ export default function HoldingsTab({
   const [assignGoal, setAssignGoal] = useState('goal-retirement')
   const [move, setMove] = useState<Record<string, { from: string; to: string; pct: string }>>({})
   const [expandedChart, setExpandedChart] = useState<string | null>(null)
+  const [assetType, setAssetType] = useState<AssetType>('mf')
+  const [assetName, setAssetName] = useState('')
+  const [assetRate, setAssetRate] = useState('7.1')
+  const [assetCompounding, setAssetCompounding] = useState('4')
+  const [assetMaturityDate, setAssetMaturityDate] = useState('')
+  const [assetMonthly, setAssetMonthly] = useState('')
+  const [assetYearly, setAssetYearly] = useState('')
+  const [assetTenureMonths, setAssetTenureMonths] = useState('12')
+  const [assetCurrentVal, setAssetCurrentVal] = useState('')
+  const [assetStockPrice, setAssetStockPrice] = useState('')
 
   // "Add a fund" from the Dashboard opens this form straight away.
   useEffect(() => {
@@ -121,6 +137,47 @@ export default function HoldingsTab({
     haptics.success()
   }
 
+  const submitNonMf = () => {
+    const name = assetName.trim() || ASSET_TYPE_LABELS[assetType]
+    const inv = parseFloat(invested) || 0
+    const cur =
+      assetType === 'stock' && units && assetStockPrice
+        ? (parseFloat(units) || 0) * (parseFloat(assetStockPrice) || 0)
+        : parseFloat(assetCurrentVal) || inv
+    if (cur <= 0 && inv <= 0) return
+    const id = uid('h')
+    onAddHolding({
+      id,
+      name,
+      assetType,
+      units: units ? parseFloat(units) || null : null,
+      invested: inv > 0 ? inv : cur,
+      currentValue: cur,
+      snapshotDate: new Date().toISOString().slice(0, 10),
+      source: 'manual',
+      interestRatePct: parseFloat(assetRate) || undefined,
+      compoundingPerYear: parseInt(assetCompounding, 10) || undefined,
+      maturityDate: assetMaturityDate || undefined,
+      monthlyContribution: parseFloat(assetMonthly) || undefined,
+      yearlyContribution: parseFloat(assetYearly) || undefined,
+      tenureMonths: parseInt(assetTenureMonths, 10) || undefined,
+      stockPrice: parseFloat(assetStockPrice) || undefined,
+    })
+    const defaultTarget = goals.some((g) => g.id === assignGoal) ? assignGoal : goals[0]?.id
+    if (defaultTarget) {
+      const row: Record<string, number> = {}
+      for (const g of goals) row[g.id] = g.id === defaultTarget ? 100 : 0
+      onUpdateAllocations({ ...allocations, [id]: row })
+    }
+    setAssetName('')
+    setInvested('')
+    setAssetCurrentVal('')
+    setUnits('')
+    setAssetStockPrice('')
+    setShowAdd(false)
+    haptics.success()
+  }
+
   return (
     <div className="space-y-6">
       {holdings.length === 0 && (
@@ -141,27 +198,226 @@ export default function HoldingsTab({
 
       {showAdd && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h3 className="font-semibold text-slate-900">Add a holding</h3>
-          <p className="mt-1 text-xs text-slate-500">
-            Search by fund name (mfapi.in / AMFI data), pick the Direct Growth scheme, then enter your units
-            and invested amount. The next NAV refresh values it from the live NAV.
-          </p>
-          <div className="mt-4 flex gap-2">
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="e.g. HDFC Flexi Cap"
-              className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            />
-            <button
-              onClick={() => doSearch(query, null)}
-              disabled={searching}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="font-semibold text-slate-900">Add a holding or non-MF asset</h3>
+              <p className="mt-1 text-xs text-slate-500">
+                Track Mutual Funds, EPF, PPF, NPS, Fixed Deposits, Recurring Deposits, Stocks, or Bonds/SGBs in one portfolio.
+              </p>
+            </div>
+            <select
+              value={assetType}
+              onChange={(e) => {
+                const next = e.target.value as AssetType
+                setAssetType(next)
+                if (next === 'epf') setAssetRate(String(STATUTORY_RATES.epf.ratePct))
+                else if (next === 'ppf') setAssetRate(String(STATUTORY_RATES.ppf.ratePct))
+                else if (next === 'fd' || next === 'rd') setAssetRate('7.0')
+              }}
+              aria-label="Asset type"
+              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
             >
-              {searching ? 'Searching…' : 'Search'}
-            </button>
+              {(Object.keys(ASSET_TYPE_LABELS) as AssetType[]).map((k) => (
+                <option key={k} value={k}>
+                  {ASSET_TYPE_LABELS[k]}
+                </option>
+              ))}
+            </select>
           </div>
-          {searchError && <p className="mt-2 text-xs text-rose-600">{searchError}</p>}
+
+          {assetType === 'mf' ? (
+            <>
+              <div className="mt-4 flex gap-2">
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="e.g. HDFC Flexi Cap"
+                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button
+                  onClick={() => doSearch(query, null)}
+                  disabled={searching}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {searching ? 'Searching…' : 'Search'}
+                </button>
+              </div>
+              {searchError && <p className="mt-2 text-xs text-rose-600">{searchError}</p>}
+            </>
+          ) : (
+            <div className="mt-4 space-y-3">
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="text-xs font-medium text-slate-500">
+                  Name / Bank / Ticker
+                  <input
+                    value={assetName}
+                    onChange={(e) => setAssetName(e.target.value)}
+                    placeholder={`e.g. ${ASSET_TYPE_LABELS[assetType]}`}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="text-xs font-medium text-slate-500">
+                  Invested / Principal (₹)
+                  <input
+                    type="number"
+                    value={invested}
+                    onChange={(e) => setInvested(e.target.value)}
+                    placeholder="100000"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </label>
+                {assetType === 'stock' ? (
+                  <>
+                    <label className="text-xs font-medium text-slate-500">
+                      Shares / Units
+                      <input
+                        type="number"
+                        step="any"
+                        value={units}
+                        onChange={(e) => setUnits(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </label>
+                    <label className="text-xs font-medium text-slate-500">
+                      Current price (₹)
+                      <input
+                        type="number"
+                        step="any"
+                        value={assetStockPrice}
+                        onChange={(e) => setAssetStockPrice(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </label>
+                  </>
+                ) : (
+                  <label className="text-xs font-medium text-slate-500">
+                    Current balance / value (₹)
+                    <input
+                      type="number"
+                      value={assetCurrentVal}
+                      onChange={(e) => setAssetCurrentVal(e.target.value)}
+                      placeholder="Same as principal if new"
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </label>
+                )}
+                {(assetType === 'epf' || assetType === 'ppf' || assetType === 'fd' || assetType === 'rd' || assetType === 'bond') && (
+                  <label className="text-xs font-medium text-slate-500">
+                    Interest rate (% p.a.)
+                    <input
+                      type="number"
+                      step="0.05"
+                      value={assetRate}
+                      onChange={(e) => setAssetRate(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </label>
+                )}
+              </div>
+
+              {(assetType === 'fd' || assetType === 'rd') && (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <label className="text-xs font-medium text-slate-500">
+                    Tenure (months)
+                    <input
+                      type="number"
+                      value={assetTenureMonths}
+                      onChange={(e) => setAssetTenureMonths(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </label>
+                  {assetType === 'rd' && (
+                    <label className="text-xs font-medium text-slate-500">
+                      Monthly instalment (₹)
+                      <input
+                        type="number"
+                        value={assetMonthly}
+                        onChange={(e) => setAssetMonthly(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      />
+                    </label>
+                  )}
+                  <label className="text-xs font-medium text-slate-500">
+                    Compounding / year
+                    <select
+                      value={assetCompounding}
+                      onChange={(e) => setAssetCompounding(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    >
+                      <option value="4">Quarterly (4)</option>
+                      <option value="12">Monthly (12)</option>
+                      <option value="1">Yearly (1)</option>
+                    </select>
+                  </label>
+                  <label className="text-xs font-medium text-slate-500">
+                    Maturity date
+                    <input
+                      type="date"
+                      value={assetMaturityDate}
+                      onChange={(e) => setAssetMaturityDate(e.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {(assetType === 'epf' || assetType === 'ppf') && (
+                <p className="text-xs text-slate-500">
+                  {assetType === 'epf'
+                    ? `Default EPF rate ${STATUTORY_RATES.epf.ratePct}% (verified ${STATUTORY_RATES.epf.verifiedAsOf}; subject to yearly EPFO notification).`
+                    : `Default PPF rate ${STATUTORY_RATES.ppf.ratePct}% (verified ${STATUTORY_RATES.ppf.verifiedAsOf}; subject to quarterly Govt revision).`}
+                </p>
+              )}
+
+              {assetType === 'fd' && Number(invested) > 0 && (
+                <p className="text-xs font-medium text-slate-700">
+                  Projected maturity value:{' '}
+                  {inr(
+                    fdMaturityValue(
+                      Number(invested),
+                      Number(assetRate) || 0,
+                      (Number(assetTenureMonths) || 12) / 12,
+                      Number(assetCompounding) || 4,
+                    ),
+                  )}
+                </p>
+              )}
+              {assetType === 'rd' && Number(assetMonthly) > 0 && (
+                <p className="text-xs font-medium text-slate-700">
+                  Projected RD maturity:{' '}
+                  {inr(
+                    rdMaturityValue(
+                      Number(assetMonthly),
+                      Number(assetRate) || 0,
+                      Number(assetTenureMonths) || 12,
+                      Number(assetCompounding) || 4,
+                    ),
+                  )}
+                </p>
+              )}
+
+              <div className="flex flex-wrap items-end justify-between gap-3">
+                <label className="block text-xs font-medium text-slate-500">
+                  Link to goal (100% on add)
+                  <select
+                    value={assignGoal}
+                    onChange={(e) => setAssignGoal(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:max-w-xs"
+                  >
+                    {goals.map((g) => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <button
+                  onClick={submitNonMf}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+                >
+                  Add {ASSET_TYPE_LABELS[assetType]}
+                </button>
+              </div>
+            </div>
+          )}
           {results.length > 0 && (
             <ul className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200">
               {results.map((r) => (
@@ -367,7 +623,7 @@ export default function HoldingsTab({
                   Split across goals — must total 100%{' '}
                   <span className={total === 100 ? 'text-emerald-600' : 'text-rose-600'}>(now {total}%)</span>
                 </p>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
                   {goals.map((g) => (
                     <label key={g.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
                       <span className="truncate text-slate-700">{g.name}</span>
@@ -376,8 +632,13 @@ export default function HoldingsTab({
                           type="number"
                           min={0}
                           max={100}
-                          value={allocations[h.id]?.[g.id] ?? 0}
-                          onChange={(e) => setAlloc(h.id, g.id, Math.max(0, Math.min(100, Number(e.target.value) || 0)))}
+                          placeholder="0"
+                          value={(allocations[h.id]?.[g.id] ?? 0) === 0 ? '' : String(allocations[h.id][g.id])}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
+                            setAlloc(h.id, g.id, Math.max(0, Math.min(100, Number(cleaned) || 0)))
+                          }}
                           className="w-16 rounded-md border border-slate-300 px-2 py-1 text-right text-sm"
                           aria-label={`${g.name} percent for ${h.name}`}
                         />

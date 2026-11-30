@@ -1,11 +1,17 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { Allocations, Goal, Holding } from '../lib/types'
 import { computeGoalStats, goalXirr } from '../lib/goals'
 import GoalCharts from './GoalCharts'
 import Explain from './Explain'
-import { dayChangeForHolding, finishDateISO, glideEquityPct, monthsToReach, projectRange } from '../lib/analysis'
-import { fmtDate, inr, pct, uid } from '../lib/format'
+import { classifyHolding, dayChangeForHolding, finishDateISO, glideEquityPct, monthsToReach, projectRange } from '../lib/analysis'
+import { fmtDate, inr, inrShort, pct, uid } from '../lib/format'
 import { haptics } from '../lib/haptics'
+import {
+  blendAssumptions,
+  DEFAULT_MC_ASSUMPTIONS,
+  runGoalMonteCarlo,
+  type MonteCarloAssumptions,
+} from '../lib/montecarlo'
 
 function ProgressBar({ value }: { value: number }) {
   const w = Math.min(100, Math.max(0, value))
@@ -71,8 +77,13 @@ function GoalForm({
         Planned monthly SIP (₹/mo) — used for projections &amp; finish date
         <input
           type="number"
-          value={draft.monthlySip ?? 0}
-          onChange={(e) => setDraft({ ...draft, monthlySip: Number(e.target.value) || 0 })}
+          placeholder="0"
+          value={draft.monthlySip ? String(draft.monthlySip) : ''}
+          onFocus={(e) => e.currentTarget.select()}
+          onChange={(e) => {
+            const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
+            setDraft({ ...draft, monthlySip: Number(cleaned) || 0 })
+          }}
           className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
         />
       </label>
@@ -112,17 +123,22 @@ export default function GoalsTab({
   allocations,
   selectedGoalId,
   onUpdateGoals,
+  onUpdateAllocations,
 }: {
   goals: Goal[]
   holdings: Holding[]
   allocations: Allocations
   selectedGoalId: string | null
   onUpdateGoals: (goals: Goal[]) => void
+  onUpdateAllocations?: (next: Allocations) => void
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
+  const [assigningGoalId, setAssigningGoalId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState<Goal | null>(null)
   const [editError, setEditError] = useState('')
+  const [mcAssumptions, setMcAssumptions] = useState<MonteCarloAssumptions>(DEFAULT_MC_ASSUMPTIONS)
+  const [showMcSettings, setShowMcSettings] = useState(false)
   const stats = computeGoalStats(goals, holdings, allocations)
 
   const startEdit = (g: Goal) => {
@@ -222,7 +238,13 @@ export default function GoalsTab({
         on that path.
       </Explain>
 
-      <div className="flex justify-end">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          onClick={() => setShowMcSettings((v) => !v)}
+          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+        >
+          {showMcSettings ? 'Hide return & swing assumptions' : 'Edit Monte Carlo assumptions'}
+        </button>
         <button
           onClick={() => {
             haptics.primary()
@@ -233,6 +255,65 @@ export default function GoalsTab({
           + Add goal
         </button>
       </div>
+
+      {showMcSettings && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900">Monte Carlo assumptions (10,000 simulated paths)</h3>
+              <p className="text-xs text-slate-500">
+                Runs 10,000 simulated market paths with random ups and downs to estimate how likely you are to reach each goal.
+              </p>
+            </div>
+            <button
+              onClick={() => setMcAssumptions(DEFAULT_MC_ASSUMPTIONS)}
+              className="text-xs font-medium text-slate-500 underline"
+            >
+              Reset defaults
+            </button>
+          </div>
+          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+            {(['equity', 'debt', 'gold'] as const).map((cls) => (
+              <div key={cls} className="rounded-xl border border-slate-200 p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">{cls}</p>
+                <div className="mt-2 grid grid-cols-2 gap-2">
+                  <label className="text-[11px] text-slate-500">
+                    Return % p.a.
+                    <input
+                      type="number"
+                      step="0.5"
+                      value={mcAssumptions[cls].returnPct}
+                      onChange={(e) =>
+                        setMcAssumptions((prev) => ({
+                          ...prev,
+                          [cls]: { ...prev[cls], returnPct: Number(e.target.value) || 0 },
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
+                    />
+                  </label>
+                  <label className="text-[11px] text-slate-500">
+                    Swings (Vol %)
+                    <input
+                      type="number"
+                      step="0.5"
+                      min="0"
+                      value={mcAssumptions[cls].volPct}
+                      onChange={(e) =>
+                        setMcAssumptions((prev) => ({
+                          ...prev,
+                          [cls]: { ...prev[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
+                        }))
+                      }
+                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
+                    />
+                  </label>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {creating && draft && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -248,7 +329,7 @@ export default function GoalsTab({
         </div>
       )}
 
-      <div className="grid gap-4 lg:grid-cols-2">
+      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
         {stats.map((s) => {
           const g = s.goal
           const isEditing = editingId === g.id && draft
@@ -318,17 +399,100 @@ export default function GoalsTab({
                   </dl>
 
                   <div className="mt-4 rounded-xl bg-slate-50 p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                      Funds feeding this goal
-                    </p>
-                    {(() => {
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                        Funds feeding this goal
+                      </p>
+                      {onUpdateAllocations && holdings.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptics.tap()
+                            setAssigningGoalId((cur) => (cur === g.id ? null : g.id))
+                          }}
+                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                        >
+                          {assigningGoalId === g.id ? 'Done assigning' : '+ Assign / edit funds'}
+                        </button>
+                      )}
+                    </div>
+                    {assigningGoalId === g.id && onUpdateAllocations ? (
+                      <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
+                        <p className="text-[11px] text-slate-500">
+                          Tick a fund to assign its free %, or type any % (0–100) directly.
+                        </p>
+                        {holdings.map((h) => {
+                          const row = allocations[h.id] ?? {}
+                          const curPct = row[g.id] ?? 0
+                          const otherPct = goals.reduce((s, og) => (og.id === g.id ? s : s + (row[og.id] ?? 0)), 0)
+                          const freePct = Math.max(0, 100 - otherPct)
+                          const setFundPct = (nextPct: number) => {
+                            const clamped = Math.max(0, Math.min(100, nextPct))
+                            onUpdateAllocations({
+                              ...allocations,
+                              [h.id]: { ...row, [g.id]: clamped },
+                            })
+                          }
+                          return (
+                            <div
+                              key={h.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
+                            >
+                              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
+                                <input
+                                  type="checkbox"
+                                  checked={curPct > 0}
+                                  onChange={(e) => {
+                                    haptics.selection()
+                                    setFundPct(e.target.checked ? (freePct > 0 ? freePct : 100) : 0)
+                                  }}
+                                  className="h-4 w-4 accent-indigo-600"
+                                />
+                                <span className="min-w-0 flex-1">
+                                  <span className="block truncate font-medium text-slate-800">{h.name}</span>
+                                  <span className="block text-[11px] text-slate-500">
+                                    {inr(h.currentValue)} · {otherPct > 0 ? `${otherPct}% in other goals · ${freePct}% free` : '100% free'}
+                                  </span>
+                                </span>
+                              </label>
+                              <div className="flex items-center gap-1.5">
+                                {freePct > 0 && curPct !== freePct && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setFundPct(freePct)}
+                                    className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
+                                  >
+                                    {freePct}%
+                                  </button>
+                                )}
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={100}
+                                  placeholder="0"
+                                  value={curPct === 0 ? '' : String(curPct)}
+                                  onFocus={(e) => e.currentTarget.select()}
+                                  onChange={(e) => {
+                                    const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
+                                    setFundPct(Number(cleaned) || 0)
+                                  }}
+                                  className="w-14 rounded border border-slate-300 px-1.5 py-1 text-right text-xs font-semibold"
+                                  aria-label={`${h.name} % for ${g.name}`}
+                                />
+                                <span className="text-slate-500">%</span>
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : (() => {
                       const feeders = holdings
                         .map((h) => ({ h, p: allocations[h.id]?.[g.id] ?? 0 }))
                         .filter(({ p }) => p > 0)
                       if (feeders.length === 0) {
                         return (
                           <p className="mt-1 text-sm text-slate-500">
-                            No funds linked to this goal yet — link holdings on the Holdings tab.
+                            No funds linked to this goal yet — click <strong>+ Assign / edit funds</strong> above.
                           </p>
                         )
                       }
@@ -356,6 +520,49 @@ export default function GoalsTab({
                       <div><p className="text-xs text-slate-500">Expected · 11%</p><p className="font-semibold text-slate-900">{inr(range.expected)}</p></div>
                       <div><p className="text-xs text-slate-500">Optimistic · 14%</p><p className="font-semibold">{inr(range.optimistic)}</p></div>
                     </div>
+                    {(() => {
+                      const weights = { equity: 0, debt: 0, gold: 0 }
+                      for (const h of holdings) {
+                        const p = allocations[h.id]?.[g.id] ?? 0
+                        if (p > 0) weights[classifyHolding(h)] += (h.currentValue * p) / 100
+                      }
+                      const blended = blendAssumptions(weights, mcAssumptions)
+                      const mc = runGoalMonteCarlo({
+                        current: s.current,
+                        target: g.targetAmount,
+                        monthlySip: sip,
+                        months: s.monthsLeft,
+                        annualReturn: blended.annualReturn,
+                        annualVol: blended.annualVol,
+                      })
+                      return (
+                        <div className="mt-3 border-t border-slate-200 pt-3">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs font-semibold text-slate-800">
+                              Monte Carlo probability: <span className="text-slate-900">{pct(mc.probabilityPct, 0)}</span>
+                            </p>
+                            <span className="text-xs font-medium text-slate-600">{mc.plainWords}</span>
+                          </div>
+                          <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
+                            <div>
+                              <p className="text-slate-500">10th pct (bad luck)</p>
+                              <p className="font-semibold text-slate-900">{inrShort(mc.p10)}</p>
+                            </div>
+                            <div>
+                              <p className="text-slate-500">50th pct (median)</p>
+                              <p className="font-semibold text-slate-900">{inrShort(mc.p50)}</p>
+                            </div>
+                            <div>
+                              <p className="text-slate-500">90th pct (good luck)</p>
+                              <p className="font-semibold text-slate-900">{inrShort(mc.p90)}</p>
+                            </div>
+                          </div>
+                          <p className="mt-1.5 text-[11px] text-slate-500">
+                            Assumes {blended.returnPct.toFixed(1)}% return, {blended.volPct.toFixed(1)}% swings across 10,000 simulated paths.
+                          </p>
+                        </div>
+                      )
+                    })()}
                     <p className="mt-2 text-xs text-slate-500">
                       Glide path (de-risking): target equity {equityTarget}% with {s.monthsLeft} months left —
                       equity falls to 30% in the final year and 10% at the target date. See the Analysis tab for

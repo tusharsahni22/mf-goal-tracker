@@ -1,7 +1,17 @@
-# Netlify config — React + Vite SPA
+# Netlify config — React + Vite SPA + Netlify Functions
 [build]
   command = "npm run build"
   publish = "dist"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+# API routes -> Netlify Functions (must come before SPA fallback)
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/:splat"
+  status = 200
 
 # SPA fallback: every route serves index.html
 [[redirects]]

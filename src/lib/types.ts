@@ -10,9 +10,13 @@ export interface Tx {
 
 export type HoldingSource = 'snapshot' | 'cas' | 'manual'
 
+export type AssetType = 'mf' | 'epf' | 'ppf' | 'nps' | 'fd' | 'rd' | 'stock' | 'bond'
+
 export interface Holding {
   id: string
   name: string
+  /** Defaults to 'mf' when omitted (backward compatible). */
+  assetType?: AssetType
   amc?: string
   /** AMFI scheme code, used for mfapi.in NAV lookup. Null until linked. */
   schemeCode?: number | null
@@ -34,6 +38,26 @@ export interface Holding {
   prevNav?: number | null
   prevNavDate?: string | null
   transactions?: Tx[]
+  /** Type-specific fields for non-MF assets (Phase 2). */
+  interestRatePct?: number
+  compoundingPerYear?: number
+  maturityDate?: string
+  monthlyContribution?: number
+  yearlyContribution?: number
+  tenureMonths?: number
+  stockPrice?: number
+  /** Active SIP tracking (Phase 5). */
+  sipAmount?: number
+  sipDay?: number
+  /** Family / household member owner (Phase 9). */
+  memberId?: string
+  /** US shares / SGB fields (Phase 10). */
+  currency?: 'INR' | 'USD'
+  usdPrice?: number
+  usdPrevPrice?: number
+  fxRate?: number
+  isSgb?: boolean
+  sgbIssuePrice?: number
 }
 
 export interface Goal {
@@ -89,6 +113,55 @@ export interface GoalEvent {
   text: string
 }
 
+export interface SipEntry {
+  id: string
+  holdingId?: string
+  name: string
+  amount: number
+  dayOfMonth: number
+  active: boolean
+  source: 'cas' | 'manual'
+}
+
+export interface FundGroup {
+  id: string
+  name: string
+  rebalance: 'never' | 'quarterly' | 'half-yearly' | 'yearly'
+  members: { schemeCode: number; name: string; weightPct: number }[]
+}
+
+export interface ExpenseAccount {
+  id: string
+  name: string
+  kind: 'bank' | 'card' | 'cash' | 'wallet'
+  balance: number
+}
+
+export interface LoanItem {
+  id: string
+  name: string
+  principal: number
+  annualRatePct: number
+  tenureMonths: number
+  monthsPaid?: number
+  prepayment?: number
+  prepaymentMode?: 'reduce-tenure' | 'reduce-emi'
+}
+
+export interface RecurringExpenseRule {
+  id: string
+  category: string
+  amount: number
+  dayOfMonth: number
+  note?: string
+}
+
+export interface HouseholdMember {
+  id: string
+  name: string
+  relationship: string
+}
+
 export interface AppState {
   version: 1
   holdings: Holding[]
@@ -109,6 +182,16 @@ export interface AppState {
   goalEvents?: GoalEvent[]
   /** Local-only check-in dates (YYYY-MM-DD) — a day counts when the app was opened and NAV refreshed. */
   checkIns?: string[]
+  /** Phase 5: Active SIPs */
+  sips?: SipEntry[]
+  /** Phase 7: Fund Groups */
+  fundGroups?: FundGroup[]
+  /** Phase 8: Accounts, Loans, Recurring Expense Rules */
+  expenseAccounts?: ExpenseAccount[]
+  loans?: LoanItem[]
+  recurringExpenses?: RecurringExpenseRule[]
+  /** Phase 9: Family / Household members */
+  householdMembers?: HouseholdMember[]
 }
 
 export interface ParsedHolding {

@@ -134,17 +134,38 @@ export async function fetchNavHistoryCached(schemeCode: number): Promise<NavPoin
 }
 
 export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
-  // Same endpoint and payload as the history fetch — reuse it.
-  const hist = await fetchNavHistoryCached(schemeCode)
-  const latest = hist[hist.length - 1]
-  if (!latest) throw new Error(`No NAV found for scheme ${schemeCode}`)
-  const prev = hist[hist.length - 2]
-  return {
-    nav: latest.nav,
-    date: latest.date,
-    schemeName: '',
-    prevNav: prev ? prev.nav : null,
-    prevDate: prev ? prev.date : null,
+  try {
+    // Same endpoint and payload as the history fetch — reuse it so charts share the cache.
+    const hist = await fetchNavHistoryCached(schemeCode)
+    const latest = hist[hist.length - 1]
+    if (!latest) throw new Error(`No NAV found for scheme ${schemeCode}`)
+    const prev = hist[hist.length - 2]
+    return {
+      nav: latest.nav,
+      date: latest.date,
+      schemeName: '',
+      prevNav: prev ? prev.nav : null,
+      prevDate: prev ? prev.date : null,
+    }
+  } catch (err) {
+    // Fallback to the lightweight /latest endpoint (~300 bytes) if the full-history
+    // download was dropped or timed out on mfapi.in.
+    const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}/latest`)) as {
+      meta?: { scheme_name?: string }
+      data?: { date: string; nav: string }[]
+    }
+    const row = json.data?.[0]
+    const nav = row ? parseFloat(row.nav) : NaN
+    if (!row || !Number.isFinite(nav)) {
+      throw err instanceof Error ? err : new Error(`No NAV found for scheme ${schemeCode}`)
+    }
+    return {
+      nav,
+      date: toISODate(row.date),
+      schemeName: json.meta?.scheme_name ?? '',
+      prevNav: null,
+      prevDate: null,
+    }
   }
 }
 
