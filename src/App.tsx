@@ -52,20 +52,14 @@ const MORE_TABS: Tab[] = ['holdings', 'discover', 'retirement', 'expenses', 'bac
 // Holdings lives in the More menu (and stays reachable from the Dashboard holdings card).
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis']
 
-type Theme = 'lilly' | 'light' | 'dark'
+type Theme = 'light' | 'dark'
 
 function loadTheme(): Theme {
   try {
-    const saved = localStorage.getItem('mf-goal-tracker-theme')
-    if (saved === 'light' || saved === 'dark' || saved === 'lilly') return saved
-    return 'lilly'
+    return localStorage.getItem('mf-goal-tracker-theme') === 'dark' ? 'dark' : 'light'
   } catch {
-    return 'lilly'
+    return 'light'
   }
-}
-
-function nextThemeOf(t: Theme): Theme {
-  return t === 'lilly' ? 'light' : t === 'light' ? 'dark' : 'lilly'
 }
 
 export default function App() {
@@ -554,15 +548,15 @@ export default function App() {
             <button
               onClick={() => {
                 haptics.tap()
-                setTheme(nextThemeOf(theme))
+                setTheme(theme === 'dark' ? 'light' : 'dark')
               }}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border text-base"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
-              aria-label={`Switch to ${nextThemeOf(theme)} theme`}
-              title={`Theme: ${theme} (tap to switch to ${nextThemeOf(theme)})`}
+              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
             >
               <span key={theme} className="theme-icon">
-                {theme === 'lilly' ? '◈' : theme === 'dark' ? '☀' : '☾'}
+                {theme === 'dark' ? '☀' : '☾'}
               </span>
             </button>
             {user ? (
@@ -611,7 +605,7 @@ export default function App() {
                         setUserMenuOpen(false)
                         void logout()
                       }}
-                      className="w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:opacity-80"
+                      className="header-popover-btn w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:opacity-80"
                       style={{ background: 'var(--rose-soft)', color: 'var(--rose)' }}
                     >
                       Sign out
