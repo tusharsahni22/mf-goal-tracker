@@ -251,15 +251,39 @@ export async function searchSchemes(query: string): Promise<SchemeSearchResult[]
 }
 
 /**
- * Auto-resolve an AMFI schemeCode from a CAS scheme name via mfapi.in search.
- * Matches Direct/Regular and Growth/IDCW preferences.
+ * Auto-resolve an AMFI schemeCode from a CAS scheme ISIN or name.
+ * 1) Tries /api/nav?isin=...&name=... (exact ISIN + space-normalized AMFI NAVAll.txt match)
+ * 2) Falls back to mfapi.in search with space/hyphen normalization.
  */
-export async function resolveSchemeCodeByName(rawName: string): Promise<number | null> {
+export async function resolveSchemeCodeByName(
+  rawName: string,
+  isin?: string | null,
+): Promise<number | null> {
+  // 1) Try AMFI ISIN + fuzzy name endpoint first (handles Nifty50Index, SMALLCAP250INDEX, JioBlackRock, etc.)
+  try {
+    const params = new URLSearchParams()
+    if (isin) params.set('isin', isin)
+    if (rawName) params.set('name', rawName)
+    const res = await fetch(`/api/nav?${params.toString()}`)
+    if (res.ok) {
+      const data = (await res.json()) as { schemeCode?: number }
+      if (typeof data.schemeCode === 'number' && data.schemeCode > 0) {
+        return data.schemeCode
+      }
+    }
+  } catch {
+    // Fall through to mfapi.in search
+  }
+
+  // 2) Normalize spaces around digits and strip plan/option suffixes for mfapi.in search
   const cleaned = rawName
-    .replace(/\s*-\s*(direct|regular)\s*plan.*$/i, '')
-    .replace(/\s+(direct|regular)\s*plan.*$/i, '')
-    .replace(/\s*-\s*(growth|idcw|dividend).*$/i, '')
     .replace(/\([^)]*\)/g, '')
+    .replace(/([a-zA-Z])(\d)/g, '$1 $2')
+    .replace(/(\d)([a-zA-Z])/g, '$1 $2')
+    .replace(/[-–—]+/g, ' ')
+    .replace(/\b(direct|regular)\s*(plan|growth|option|idcw|dividend)?\b.*$/i, '')
+    .replace(/\b(growth|idcw|dividend)\s*(plan|option)?\b.*$/i, '')
+    .replace(/\s+/g, ' ')
     .trim()
   const query = cleaned.length >= 4 ? cleaned : rawName.trim().slice(0, 40)
   if (query.length < 3) return null

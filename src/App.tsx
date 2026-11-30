@@ -250,7 +250,7 @@ export default function App() {
           if (codeCache.has(key)) {
             code = codeCache.get(key) ?? null
           } else {
-            code = await resolveSchemeCodeByName(h.name)
+            code = await resolveSchemeCodeByName(h.name, h.isin)
             codeCache.set(key, code)
           }
         }
