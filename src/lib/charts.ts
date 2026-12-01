@@ -270,7 +270,7 @@ export function drawdownSeries(points: SeriesPoint[]): SeriesPoint[] {
 
 /** Categorical palette for funds/goals — fixed hexes, readable in both themes. */
 export const CHART_COLORS = [
-  '#e5392b',
+  '#D4AF37',
   '#3b82f6',
   '#22c55e',
   '#f59e0b',

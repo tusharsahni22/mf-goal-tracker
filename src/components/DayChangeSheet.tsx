@@ -177,7 +177,7 @@ export default function DayChangeSheet({
                       className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
                       style={
                         filter === k
-                          ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                          ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
                           : { borderColor: 'var(--border)', color: 'var(--muted)' }
                       }
                     >

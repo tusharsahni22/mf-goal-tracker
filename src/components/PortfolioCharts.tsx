@@ -216,7 +216,7 @@ export default function PortfolioCharts({
                   className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
                   style={
                     range === r
-                      ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                      ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
                       : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
                   }
                 >
@@ -280,7 +280,7 @@ export default function PortfolioCharts({
                     className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
                     style={
                       donutMode === m
-                        ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                        ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
                         : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
                     }
                   >

@@ -201,7 +201,7 @@ export default function Dashboard({
     <div className="space-y-6">
       {isEmpty && (
         <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-8">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full text-2xl" style={{ background: 'var(--accent-soft)', color: '#ef4444' }} aria-hidden>
+          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full text-2xl" style={{ background: 'var(--accent-soft)', color: 'var(--primary)' }} aria-hidden>
             ↑
           </div>
           <p className="text-lg font-bold text-slate-900">Start your tracker</p>

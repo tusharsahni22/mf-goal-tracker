@@ -712,7 +712,7 @@ export default function HoldingsTab({
                 className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
                 style={
                   listType === k
-                    ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                    ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
                     : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
                 }
               >

@@ -7,7 +7,7 @@ export interface SelectOption {
 
 function pillStyle(active: boolean): React.CSSProperties {
   return active
-    ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+    ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
     : { color: 'var(--text-2)', background: 'var(--input-bg)' }
 }
 

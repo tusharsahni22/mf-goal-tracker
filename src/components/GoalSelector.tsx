@@ -6,7 +6,8 @@ import { haptics } from '../lib/haptics'
 /**
  * Goal selector chips — the header pill follows this selection.
  * Horizontal scroll on mobile, wraps on desktop. Each chip shows the goal
- * name and its progress %; the selected chip is red.
+ * name and its progress %; the selected chip uses the theme primary (gold in
+ * dark, red in light).
  */
 export default function GoalSelector({
   goals,
@@ -52,10 +53,10 @@ export default function GoalSelector({
             style={
               active
                 ? {
-                    background: 'linear-gradient(135deg,#ef2d2d,#e53935)',
+                    background: 'var(--gradient-brand)',
                     borderColor: 'transparent',
-                    color: '#fff',
-                    boxShadow: '0 6px 18px rgba(239,45,45,.35)',
+                    color: 'var(--on-primary)',
+                    boxShadow: '0 6px 18px var(--primary-glow)',
                   }
                 : { borderColor: 'var(--border-strong)', background: 'var(--card)', color: 'var(--text-2)' }
             }
@@ -63,7 +64,7 @@ export default function GoalSelector({
             <span>{g.name}</span>
             <span
               className="rounded-full px-1.5 py-0.5 text-[10px] font-bold"
-              style={active ? { background: 'rgba(255,255,255,.22)', color: '#fff' } : { background: 'var(--accent-soft)', color: '#ef4444' }}
+              style={active ? { background: 'var(--on-primary-soft)', color: 'var(--on-primary)' } : { background: 'var(--accent-soft)', color: 'var(--primary)' }}
             >
               {pct(progressById[g.id] ?? 0)}
             </span>

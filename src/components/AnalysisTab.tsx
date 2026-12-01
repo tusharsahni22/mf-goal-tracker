@@ -416,7 +416,7 @@ export default function AnalysisTab({
                     onClick={() => setRedeemMode(m)}
                     aria-pressed={redeemMode === m}
                     className="rounded-full px-3 py-1.5 text-xs font-semibold"
-                    style={redeemMode === m ? { background: 'var(--gradient-brand)', color: '#fff' } : { color: 'var(--text-secondary)' }}
+                    style={redeemMode === m ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' } : { color: 'var(--text-secondary)' }}
                   >
                     {m === 'amount' ? 'By amount (₹)' : 'By units'}
                   </button>
@@ -607,7 +607,7 @@ export default function AnalysisTab({
                   className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
                   style={
                     vsRange === r
-                      ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                      ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
                       : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
                   }
                 >
@@ -882,7 +882,7 @@ export default function AnalysisTab({
                     className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
                     style={
                       bucketListFilter === k
-                        ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                        ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
                         : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
                     }
                   >
@@ -1203,7 +1203,7 @@ export default function AnalysisTab({
                         className="rounded-full px-3 py-1 font-semibold transition"
                         style={
                           bucketFilter === 'all'
-                            ? { background: 'var(--primary)', color: '#fff' }
+                            ? { background: 'var(--primary)', color: 'var(--on-primary)' }
                             : { color: 'var(--muted)' }
                         }
                       >
@@ -1215,7 +1215,7 @@ export default function AnalysisTab({
                         className="rounded-full px-3 py-1 font-semibold transition"
                         style={
                           bucketFilter === 'selected'
-                            ? { background: 'var(--primary)', color: '#fff' }
+                            ? { background: 'var(--primary)', color: 'var(--on-primary)' }
                             : { color: 'var(--muted)' }
                         }
                       >
@@ -1371,7 +1371,7 @@ export default function AnalysisTab({
                                       className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
                                       style={
                                         activePreset
-                                          ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                                          ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
                                           : { borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
                                       }
                                     >

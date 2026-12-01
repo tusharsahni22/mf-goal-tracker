@@ -1110,7 +1110,7 @@ export default function App() {
               className="flex-1 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
               style={
                 tab === t
-                  ? { background: 'var(--primary)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                  ? { background: 'var(--primary)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
                   : { color: 'var(--muted)' }
               }
             >
@@ -1125,7 +1125,7 @@ export default function App() {
             className="w-full whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
             style={
               DESKTOP_MORE_TABS.includes(tab)
-                ? { background: 'var(--primary)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                ? { background: 'var(--primary)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
                 : { color: 'var(--muted)' }
             }
           >
