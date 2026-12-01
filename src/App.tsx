@@ -12,6 +12,7 @@ import {
   addHoldingToGoalBucket,
   allocationsFromBuckets,
   bucketsFromAllocations,
+  migrateBucketShapes,
   remapBucketHoldingIds,
 } from './lib/buckets'
 import { DEFAULT_MC_ASSUMPTIONS, type MonteCarloAssumptions } from './lib/montecarlo'
@@ -192,7 +193,16 @@ export default function App() {
       fetchCloudState()
         .then(({ exists, state: cloud }) => {
           if (exists && cloud) {
-            setState({ ...cloud, navError: null, navFailedFunds: [] })
+            const migratedBuckets = Array.isArray(cloud.buckets)
+              ? migrateBucketShapes(cloud.buckets)
+              : []
+            const hydratedBuckets =
+              migratedBuckets.length === 0 &&
+              (cloud.holdings?.length ?? 0) > 0 &&
+              (cloud.goals?.length ?? 0) > 0
+                ? bucketsFromAllocations(cloud.allocations ?? {}, cloud.holdings, cloud.goals)
+                : migratedBuckets
+            setState({ ...cloud, buckets: hydratedBuckets, navError: null, navFailedFunds: [] })
             cloudHydratedRef.current = true
             setSyncStatus('synced')
             if (needsDailyNavRefresh(cloud.lastNavRefresh, cloud.holdings)) {

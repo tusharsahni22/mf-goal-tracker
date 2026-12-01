@@ -47,7 +47,7 @@ export function bucketValue(bucket: Bucket, holdings: Holding[]): BucketValue {
   let pendingInvested = 0
   let count = 0
   const txns: Tx[] = []
-  for (const m of bucket.members) {
+  for (const m of Array.isArray(bucket.members) ? bucket.members : []) {
     if (m.percent <= 0) continue
     const h = holdings.find((x) => x.id === m.holdingId)
     if (!h) continue
@@ -114,7 +114,7 @@ export function bucketPercentTotals(buckets: Bucket[], excludeBucketId?: string)
   const totals: Record<string, number> = {}
   for (const b of buckets) {
     if (b.id === excludeBucketId) continue
-    for (const m of b.members) {
+    for (const m of Array.isArray(b.members) ? b.members : []) {
       if (m.percent <= 0) continue
       totals[m.holdingId] = (totals[m.holdingId] ?? 0) + m.percent
     }
@@ -131,7 +131,7 @@ export function freePercentForHolding(
   let used = 0
   for (const b of buckets) {
     if (b.id === exceptBucketId) continue
-    for (const m of b.members) {
+    for (const m of Array.isArray(b.members) ? b.members : []) {
       if (m.holdingId === holdingId) used += m.percent
     }
   }
@@ -171,7 +171,8 @@ export function allocationsFromBuckets(
     const row: Record<string, number> = {}
     for (const b of buckets) {
       if (!b.goalId || !goalIds.has(b.goalId)) continue
-      const m = b.members.find((x) => x.holdingId === h.id)
+      const members = Array.isArray(b.members) ? b.members : []
+      const m = members.find((x) => x.holdingId === h.id)
       if (m && m.percent > 0) {
         row[b.goalId] = Math.min(100, (row[b.goalId] ?? 0) + m.percent)
       }
@@ -218,7 +219,7 @@ export function remapBucketHoldingIds(
 ): Bucket[] {
   return buckets.map((b) => {
     const merged = new Map<string, number>()
-    for (const m of b.members) {
+    for (const m of Array.isArray(b.members) ? b.members : []) {
       const nextId = idMap[m.holdingId] ?? m.holdingId
       merged.set(nextId, Math.min(100, (merged.get(nextId) ?? 0) + m.percent))
     }
@@ -247,9 +248,10 @@ export function addHoldingToGoalBucket(
   const idx = buckets.findIndex((b) => b.goalId === goalId)
   if (idx >= 0) {
     const b = buckets[idx]
-    const members = b.members.some((m) => m.holdingId === holdingId)
-      ? b.members.map((m) => (m.holdingId === holdingId ? { ...m, percent } : m))
-      : [...b.members, { holdingId, percent }]
+    const existing = Array.isArray(b.members) ? b.members : []
+    const members = existing.some((m) => m.holdingId === holdingId)
+      ? existing.map((m) => (m.holdingId === holdingId ? { ...m, percent } : m))
+      : [...existing, { holdingId, percent }]
     return buckets.map((x, i) => (i === idx ? { ...x, members } : x))
   }
   return [
