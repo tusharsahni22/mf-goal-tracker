@@ -10,6 +10,7 @@ import { HeaderDayChange, signedInr, signedPct } from '../lib/dayChange'
 import { brokerDisplayName } from '../lib/broker'
 import { fmtDate, inr, inrPrecise, pct } from '../lib/format'
 import { haptics } from '../lib/haptics'
+import { SegmentedSelect } from './StyledSelect'
 
 function shortName(name: string): string {
   return name.split(' — ')[0]
@@ -184,24 +185,26 @@ export default function DayChangeSheet({
                     </button>
                   ))}
                 </div>
-                <div className="flex w-full items-center gap-1.5 sm:w-auto">
+                <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
                   <input
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search fund or folio…"
                     className="min-w-0 flex-1 rounded-full border px-2.5 py-1 text-[11px] sm:w-36 sm:flex-none"
+                    style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
                   />
-                  <select
+                  {/* 3 options — a short list, so segmented pills, not a sheet. */}
+                  <SegmentedSelect
                     value={sortBy}
-                    onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                    aria-label="Sort funds"
-                    className="rounded-full border px-2 py-1 text-[11px] font-medium"
-                  >
-                    <option value="amount">₹ Move ↓</option>
-                    <option value="pct">% Move ↓</option>
-                    <option value="name">A → Z</option>
-                  </select>
+                    options={[
+                      { value: 'amount', label: '₹ Move ↓' },
+                      { value: 'pct', label: '% Move ↓' },
+                      { value: 'name', label: 'A → Z' },
+                    ]}
+                    onChange={(v) => setSortBy(v as typeof sortBy)}
+                    ariaLabel="Sort funds"
+                  />
                 </div>
               </div>
             )}

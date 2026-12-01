@@ -83,6 +83,12 @@ export interface Goal {
   note?: string
   /** This goal is the retirement goal (drives the Retirement tab). At most one goal has this set. */
   isRetirement?: boolean
+  /**
+   * Safe goal — its money must never move into equity (Emergency, Gold
+   * Reserve). Rebalance targets 0% equity for safe goals; a drift only ever
+   * moves equity back to safe. Set explicitly, never name-matched.
+   */
+  safe?: boolean
 }
 
 /** One fund's slice inside a bucket — the % IS the ratio (see buckets.ts). */

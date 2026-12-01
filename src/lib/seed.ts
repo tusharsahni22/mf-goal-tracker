@@ -39,6 +39,7 @@ export function seedGoals(): Goal[] {
       targetAmount: 1000000,
       targetDate: '2033-04-30',
       monthlySip: 0,
+      safe: true,
       note: '6 months of expenses ≈ ₹2.1L; ₹10L is the sheet target. Phase 2 from Apr 2030.',
     },
     {
@@ -72,6 +73,7 @@ export function seedGoals(): Goal[] {
       targetAmount: 500000,
       targetDate: '2036-11-30',
       monthlySip: 4444,
+      safe: true,
       note: '10-year gold reserve. SIP ₹4,444/mo in the sheet — not in the ₹50k phases.',
     },
   ]

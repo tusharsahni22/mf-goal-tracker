@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Allocations, AssetType, Bucket, Goal, Holding } from '../lib/types'
-import { classifyHolding } from '../lib/analysis'
-import { fmtDate, inr, localDateString, uid } from '../lib/format'
+import { classifyHolding, dayChangeForHolding } from '../lib/analysis'
+import { fmtDate, inr, inrShort, localDateString, pct, uid } from '../lib/format'
+import { realXirr } from '../lib/cpi'
 import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
@@ -15,6 +16,14 @@ import {
 } from '../lib/assets'
 import HoldingChart from './HoldingChart'
 import ConfirmSheet from './ConfirmSheet'
+import { Collapsible } from './Accordion'
+import Explain from './Explain'
+import { SegmentedSelect, SheetSelect } from './StyledSelect'
+
+/** Short display name — same rule as the day-change sheet: text before " — ". */
+function shortName(name: string): string {
+  return name.split(' — ')[0]
+}
 
 export default function HoldingsTab({
   holdings,
@@ -28,6 +37,7 @@ export default function HoldingsTab({
   onRefreshHoldingNav,
   onManageBuckets,
   onPreviewTax,
+  onImportCas,
   forceAdd,
   onForceAddConsumed,
   focusHoldingId,
@@ -56,6 +66,8 @@ export default function HoldingsTab({
   /** Jump to the Analysis tab's buckets — funds reach goals through buckets now. */
   onManageBuckets?: () => void
   onPreviewTax?: (holdingId: string) => void
+  /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
+  onImportCas?: () => void
   forceAdd?: boolean
   onForceAddConsumed?: () => void
   focusHoldingId?: string | null
@@ -77,6 +89,14 @@ export default function HoldingsTab({
   const [assignGoal, setAssignGoal] = useState('goal-retirement')
   const [expandedChart, setExpandedChart] = useState<string | null>(null)
   const [expandedOrders, setExpandedOrders] = useState<string | null>(null)
+  /** The ONE expanded holding — collapsed rows expand one at a time. */
+  const [expandedId, setExpandedId] = useState<string | null>(null)
+  const toggleHolding = (id: string) => {
+    setExpandedId((cur) => (cur === id ? null : id))
+    // Chart / orders are sub-sections of the expanded holding only.
+    setExpandedChart(null)
+    setExpandedOrders(null)
+  }
   const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState<{ name: string; invested: string; currentValue: string; units: string }>({
     name: '',
@@ -148,6 +168,18 @@ export default function HoldingsTab({
     })
   }, [holdings, allocations, listSearch, listType, listLink, listSort])
 
+  // Totals mirror the Dashboard: pending-NAV holdings are excluded, and the
+  // strip says so — never a total that silently mixes known + unknown values.
+  const investedTotal = holdings.reduce((s, h) => s + h.invested, 0)
+  const pendingInvested = holdings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
+  const knownInvested = investedTotal - pendingInvested
+  const currentTotal = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
+  const gainTotal = currentTotal - knownInvested
+  const gainTotalPct = knownInvested > 0 ? (gainTotal / knownInvested) * 100 : 0
+  const withUnits = holdings.filter((h) => h.units != null).length
+  // MF holdings whose units / purchase history only a CAS can supply.
+  const needsCasHoldings = holdings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.units == null)
+
   // "Add a fund" from the Dashboard opens this form straight away.
   useEffect(() => {
     if (forceAdd) {
@@ -159,6 +191,7 @@ export default function HoldingsTab({
   // Redirected from Today's change popup: expand chart/orders and scroll to the fund card.
   useEffect(() => {
     if (!focusHoldingId) return
+    setExpandedId(focusHoldingId)
     setExpandedChart(focusHoldingId)
     setExpandedOrders(focusHoldingId)
     window.setTimeout(() => {
@@ -330,6 +363,56 @@ export default function HoldingsTab({
         </div>
       </div>
 
+      {needsCasHoldings.length > 0 && (
+        <div
+          className="rounded-2xl px-4 py-3"
+          style={{ background: 'var(--amber-soft)', border: '1px solid var(--amber)' }}
+        >
+          <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+            Needs your CAS
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>
+            {needsCasHoldings.length} fund{needsCasHoldings.length === 1 ? '' : 's'}{' '}
+            {needsCasHoldings.length === 1 ? 'has' : 'have'} no units or purchase dates yet, so
+            exact values, tax splits and order history can&rsquo;t be shown for{' '}
+            {needsCasHoldings.length === 1 ? 'it' : 'them'}. Import a Detailed CAS on the Upload
+            tab to fill them in.
+          </p>
+          {onImportCas && (
+            <button type="button" onClick={onImportCas} className="btn-primary mt-2 text-sm">
+              Upload CAS
+            </button>
+          )}
+        </div>
+      )}
+
+      {holdings.length > 0 && (
+        <div
+          className="grid grid-cols-3 gap-2 rounded-2xl px-4 py-3"
+          style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
+        >
+          <div className="min-w-0">
+            <p className="text-[11px]" style={{ color: 'var(--text-2)' }}>Invested</p>
+            <p className="truncate text-sm font-bold" style={{ color: 'var(--text)' }}>{inr(investedTotal)}</p>
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px]" style={{ color: 'var(--text-2)' }}>Current value</p>
+            <p className="truncate text-sm font-bold" style={{ color: 'var(--text)' }}>{inr(currentTotal)}</p>
+            {pendingInvested > 0 && (
+              <p className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--amber)' }}>
+                Known value only — {inr(pendingInvested)} pending NAV ({withUnits} of {holdings.length} have units)
+              </p>
+            )}
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px]" style={{ color: 'var(--text-2)' }}>Gain / loss</p>
+            <p className="truncate text-sm font-bold" style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+              {gainTotal >= 0 ? '+' : ''}{inr(gainTotal)} ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
+            </p>
+          </div>
+        </div>
+      )}
+
       {showAdd && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -339,24 +422,21 @@ export default function HoldingsTab({
                 Track Mutual Funds, EPF, PPF, NPS, Fixed Deposits, Recurring Deposits, Stocks, or Bonds/SGBs in one portfolio.
               </p>
             </div>
-            <select
-              value={assetType}
-              onChange={(e) => {
-                const next = e.target.value as AssetType
-                setAssetType(next)
-                if (next === 'epf') setAssetRate(String(STATUTORY_RATES.epf.ratePct))
-                else if (next === 'ppf') setAssetRate(String(STATUTORY_RATES.ppf.ratePct))
-                else if (next === 'fd' || next === 'rd') setAssetRate('7.0')
-              }}
-              aria-label="Asset type"
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold"
-            >
-              {(Object.keys(ASSET_TYPE_LABELS) as AssetType[]).map((k) => (
-                <option key={k} value={k}>
-                  {ASSET_TYPE_LABELS[k]}
-                </option>
-              ))}
-            </select>
+            <div className="w-full sm:w-60">
+              <SheetSelect
+                value={assetType}
+                options={(Object.keys(ASSET_TYPE_LABELS) as AssetType[]).map((k) => ({ value: k, label: ASSET_TYPE_LABELS[k] }))}
+                onChange={(v) => {
+                  const next = v as AssetType
+                  setAssetType(next)
+                  if (next === 'epf') setAssetRate(String(STATUTORY_RATES.epf.ratePct))
+                  else if (next === 'ppf') setAssetRate(String(STATUTORY_RATES.ppf.ratePct))
+                  else if (next === 'fd' || next === 'rd') setAssetRate('7.0')
+                }}
+                label="Asset type"
+                ariaLabel="Asset type"
+              />
+            </div>
           </div>
 
           {assetType === 'mf' ? (
@@ -473,15 +553,18 @@ export default function HoldingsTab({
                   )}
                   <label className="text-xs font-medium text-slate-500">
                     Compounding / year
-                    <select
-                      value={assetCompounding}
-                      onChange={(e) => setAssetCompounding(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                    >
-                      <option value="4">Quarterly (4)</option>
-                      <option value="12">Monthly (12)</option>
-                      <option value="1">Yearly (1)</option>
-                    </select>
+                    <div className="mt-1">
+                      <SegmentedSelect
+                        value={assetCompounding}
+                        options={[
+                          { value: '4', label: 'Quarterly (4)' },
+                          { value: '12', label: 'Monthly (12)' },
+                          { value: '1', label: 'Yearly (1)' },
+                        ]}
+                        onChange={setAssetCompounding}
+                        ariaLabel="Compounding per year"
+                      />
+                    </div>
                   </label>
                   <label className="text-xs font-medium text-slate-500">
                     Maturity date
@@ -531,18 +614,15 @@ export default function HoldingsTab({
               )}
 
               <div className="flex flex-wrap items-end justify-between gap-3">
-                <label className="block text-xs font-medium text-slate-500">
-                  Link to goal (100% on add)
-                  <select
+                <div className="w-full sm:max-w-xs">
+                  <SheetSelect
                     value={assignGoal}
-                    onChange={(e) => setAssignGoal(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:max-w-xs"
-                  >
-                    {goals.map((g) => (
-                      <option key={g.id} value={g.id}>{g.name}</option>
-                    ))}
-                  </select>
-                </label>
+                    options={goals.map((g) => ({ value: g.id, label: g.name }))}
+                    onChange={setAssignGoal}
+                    label="Link to goal (100% on add)"
+                    ariaLabel="Link to goal"
+                  />
+                </div>
                 <button
                   onClick={submitNonMf}
                   className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
@@ -570,18 +650,15 @@ export default function HoldingsTab({
           )}
           {picked && (
             <div className="mt-4">
-              <label className="block text-xs font-medium text-slate-500">
-                Assign to goal (100% on add — adjust the split below afterwards)
-                <select
+              <div className="w-full sm:max-w-xs">
+                <SheetSelect
                   value={assignGoal}
-                  onChange={(e) => setAssignGoal(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:max-w-xs"
-                >
-                  {goals.map((g) => (
-                    <option key={g.id} value={g.id}>{g.name}</option>
-                  ))}
-                </select>
-              </label>
+                  options={goals.map((g) => ({ value: g.id, label: g.name }))}
+                  onChange={setAssignGoal}
+                  label="Assign to goal (100% on add — adjust the split below afterwards)"
+                  ariaLabel="Assign to goal"
+                />
+              </div>
             </div>
           )}
           {picked && (
@@ -671,18 +748,18 @@ export default function HoldingsTab({
               placeholder="Search fund, folio, broker…"
               className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
             />
-            <select
+            <SegmentedSelect
               value={listSort}
-              onChange={(e) => setListSort(e.target.value as typeof listSort)}
-              aria-label="Sort holdings"
-              className="rounded-full border px-2.5 py-1 text-xs font-medium"
-            >
-              <option value="current">Value: High → Low</option>
-              <option value="gain">Gain ₹: High → Low</option>
-              <option value="gainPct">Gain %: High → Low</option>
-              <option value="invested">Invested: High → Low</option>
-              <option value="name">Name: A → Z</option>
-            </select>
+              options={[
+                { value: 'current', label: 'Value: High → Low' },
+                { value: 'gain', label: 'Gain ₹: High → Low' },
+                { value: 'gainPct', label: 'Gain %: High → Low' },
+                { value: 'invested', label: 'Invested: High → Low' },
+                { value: 'name', label: 'Name: A → Z' },
+              ]}
+              onChange={(v) => setListSort(v as typeof listSort)}
+              ariaLabel="Sort holdings"
+            />
             <span className="text-[11px] text-slate-500">
               {filteredSortedHoldings.length}/{holdings.length}
             </span>
@@ -700,50 +777,131 @@ export default function HoldingsTab({
         {filteredSortedHoldings.map((h) => {
           const isLinking = linkingId === h.id
           const pending = h.valuePending === true
+          // Gain is meaningless while the value is pending (currentValue only
+          // holds the invested amount as a storage placeholder) — never show it.
+          const gain = pending ? 0 : h.currentValue - h.invested
+          const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
+          const dc = pending ? null : dayChangeForHolding(h)
+          const xirr = pending ? null : realXirr(h.transactions ?? [], h.currentValue, localDateString())
+          // Read-only bucket slices for this holding (buckets are the routing layer).
+          const slices = buckets.flatMap((b) =>
+            b.members.filter((m) => m.holdingId === h.id).map((m) => ({ bucket: b, percent: m.percent })),
+          )
           return (
-            <div key={h.id} id={`holding-card-${h.id}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 className="font-semibold text-slate-900">{h.name}</h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    Invested {inr(h.invested)} · Current{' '}
-                    {pending ? (
-                      <span className="font-semibold text-amber-600">— pending NAV</span>
-                    ) : (
-                      inr(h.currentValue)
-                    )}{' '}
-                    ·{' '}
-                    {h.units != null ? `${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units` : 'Units unknown — upload CAS or add units'}
-                    {h.schemeCode ? ` · AMFI ${h.schemeCode}` : ' · NAV not linked'}
-                    {h.nav != null && h.navDate ? ` · NAV ₹${h.nav} (${h.navDate})` : ''}
-                  </p>
-                  {pending && (
-                    <p className="mt-1 text-xs leading-relaxed text-amber-700">
-                      Current value not known yet — the NAV has not loaded. It is not counted in
-                      totals until then.{' '}
-                      <button
-                        type="button"
-                        disabled={retryingId === h.id}
-                        onClick={() => {
-                          setRetryingId(h.id)
-                          onRefreshHoldingNav?.(h.id)
-                          window.setTimeout(() => setRetryingId((cur) => (cur === h.id ? null : cur)), 5000)
-                        }}
-                        className="font-semibold underline disabled:opacity-50"
+            <div key={h.id} id={`holding-card-${h.id}`}>
+              <Collapsible
+                open={expandedId === h.id}
+                onToggle={() => toggleHolding(h.id)}
+                ariaLabel={`${shortName(h.name)} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}`}
+                className="rounded-2xl border border-slate-200 bg-white px-5 py-3 shadow-sm"
+                summary={
+                  <span className="block min-w-0">
+                    <span className="flex items-baseline justify-between gap-2">
+                      <span className="min-w-0 truncate font-semibold text-slate-900">{shortName(h.name)}</span>
+                      <span
+                        className="shrink-0 whitespace-nowrap text-sm font-semibold"
+                        style={{ color: pending ? 'var(--amber)' : 'var(--text)' }}
                       >
-                        {retryingId === h.id ? 'Retrying…' : 'Retry NAV'}
-                      </button>
-                    </p>
-                  )}
-                  {(() => {
-                    const via = brokerDisplayName(h.broker)
-                    const bits = [via ? `via ${via}` : null, h.folio ? `Folio ${h.folio}` : null].filter(Boolean)
-                    return bits.length > 0 ? (
-                      <p className="mt-0.5 text-xs font-medium text-slate-500">{bits.join(' · ')}</p>
-                    ) : null
-                  })()}
-                </div>
-                <div className="flex flex-wrap gap-2">
+                        {pending ? '— pending NAV' : inrShort(h.currentValue)}
+                      </span>
+                    </span>
+                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
+                      {pending ? (
+                        <span style={{ color: 'var(--amber)' }}>NAV not loaded yet</span>
+                      ) : (
+                        <>
+                          <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--rose)' }} className="font-semibold">
+                            {gain >= 0 ? '+' : ''}{inr(gain)} ({gain >= 0 ? '+' : ''}{pct(gainPct)})
+                          </span>
+                          {dc ? (
+                            <span style={{ color: dc.amount >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+                              Today {dc.amount >= 0 ? '+' : ''}{inr(dc.amount)} ({dc.pct >= 0 ? '+' : ''}{pct(dc.pct)})
+                            </span>
+                          ) : (
+                            <span style={{ color: 'var(--muted)' }}>Today —</span>
+                          )}
+                        </>
+                      )}
+                    </span>
+                  </span>
+                }
+              >
+                {pending && (
+                  <p className="mt-1 text-xs leading-relaxed text-amber-700">
+                    Current value not known yet — the NAV has not loaded. It is not counted in
+                    totals until then.{' '}
+                    <button
+                      type="button"
+                      disabled={retryingId === h.id}
+                      onClick={() => {
+                        setRetryingId(h.id)
+                        onRefreshHoldingNav?.(h.id)
+                        window.setTimeout(() => setRetryingId((cur) => (cur === h.id ? null : cur)), 5000)
+                      }}
+                      className="font-semibold underline disabled:opacity-50"
+                    >
+                      {retryingId === h.id ? 'Retrying…' : 'Retry NAV'}
+                    </button>
+                  </p>
+                )}
+                <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm sm:grid-cols-3">
+                  <div>
+                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Units</dt>
+                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
+                      {h.units != null ? h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : 'Unknown'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>NAV</dt>
+                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
+                      {h.nav != null ? (
+                        <>₹{h.nav}{h.navDate ? ` (${h.navDate})` : ''}</>
+                      ) : h.schemeCode ? (
+                        'Not loaded yet'
+                      ) : (
+                        'NAV not linked'
+                      )}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Invested</dt>
+                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>{inr(h.invested)}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Current value</dt>
+                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
+                      {pending ? '— pending NAV' : inr(h.currentValue)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>XIRR (yearly return)</dt>
+                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
+                      {xirr != null && Number.isFinite(xirr)
+                        ? pct(xirr * 100)
+                        : (h.transactions ?? []).length === 0
+                          ? 'Needs purchase dates'
+                          : '—'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Scheme</dt>
+                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
+                      {h.schemeCode ? `AMFI ${h.schemeCode}` : 'Not linked'}
+                    </dd>
+                  </div>
+                </dl>
+                <Explain label="What is XIRR?">
+                  XIRR is your real yearly return — it looks at WHEN you put money in and took it
+                  out, not just how much. It needs your purchase dates to calculate.
+                </Explain>
+                {(() => {
+                  const via = brokerDisplayName(h.broker)
+                  const bits = [via ? `via ${via}` : null, h.folio ? `Folio ${h.folio}` : null].filter(Boolean)
+                  return bits.length > 0 ? (
+                    <p className="mt-2 text-xs font-medium text-slate-500">{bits.join(' · ')}</p>
+                  ) : null
+                })()}
+                <div className="mt-3 flex flex-wrap gap-2">
                   {h.schemeCode && (
                     <button
                       onClick={() => setExpandedChart(expandedChart === h.id ? null : h.id)}
@@ -795,7 +953,6 @@ export default function HoldingsTab({
                     Remove
                   </button>
                 </div>
-              </div>
 
               {editingHoldingId === h.id && (
                 <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
@@ -1007,7 +1164,7 @@ export default function HoldingsTab({
                       </div>
                     ) : (
                       <p className="text-xs text-slate-500">
-                        No individual orders recorded yet — import a Detailed CAS or add an order below.
+                        No individual orders recorded yet — add an order below.
                       </p>
                     )}
 
@@ -1066,14 +1223,15 @@ export default function HoldingsTab({
                           onChange={(e) => setNewOrder((o) => ({ ...o, date: e.target.value }))}
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
                         />
-                        <select
+                        <SegmentedSelect
                           value={newOrder.kind}
-                          onChange={(e) => setNewOrder((o) => ({ ...o, kind: e.target.value as 'buy' | 'sell' }))}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold"
-                        >
-                          <option value="buy">Buy / SIP (+)</option>
-                          <option value="sell">Sell / Redeem (−)</option>
-                        </select>
+                          options={[
+                            { value: 'buy', label: 'Buy / SIP (+)' },
+                            { value: 'sell', label: 'Sell / Redeem (−)' },
+                          ]}
+                          onChange={(v) => setNewOrder((o) => ({ ...o, kind: v as 'buy' | 'sell' }))}
+                          ariaLabel="Order type"
+                        />
                         <input
                           type="number"
                           placeholder="Amount (₹)"
@@ -1117,8 +1275,8 @@ export default function HoldingsTab({
                 if (!tax.hasTransactions) {
                   return (
                     <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-500">
-                      Tax if you sell: upload your CAS to see your exact tax — without purchase dates we
-                      can&rsquo;t split your gain into short-term and long-term.
+                      Tax if you sell: without purchase dates we can&rsquo;t split your gain into
+                      short-term and long-term.
                     </p>
                   )
                 }
@@ -1193,39 +1351,40 @@ export default function HoldingsTab({
 
               <div className="mt-4 rounded-xl bg-slate-50 p-3">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Which goals does this fund feed?
+                  Which buckets hold this fund?
                 </p>
-                {(() => {
-                  const row = allocations[h.id] ?? {}
-                  const linked = goals.filter((g) => (row[g.id] ?? 0) > 0)
-                  const total = goals.reduce((s, g) => s + (row[g.id] ?? 0), 0)
-                  return (
-                    <>
-                      <p className="mt-1 text-sm leading-relaxed text-slate-700">
-                        {linked.length === 0
-                          ? 'Not linked to any goal yet — its value sits in Unassigned.'
-                          : linked.map((g) => `${row[g.id]}% → ${g.name}`).join(' · ')}
-                        {total < 100 && linked.length > 0 && (
-                          <span className="text-slate-500"> · {100 - total}% unassigned</span>
-                        )}
-                      </p>
-                      <p className="mt-1 text-xs leading-relaxed text-slate-500">
-                        Funds reach goals through buckets now — one place to split a fund across
-                        goals, so the split can never disagree with the goal totals.
-                      </p>
-                      {onManageBuckets && (
-                        <button
-                          type="button"
-                          onClick={onManageBuckets}
-                          className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
-                        >
-                          Manage buckets →
-                        </button>
-                      )}
-                    </>
-                  )
-                })()}
+                {slices.length === 0 ? (
+                  <p className="mt-1 text-sm leading-relaxed text-slate-700">
+                    Not in any bucket yet — its value sits in Unassigned.
+                  </p>
+                ) : (
+                  <ul className="mt-1 space-y-1 text-sm leading-relaxed text-slate-700">
+                    {slices.map(({ bucket, percent }) => {
+                      const goal = goals.find((g) => g.id === bucket.goalId)
+                      return (
+                        <li key={bucket.id}>
+                          {percent}% in {bucket.name}
+                          {goal ? ` → ${goal.name}` : ' · no goal, just a group'}
+                        </li>
+                      )
+                    })}
+                  </ul>
+                )}
+                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                  Funds reach goals through buckets now — one place to split a fund across
+                  goals, so the split can never disagree with the goal totals.
+                </p>
+                {onManageBuckets && (
+                  <button
+                    type="button"
+                    onClick={onManageBuckets}
+                    className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                  >
+                    Manage buckets →
+                  </button>
+                )}
               </div>
+              </Collapsible>
             </div>
           )
         })}

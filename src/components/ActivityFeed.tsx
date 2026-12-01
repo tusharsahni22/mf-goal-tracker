@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
 import { fmtDate, inr, inrPrecise, pct } from '../lib/format'
 import { dayChangeForHolding } from '../lib/analysis'
@@ -53,6 +54,8 @@ export default function ActivityFeed({
     .filter((r): r is { h: Holding; dc: { amount: number; pct: number } } => r.dc != null)
   const totalDay = dayRows.reduce((s, r) => s + r.dc.amount, 0)
   const activity = recentActivity(holdings, 10)
+  const [showAllActivity, setShowAllActivity] = useState(false)
+  const visibleActivity = showAllActivity ? activity : activity.slice(0, 3)
   const moves = goalMoves(goals, holdings, allocations)
   const snapshotDate = holdings.length > 0 ? holdings.map((h) => h.snapshotDate).sort().pop() : null
 
@@ -183,8 +186,9 @@ export default function ActivityFeed({
             </button>
           </div>
         ) : (
+          <>
           <ul className="mt-2 space-y-2">
-            {activity.map((a, i) => {
+            {visibleActivity.map((a, i) => {
               const via = brokerDisplayName(a.broker)
               return (
               <li key={`${a.date}-${i}`} className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm leading-relaxed">
@@ -202,6 +206,18 @@ export default function ActivityFeed({
               )
             })}
           </ul>
+          {activity.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setShowAllActivity((v) => !v)}
+              aria-expanded={showAllActivity}
+              className="mt-2 text-xs font-semibold underline"
+              style={{ color: 'var(--primary)' }}
+            >
+              {showAllActivity ? 'Show less' : `See all (${activity.length})`}
+            </button>
+          )}
+          </>
         )}
       </div>
 

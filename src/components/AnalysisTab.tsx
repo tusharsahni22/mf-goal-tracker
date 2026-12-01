@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { classifyHolding, fifoGains, glideEquityPct, riskFromNavHistory } from '../lib/analysis'
+import { classifyHolding, fifoGains, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
 import { fetchLatestNav, fetchNavHistoryCached, type NavPoint } from '../lib/nav'
@@ -26,6 +26,8 @@ import {
   unassignedValue,
 } from '../lib/buckets'
 import Explain from './Explain'
+import { Collapsible } from './Accordion'
+import { SegmentedSelect, SheetSelect } from './StyledSelect'
 
 const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmark proxy)
 
@@ -39,6 +41,22 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
   )
 }
 
+
+/** One shared wording for the rebalance recommendation, used by both the
+ * mobile cards and the desktop table so they can never drift apart. */
+function rebalanceText(r: { action: RebalanceAction; moveAmount: number }): string {
+  switch (r.action) {
+    case 'no-holdings':
+      return 'No holdings yet'
+    case 'on-track':
+      return 'On track — no move needed'
+    case 'equity-to-safe':
+      return `Move ${inr(r.moveAmount)} from equity to safe`
+    case 'safe-to-equity':
+      return `Move ${inr(r.moveAmount)} from safe to equity`
+  }
+}
+
 export default function AnalysisTab({
   holdings,
   goals,
@@ -46,6 +64,7 @@ export default function AnalysisTab({
   buckets,
   onUpdateBuckets,
   redeemHoldingId,
+  onImportCas,
 }: {
   holdings: Holding[]
   goals: Goal[]
@@ -53,6 +72,8 @@ export default function AnalysisTab({
   buckets: Bucket[]
   onUpdateBuckets: (b: Bucket[]) => void
   redeemHoldingId?: string | null
+  /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
+  onImportCas?: () => void
 }) {
   const [histories, setHistories] = useState<Record<number, NavPoint[]>>({})
   const [nifty, setNifty] = useState<NavPoint[] | null>(null)
@@ -72,6 +93,10 @@ export default function AnalysisTab({
   const [bucketListFilter, setBucketListFilter] = useState<'all' | 'linked' | 'unlinked'>('all')
   const [bucketListSort, setBucketListSort] = useState<'value' | 'name'>('value')
   const [deleteBucketId, setDeleteBucketId] = useState<string | null>(null)
+  // Hide-and-see groups: one open at a time; Actions open by default.
+  const [openGroup, setOpenGroup] = useState<'actions' | 'performance' | 'tax' | null>('actions')
+  const toggleGroup = (g: 'actions' | 'performance' | 'tax') =>
+    setOpenGroup((cur) => (cur === g ? null : g))
 
   useEffect(() => {
     if (!bucketDraft) return
@@ -173,11 +198,15 @@ export default function AnalysisTab({
       if (classifyHolding(h) === 'equity') equity += v
     }
     const currentEquityPct = total > 0 ? (equity / total) * 100 : 0
-    const targetEquityPct = glideEquityPct(s.monthsLeft)
-    const drift = currentEquityPct - targetEquityPct
-    // ₹ to move to reach target equity: move |drift|% of the goal's value between equity and safe.
-    const moveAmount = (Math.abs(drift) / 100) * total
-    return { ...s, currentEquityPct, targetEquityPct, drift, moveAmount }
+    // Safe goals (Emergency, Gold Reserve) target 0% equity via the helper,
+    // so they can never be told to move safe → equity.
+    const rec = rebalanceRecommendation({
+      currentEquityPct,
+      monthsLeft: s.monthsLeft,
+      current: s.current,
+      safe: s.goal.safe,
+    })
+    return { ...s, ...rec }
   })
 
   // --- Buckets: auto (Equity / Debt / Gold) are computed VIEWS, not allocation
@@ -232,13 +261,39 @@ export default function AnalysisTab({
     { label: '3y', days: 756 },
   ]
 
+  // --- Group summary numbers (the one number that matters per group) ---
+  const movesNeeded = rebalance.filter((r) => r.action === 'equity-to-safe' || r.action === 'safe-to-equity')
+  const totalMove = movesNeeded.reduce((s, r) => s + r.moveAmount, 0)
+  const vs1yPortfolio = portfolioWindowReturn(252)
+  const vs1yNifty = windowReturn(nifty ?? undefined, 252)
+  const vs1yDiff = vs1yPortfolio != null && vs1yNifty != null ? vs1yPortfolio - vs1yNifty : null
+  // Single "Needs your CAS" banner: shown when holdings, transactions or
+  // units are missing. The Upload button jumps to the Import tab.
+  const needsCas = holdings.length === 0 || !anyTxns || !hasUnits
+
+  const groupSummary = (title: string, value: string, status: string) => (
+    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+      <span className="text-base font-bold" style={{ color: 'var(--text)' }}>{title}</span>
+      <span className="text-sm font-semibold" style={{ color: 'var(--primary)' }}>{value}</span>
+      <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>{status}</span>
+    </span>
+  )
+
   return (
     <div className="space-y-6">
-      {holdings.length === 0 && (
-        <p className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm leading-relaxed text-indigo-900">
-          No holdings yet — import a Detailed CAS or add a fund first. Rebalance, buckets, capital
-          gains, risk and the Nifty comparison will fill in once holdings exist.
-        </p>
+      {needsCas && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3">
+          <p className="min-w-0 flex-1 text-sm leading-relaxed text-indigo-900">
+            {holdings.length === 0
+              ? 'No holdings yet — import a Detailed CAS or add a fund first. Rebalance, buckets, capital gains, risk and the Nifty comparison will fill in once holdings exist.'
+              : 'Needs your CAS — import a Detailed CAS on the Import tab. Capital gains, risk charts and the Nifty comparison fill in once your transactions and units are here.'}
+          </p>
+          {onImportCas && (
+            <button type="button" onClick={onImportCas} className="btn-primary shrink-0 text-sm">
+              Upload CAS
+            </button>
+          )}
+        </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-slate-600">
@@ -255,10 +310,30 @@ export default function AnalysisTab({
       </div>
       {error && <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
 
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Collapsible
+          open={openGroup === 'actions'}
+          onToggle={() => toggleGroup('actions')}
+          ariaLabel="Actions: rebalance and redeem preview"
+          className="lg:col-span-2"
+          summary={groupSummary(
+            'Actions',
+            movesNeeded.length > 0 ? `${inr(totalMove)} to move` : 'Nothing to move',
+            movesNeeded.length > 0
+              ? `${movesNeeded.length} goal${movesNeeded.length === 1 ? '' : 's'} off glide path`
+              : 'all goals on track',
+          )}
+        >
+          <div className="space-y-6">
       <Section
         title="Rebalance — drift against the glide path"
-        sub="Target equity % falls as the goal approaches (80% when >5y away, 65% at 3–5y, 50% at 1–3y, 30% in the final year, 10% at target). Drift shows how far each goal's holdings sit from that glide path, and what to move."
+        sub="Target equity falls as the goal nears — drift shows what to move."
       >
+        <Explain label="How does the glide path work?">
+          Target equity is 80% when over 5 years away, 65% at 3–5 years, 50% at 1–3 years,
+          30% in the final year and 10% at the target date. Safe goals (Emergency, Gold Reserve)
+          target 0% equity, so they are only ever moved equity → safe, never the other way.
+        </Explain>
         <div className="space-y-2 md:hidden">
           {rebalance.map((r) => (
             <div key={r.goal.id} className="rounded-xl border border-slate-200 p-3">
@@ -271,13 +346,7 @@ export default function AnalysisTab({
               <p className="mt-1 text-xs text-slate-500">
                 Equity now {pct(r.currentEquityPct)} ({inr(r.current)}) · glide target {r.targetEquityPct}%
               </p>
-              <p className="mt-1 text-sm text-slate-600">
-                {r.current === 0 ? 'No holdings yet' : Math.abs(r.drift) < 5
-                  ? 'On track — no move needed'
-                  : r.drift > 0
-                    ? `Move ${inr(r.moveAmount)} from equity to safe`
-                    : `Move ${inr(r.moveAmount)} from safe to equity`}
-              </p>
+              <p className="mt-1 text-sm text-slate-600">{rebalanceText(r)}</p>
             </div>
           ))}
         </div>
@@ -301,23 +370,450 @@ export default function AnalysisTab({
                   <td className={`py-2 pr-3 font-medium ${Math.abs(r.drift) < 5 ? 'text-emerald-600' : 'text-amber-600'}`}>
                     {r.drift >= 0 ? '+' : ''}{pct(r.drift)}
                   </td>
-                  <td className="py-2 text-slate-600">
-                    {r.current === 0 ? 'No holdings yet' : Math.abs(r.drift) < 5
-                      ? 'On track — no move needed'
-                      : r.drift > 0
-                        ? `Move ${inr(r.moveAmount)} from equity to safe`
-                        : `Move ${inr(r.moveAmount)} from safe to equity`}
-                  </td>
+                  <td className="py-2 text-slate-600">{rebalanceText(r)}</td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       </Section>
+      <Section
+        title="Redeem preview — what tax will be cut?"
+        sub="See the tax before you sell — preview only, nothing is ever redeemed here."
+      >
+        {holdings.length === 0 ? (
+          <p className="text-sm text-slate-500">No holdings yet — see the &ldquo;Needs your CAS&rdquo; note at the top.</p>
+        ) : (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <SheetSelect
+                value={redeemHolding?.id ?? ''}
+                options={holdings.map((h) => ({ value: h.id, label: h.name.split(' — ')[0] }))}
+                onChange={(v) => setRedeemId(v)}
+                label="Fund"
+                ariaLabel="Fund to preview redeeming"
+              />
+              <div className="block text-sm font-medium text-slate-700">
+                <span className="mb-1 block">Your slab rate (for debt funds and gold short-term gains)</span>
+                <SegmentedSelect
+                  value={String(slabRate)}
+                  options={[
+                    { value: '0.05', label: '5% slab' },
+                    { value: '0.1', label: '10% slab' },
+                    { value: '0.2', label: '20% slab' },
+                    { value: '0.3', label: '30% slab' },
+                  ]}
+                  onChange={(v) => setSlabRate(Number(v))}
+                  ariaLabel="Your slab rate"
+                />
+              </div>
+            </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <div className="flex rounded-full border border-slate-300 p-1" role="group" aria-label="Redeem by amount or units">
+                {(['amount', 'units'] as const).map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setRedeemMode(m)}
+                    aria-pressed={redeemMode === m}
+                    className="rounded-full px-3 py-1.5 text-xs font-semibold"
+                    style={redeemMode === m ? { background: 'var(--gradient-brand)', color: '#fff' } : { color: 'var(--text-secondary)' }}
+                  >
+                    {m === 'amount' ? 'By amount (₹)' : 'By units'}
+                  </button>
+                ))}
+              </div>
+              <input
+                type="number"
+                min={0}
+                value={redeemInput}
+                onChange={(e) => setRedeemInput(e.target.value)}
+                className="w-40 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
+                placeholder={redeemMode === 'amount' ? '50000' : '100'}
+              />
+              {redeemHolding && redeemUnits > 0 && (
+                <span className="text-sm text-slate-500">
+                  ≈ {redeemUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units at ₹{priceOf(redeemHolding).toFixed(2)} each
+                </span>
+              )}
+            </div>
 
+            {!redeemHolding || (redeemHolding.transactions ?? []).length === 0 ? (
+              <p className="mt-4 text-sm text-slate-500">
+                Upload your CAS to see your exact tax for this fund — without purchase dates we can&rsquo;t
+                work out which units are short-term and which are long-term.
+              </p>
+            ) : preview == null || preview.units <= 0 ? (
+              <p className="mt-4 text-sm text-slate-500">Enter an amount above ₹0 to see the preview.</p>
+            ) : (
+              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                <p className="text-base leading-relaxed text-slate-700">
+                  If you sell {inr(preview.value)} of {redeemHolding.name.split(' — ')[0]} today, about{' '}
+                  <strong className="text-slate-900">{inr(preview.totalTax)} goes as tax</strong> (
+                  {inr(preview.stcgTax)} short-term + {inr(preview.ltcgTax)} long-term), you keep about{' '}
+                  <strong className="text-slate-900">{inr(preview.net)}</strong>.
+                </p>
+                <div className="mt-3 space-y-1.5 text-sm">
+                  <p className="flex justify-between"><span className="text-slate-500">Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units)</span><strong>{inr(preview.value)}</strong></p>
+                  <p className="flex justify-between"><span className="text-slate-500">Total gain on those units</span><strong>{inr(preview.totalGain)}</strong></p>
+                  <p className="flex justify-between"><span className="text-slate-500">Short-term gain · tax at {preview.stcgRateLabel}</span><strong>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
+                  <p className="flex justify-between"><span className="text-slate-500">Long-term gain · tax at {preview.ltcgRateLabel}</span><strong>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong></p>
+                  {preview.ltcgGain > 0 && exemptionRemaining > 0 && (
+                    <p className="flex justify-between"><span className="text-slate-500">LTCG exemption used by this redemption</span><strong>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
+                  )}
+                  <p className="flex justify-between border-t border-slate-200 pt-2"><span className="font-semibold">You keep after tax</span><strong>{inr(preview.net)}</strong></p>
+                </div>
+                <p className="mt-3 text-xs leading-relaxed text-slate-500">
+                  Oldest units are sold first (FIFO). Rates shown next to each line so you can see why.
+                  This is an estimate for planning — your actual tax depends on your full year&rsquo;s gains
+                  and your slab; consult a tax adviser for filing. Nothing is redeemed by this app.
+                </p>
+              </div>
+            )}
+          </>
+        )}
+      </Section>
+          </div>
+        </Collapsible>
+
+        <Collapsible
+          open={openGroup === 'performance'}
+          onToggle={() => toggleGroup('performance')}
+          ariaLabel="Performance: risk, Nifty comparison and monthly SIP versus growth"
+          summary={groupSummary(
+            'Performance',
+            vs1yDiff != null ? `${vs1yDiff >= 0 ? '+' : ''}${pct(vs1yDiff)} vs Nifty (1y)` : '1y vs Nifty —',
+            vs1yDiff != null ? (vs1yDiff >= 0 ? 'ahead of Nifty' : 'behind Nifty') : 'needs NAV history',
+          )}
+        >
+          <div className="space-y-6">
+      <Section
+        title="Risk — from NAV history"
+        sub="From daily NAV moves — volatility and worst fall, simplified."
+      >
+        <Explain label="What are volatility and drawdown?">
+          Volatility is how jumpy a fund&rsquo;s price is — a high number means bigger daily ups and downs.
+          Drawdown is the biggest fall from a peak: if a fund was ₹100, fell to ₹85, then recovered, its
+          worst drawdown was 15%. Both come from past NAVs; they don&rsquo;t predict the future.
+        </Explain>
+        {loading && <p className="text-sm text-slate-500">Loading NAV history…</p>}
+        {!loading && (
+          <>
+          <div className="space-y-2 md:hidden">
+            {holdings.map((h) => {
+              const hist = h.schemeCode ? histories[h.schemeCode] : undefined
+              const r = hist ? riskFromNavHistory(hist) : null
+              return (
+                <div key={h.id} className="rounded-xl border border-slate-200 p-3">
+                  <p className="font-semibold text-slate-900">{h.name.split(' — ')[0]}</p>
+                  <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
+                    <p className="text-xs text-slate-500">Volatility (ann.)</p><p className="text-right font-medium">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</p>
+                    <p className="text-xs text-slate-500">Worst drawdown</p><p className="text-right font-medium text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</p>
+                    <p className="text-xs text-slate-500">1y return</p><p className="text-right font-medium">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</p>
+                    <p className="text-xs text-slate-500">3y return</p><p className="text-right font-medium">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</p>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+          <div className="hidden overflow-x-auto md:block">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+                  <th className="py-2 pr-3 font-semibold">Fund</th>
+                  <th className="py-2 pr-3 font-semibold">Volatility (ann.)</th>
+                  <th className="py-2 pr-3 font-semibold">Worst drawdown</th>
+                  <th className="py-2 pr-3 font-semibold">1y return</th>
+                  <th className="py-2 font-semibold">3y return</th>
+                </tr>
+              </thead>
+              <tbody>
+                {holdings.map((h) => {
+                  const hist = h.schemeCode ? histories[h.schemeCode] : undefined
+                  const r = hist ? riskFromNavHistory(hist) : null
+                  return (
+                    <tr key={h.id} className="border-b border-slate-100 last:border-0">
+                      <td className="py-2 pr-3 font-medium">{h.name.split(' — ')[0]}</td>
+                      <td className="py-2 pr-3">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</td>
+                      <td className="py-2 pr-3 text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</td>
+                      <td className="py-2 pr-3">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</td>
+                      <td className="py-2">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+          </>
+        )}
+        {/* Rolling returns + worst drawdown charts — need units; otherwise "needs CAS". */}
+        {!hasUnits ? (
+          <p className="mt-4 text-sm text-slate-500">
+            Rolling returns and drawdown charts need your CAS — they are drawn from your units × NAV
+            history, and there are no units yet.
+          </p>
+        ) : valuePoints.length > 30 ? (
+          <div className="mt-5 space-y-5">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Rolling 1-year return</p>
+              <p className="text-xs text-slate-500">Your portfolio&rsquo;s return over each trailing 12-month window, from real NAVs.</p>
+              <div className="mt-2">
+                <LineChart
+                  height={180}
+                  yFmt={(n) => `${n.toFixed(1)}%`}
+                  xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+                  series={[{ label: 'Rolling 1y return', color: 'var(--primary)', points: rolling }]}
+                />
+              </div>
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Worst drawdown</p>
+              <p className="text-xs text-slate-500">How far your portfolio fell from its peak at each point — the lowest point is your worst drawdown.</p>
+              <div className="mt-2">
+                <LineChart
+                  height={180}
+                  yFmt={(n) => `${n.toFixed(1)}%`}
+                  xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+                  series={[{ label: 'Drawdown', color: 'var(--error)', area: true, points: drawdown }]}
+                />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-4 text-sm text-slate-500">Not enough NAV history yet to draw rolling returns — try again after a NAV refresh.</p>
+        )}
+      </Section>
+      <Section
+        title="Portfolio vs Nifty 50"
+        sub="Your value-weighted NAV return vs the UTI Nifty 50 fund over the same windows."
+      >
+        <Explain label="What is the Nifty 50?">
+          The Nifty 50 is India&rsquo;s 50 biggest companies, rolled into one index. The comparison fund
+          simply tracks it. If your line is above the Nifty line, your funds grew faster than the big-50
+          market over that period — and vice versa.
+        </Explain>
+        {!hasUnits ? (
+          <p className="text-sm text-slate-500">
+            The comparison chart needs your CAS — it is drawn from your units × NAV history.
+          </p>
+        ) : vsPortfolio.length > 1 && vsNifty.length > 1 ? (
+          <div className="mb-5">
+            <div className="mb-3 flex gap-2" role="group" aria-label="Comparison range">
+              {(['6M', '1Y', 'All'] as const).map((r) => (
+                <button
+                  key={r}
+                  onClick={() => setVsRange(r)}
+                  aria-pressed={vsRange === r}
+                  className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
+                  style={
+                    vsRange === r
+                      ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                      : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                  }
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+            <LineChart
+              height={220}
+              yFmt={(n) => `${n.toFixed(0)}`}
+              xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+              series={[
+                { label: 'Your portfolio', color: 'var(--primary)', points: vsPortfolio },
+                { label: 'Nifty 50 fund', color: '#9ca3af', dashed: true, points: vsNifty },
+              ]}
+            />
+            <p className="mt-1 text-xs text-slate-500">Both lines start at 100 — above 100 means growth since the start of the range.</p>
+          </div>
+        ) : (
+          <p className="mb-5 text-sm text-slate-500">Loading comparison chart… (needs NAV history for your funds and the Nifty 50 fund).</p>
+        )}
+        <div className="space-y-2 md:hidden">
+          {windows.map((w) => {
+            const p = portfolioWindowReturn(w.days)
+            const n = windowReturn(nifty ?? undefined, w.days)
+            return (
+              <div key={w.label} className="flex items-baseline justify-between gap-2 rounded-xl border border-slate-200 p-3">
+                <p className="font-semibold text-slate-900">{w.label}</p>
+                <p className="text-sm">
+                  You {p != null ? pct(p) : '—'} · Nifty {n != null ? pct(n) : '—'}{' '}
+                  <span className={`font-bold ${p != null && n != null ? (p - n >= 0 ? 'text-emerald-600' : 'text-rose-600') : ''}`}>
+                    {p != null && n != null ? `(${p - n >= 0 ? '+' : ''}${pct(p - n)})` : ''}
+                  </span>
+                </p>
+              </div>
+            )
+          })}
+        </div>
+        <div className="hidden overflow-x-auto md:block">
+          <table className="w-full text-left text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+                <th className="py-2 pr-3 font-semibold">Window</th>
+                <th className="py-2 pr-3 font-semibold">Your portfolio</th>
+                <th className="py-2 pr-3 font-semibold">Nifty 50 fund</th>
+                <th className="py-2 font-semibold">Difference</th>
+              </tr>
+            </thead>
+            <tbody>
+              {windows.map((w) => {
+                const p = portfolioWindowReturn(w.days)
+                const n = windowReturn(nifty ?? undefined, w.days)
+                return (
+                  <tr key={w.label} className="border-b border-slate-100 last:border-0">
+                    <td className="py-2 pr-3 font-medium">{w.label}</td>
+                    <td className="py-2 pr-3">{p != null ? pct(p) : '—'}</td>
+                    <td className="py-2 pr-3">{n != null ? pct(n) : '—'}</td>
+                    <td className={`py-2 font-medium ${p != null && n != null ? (p - n >= 0 ? 'text-emerald-600' : 'text-rose-600') : ''}`}>
+                      {p != null && n != null ? `${p - n >= 0 ? '+' : ''}${pct(p - n)}` : '—'}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+      <Section
+        title="Monthly SIP vs growth"
+        sub="What you put in each month vs growth from NAV moves."
+      >
+        {!anyTxns ? (
+          <p className="text-sm text-slate-500">
+            Needs your CAS — monthly invested vs growth is built from your CAS transactions.
+          </p>
+        ) : monthlyFlows.length === 0 ? (
+          <p className="text-sm text-slate-500">No monthly data to draw yet.</p>
+        ) : (
+          <GroupedBars
+            height={220}
+            yFmt={(n) => inrShort(n)}
+            groups={monthlyFlows.map((m) => ({
+              label: new Date(m.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short' }),
+              bars: [
+                { label: 'You put in', value: m.invested, color: 'var(--primary)' },
+                { label: 'Growth', value: m.growth, color: '#22c55e' },
+              ],
+            }))}
+          />
+        )}
+      </Section>
+          </div>
+        </Collapsible>
+
+        <Collapsible
+          open={openGroup === 'tax'}
+          onToggle={() => toggleGroup('tax')}
+          ariaLabel="Tax and buckets: capital gains and buckets"
+          summary={groupSummary(
+            'Tax & buckets',
+            `Taxable LTCG ${inr(totalTaxableLtcg)}`,
+            totalTaxableLtcg > 0 ? 'above the ₹1.25L exemption' : 'within the exemption',
+          )}
+        >
+          <div className="space-y-6">
+      <Section
+        title="Capital gains — FIFO lots"
+        sub="Oldest units sold first (FIFO). Equity over 12 months is LTCG, under is STCG — ₹1.25L yearly LTCG exemption."
+      >
+        <Explain label="What do LTCG, STCG and FIFO mean?">
+          When you sell, your profit is a &ldquo;capital gain&rdquo;. Long-term (LTCG) means you held the
+          units over 12 months — taxed at 12.5% after a ₹1.25L yearly exemption. Short-term (STCG) means
+          under 12 months — taxed at 20% for equity funds. FIFO means the oldest units you bought are
+          counted as sold first.
+        </Explain>
+        {!anyTxns ? (
+          <p className="text-sm text-slate-500">
+            No transactions yet — see the &ldquo;Needs your CAS&rdquo; note at the top. Unrealised gain on
+            the snapshot is {inr(holdings.reduce((s, h) => s + (h.currentValue - h.invested), 0))} in total,
+            but without purchase dates it cannot be split into LTCG / STCG.
+          </p>
+        ) : (
+          <>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Unrealised LTCG</p><p className="font-bold">{inr(totalLtcg)}</p></div>
+              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Unrealised STCG</p><p className="font-bold">{inr(totalStcg)}</p></div>
+              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">LTCG exemption used</p><p className="font-bold">{inr(Math.min(totalLtcg, 125000))} / ₹1,25,000</p></div>
+              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Taxable LTCG (above exemption)</p><p className="font-bold text-rose-600">{inr(totalTaxableLtcg)}</p></div>
+            </div>
+
+            {/* LTCG vs STCG split + exemption progress + year-to-date realised */}
+            <div className="mt-4 rounded-xl border border-slate-200 p-4">
+              <p className="text-sm font-semibold text-slate-900">How your gain splits — and your exemption this year</p>
+              <div className="mt-3 space-y-2">
+                {[
+                  { label: 'Long-term gain (held over 12 months)', value: totalLtcg, color: 'var(--success)' },
+                  { label: 'Short-term gain (held under 12 months)', value: totalStcg, color: 'var(--warning)' },
+                ].map((row) => {
+                  const max = Math.max(totalLtcg, totalStcg, 1)
+                  return (
+                    <div key={row.label}>
+                      <p className="flex justify-between text-sm text-slate-500">
+                        <span>{row.label}</span>
+                        <span className="font-semibold text-slate-900">{inr(row.value)}</span>
+                      </p>
+                      <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                        <div className="animate-bar h-full rounded-full" style={{ width: `${Math.max(2, (row.value / max) * 100)}%`, background: row.color }} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+              <p className="mt-3 flex justify-between text-sm text-slate-500">
+                <span>₹1.25L LTCG exemption used this year (from redemptions so far)</span>
+                <span className="font-semibold text-slate-900">{inr(exemptionUsed)} of ₹1,25,000</span>
+              </p>
+              <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                <div
+                  className="animate-bar h-full rounded-full"
+                  style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%`, background: 'var(--gradient-brand)' }}
+                />
+              </div>
+              <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                Realised this financial year (from redemptions in your CAS): STCG {inr(ytd.stcg)} · LTCG {inr(ytd.ltcg)}.
+                {exemptionRemaining > 0
+                  ? ` You still have ${inr(exemptionRemaining)} of the ₹1.25L exemption left — long-term gains up to that amount are tax-free.`
+                  : ' Your ₹1.25L exemption is fully used this year — further long-term gains are taxed at 12.5%.'}
+              </p>
+            </div>
+            <div className="mt-4 space-y-2 md:hidden">
+              {gains.filter((x) => x.g.hasTransactions).map((x) => (
+                <div key={x.holding.id} className="rounded-xl border border-slate-200 p-3">
+                  <p className="font-semibold text-slate-900">{x.holding.name}</p>
+                  <p className="text-xs text-slate-500">{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</p>
+                  <p className="mt-1 text-sm">LTCG {inr(Math.max(0, x.g.ltcg))} · STCG {inr(Math.max(0, x.g.stcg))}</p>
+                </div>
+              ))}
+            </div>
+            <div className="mt-4 hidden overflow-x-auto md:block">
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+                    <th className="py-2 pr-3 font-semibold">Holding</th>
+                    <th className="py-2 pr-3 font-semibold">Lots</th>
+                    <th className="py-2 pr-3 font-semibold">LTCG</th>
+                    <th className="py-2 font-semibold">STCG</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gains.filter((x) => x.g.hasTransactions).map((x) => (
+                    <tr key={x.holding.id} className="border-b border-slate-100 last:border-0">
+                      <td className="py-2 pr-3 font-medium">{x.holding.name}</td>
+                      <td className="py-2 pr-3">{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</td>
+                      <td className="py-2 pr-3">{inr(Math.max(0, x.g.ltcg))}</td>
+                      <td className="py-2">{inr(Math.max(0, x.g.stcg))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </Section>
       <Section
         title="Buckets"
-        sub="Buckets are how funds map to goals: each bucket holds % slices of funds and links to exactly one goal. A fund's slices across all buckets must add up to 100% or less — the rest stays Unassigned. Auto buckets (Equity / Debt / Gold) are read-only views, not allocations — they are never summed."
+        sub="Each bucket holds % slices of funds and links to one goal. Slices per fund must total 100% or less — the rest stays Unassigned."
       >
         {overCap.length > 0 && (
           <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
@@ -402,15 +898,15 @@ export default function AnalysisTab({
                   placeholder="Search buckets, goals, funds…"
                   className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
                 />
-                <select
+                <SegmentedSelect
                   value={bucketListSort}
-                  onChange={(e) => setBucketListSort(e.target.value as typeof bucketListSort)}
-                  aria-label="Sort buckets"
-                  className="rounded-full border px-2.5 py-1 text-xs font-medium"
-                >
-                  <option value="value">Value: High → Low</option>
-                  <option value="name">Name: A → Z</option>
-                </select>
+                  options={[
+                    { value: 'value', label: 'Value: High → Low' },
+                    { value: 'name', label: 'Name: A → Z' },
+                  ]}
+                  onChange={(v) => setBucketListSort(v as typeof bucketListSort)}
+                  ariaLabel="Sort buckets"
+                />
               </div>
             </div>
           )}
@@ -673,19 +1169,18 @@ export default function AnalysisTab({
                         className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
                       />
                     </label>
-                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Goal (optional)
-                      <select
+                    <div className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                      <SheetSelect
                         value={bucketDraft.goalId ?? ''}
-                        onChange={(e) => setBucketDraft({ ...bucketDraft, goalId: e.target.value || null })}
-                        className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-                      >
-                        <option value="">No goal — just a group</option>
-                        {goals.map((g) => (
-                          <option key={g.id} value={g.id}>{g.name}</option>
-                        ))}
-                      </select>
-                    </label>
+                        options={[
+                          { value: '', label: 'No goal — just a group' },
+                          ...goals.map((g) => ({ value: g.id, label: g.name })),
+                        ]}
+                        onChange={(v) => setBucketDraft({ ...bucketDraft, goalId: v || null })}
+                        label="Goal (optional)"
+                        ariaLabel="Goal for this bucket"
+                      />
+                    </div>
                     <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
                       Target (optional)
                       <input
@@ -967,422 +1462,10 @@ export default function AnalysisTab({
           />
         )}
       </Section>
-
-      <Section
-        title="Capital gains — FIFO lots"
-        sub="Lots are built from your CAS transactions (oldest buy sold first). Equity held > 12 months is LTCG; ≤ 12 months is STCG. Equity LTCG up to ₹1.25L per financial year is exempt. Debt / gold holding periods and rates differ — this is a simplified equity-first view, not tax advice."
-      >
-        <Explain label="What do LTCG, STCG and FIFO mean?">
-          When you sell, your profit is a &ldquo;capital gain&rdquo;. Long-term (LTCG) means you held the
-          units over 12 months — taxed at 12.5% after a ₹1.25L yearly exemption. Short-term (STCG) means
-          under 12 months — taxed at 20% for equity funds. FIFO means the oldest units you bought are
-          counted as sold first.
-        </Explain>
-        {!anyTxns ? (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            No transactions yet — upload a Detailed CAS on the Import tab and the FIFO lots, LTCG/STCG split
-            and exemption summary will appear here. Unrealised gain on the snapshot is{' '}
-            {inr(holdings.reduce((s, h) => s + (h.currentValue - h.invested), 0))} in total, but without
-            purchase dates it cannot be split into LTCG / STCG.
-          </p>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Unrealised LTCG</p><p className="font-bold">{inr(totalLtcg)}</p></div>
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Unrealised STCG</p><p className="font-bold">{inr(totalStcg)}</p></div>
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">LTCG exemption used</p><p className="font-bold">{inr(Math.min(totalLtcg, 125000))} / ₹1,25,000</p></div>
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Taxable LTCG (above exemption)</p><p className="font-bold text-rose-600">{inr(totalTaxableLtcg)}</p></div>
-            </div>
-
-            {/* LTCG vs STCG split + exemption progress + year-to-date realised */}
-            <div className="mt-4 rounded-xl border border-slate-200 p-4">
-              <p className="text-sm font-semibold text-slate-900">How your gain splits — and your exemption this year</p>
-              <div className="mt-3 space-y-2">
-                {[
-                  { label: 'Long-term gain (held over 12 months)', value: totalLtcg, color: 'var(--success)' },
-                  { label: 'Short-term gain (held under 12 months)', value: totalStcg, color: 'var(--warning)' },
-                ].map((row) => {
-                  const max = Math.max(totalLtcg, totalStcg, 1)
-                  return (
-                    <div key={row.label}>
-                      <p className="flex justify-between text-sm text-slate-500">
-                        <span>{row.label}</span>
-                        <span className="font-semibold text-slate-900">{inr(row.value)}</span>
-                      </p>
-                      <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                        <div className="animate-bar h-full rounded-full" style={{ width: `${Math.max(2, (row.value / max) * 100)}%`, background: row.color }} />
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-              <p className="mt-3 flex justify-between text-sm text-slate-500">
-                <span>₹1.25L LTCG exemption used this year (from redemptions so far)</span>
-                <span className="font-semibold text-slate-900">{inr(exemptionUsed)} of ₹1,25,000</span>
-              </p>
-              <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                <div
-                  className="animate-bar h-full rounded-full"
-                  style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%`, background: 'var(--gradient-brand)' }}
-                />
-              </div>
-              <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                Realised this financial year (from redemptions in your CAS): STCG {inr(ytd.stcg)} · LTCG {inr(ytd.ltcg)}.
-                {exemptionRemaining > 0
-                  ? ` You still have ${inr(exemptionRemaining)} of the ₹1.25L exemption left — long-term gains up to that amount are tax-free.`
-                  : ' Your ₹1.25L exemption is fully used this year — further long-term gains are taxed at 12.5%.'}
-              </p>
-            </div>
-            <div className="mt-4 space-y-2 md:hidden">
-              {gains.filter((x) => x.g.hasTransactions).map((x) => (
-                <div key={x.holding.id} className="rounded-xl border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">{x.holding.name}</p>
-                  <p className="text-xs text-slate-500">{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</p>
-                  <p className="mt-1 text-sm">LTCG {inr(Math.max(0, x.g.ltcg))} · STCG {inr(Math.max(0, x.g.stcg))}</p>
-                </div>
-              ))}
-            </div>
-            <div className="mt-4 hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                    <th className="py-2 pr-3 font-semibold">Holding</th>
-                    <th className="py-2 pr-3 font-semibold">Lots</th>
-                    <th className="py-2 pr-3 font-semibold">LTCG</th>
-                    <th className="py-2 font-semibold">STCG</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {gains.filter((x) => x.g.hasTransactions).map((x) => (
-                    <tr key={x.holding.id} className="border-b border-slate-100 last:border-0">
-                      <td className="py-2 pr-3 font-medium">{x.holding.name}</td>
-                      <td className="py-2 pr-3">{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</td>
-                      <td className="py-2 pr-3">{inr(Math.max(0, x.g.ltcg))}</td>
-                      <td className="py-2">{inr(Math.max(0, x.g.stcg))}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </Section>
-
-      <Section
-        title="Redeem preview — what tax will be cut?"
-        sub="Pick a fund and an amount. See the tax BEFORE anything happens — this app never actually redeems anything, it is a preview only. Estimate, not tax advice: equity STCG 20% (≤12 months), LTCG 12.5% above the ₹1.25L yearly exemption (>12 months); debt funds at your slab rate; gold STCG at slab, LTCG 12.5%."
-      >
-        {holdings.length === 0 ? (
-          <p className="text-sm text-slate-500">No holdings yet — import a CAS or add a fund first.</p>
-        ) : (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-sm font-medium text-slate-700">
-                Fund
-                <select
-                  value={redeemHolding?.id ?? ''}
-                  onChange={(e) => setRedeemId(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  {holdings.map((h) => (
-                    <option key={h.id} value={h.id}>{h.name.split(' — ')[0]}</option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm font-medium text-slate-700">
-                Your slab rate (for debt funds and gold short-term gains)
-                <select
-                  value={slabRate}
-                  onChange={(e) => setSlabRate(Number(e.target.value))}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value={0.05}>5% slab</option>
-                  <option value={0.1}>10% slab</option>
-                  <option value={0.2}>20% slab</option>
-                  <option value={0.3}>30% slab</option>
-                </select>
-              </label>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <div className="flex rounded-full border border-slate-300 p-1" role="group" aria-label="Redeem by amount or units">
-                {(['amount', 'units'] as const).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setRedeemMode(m)}
-                    aria-pressed={redeemMode === m}
-                    className="rounded-full px-3 py-1.5 text-xs font-semibold"
-                    style={redeemMode === m ? { background: 'var(--gradient-brand)', color: '#fff' } : { color: 'var(--text-secondary)' }}
-                  >
-                    {m === 'amount' ? 'By amount (₹)' : 'By units'}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="number"
-                min={0}
-                value={redeemInput}
-                onChange={(e) => setRedeemInput(e.target.value)}
-                className="w-40 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
-                placeholder={redeemMode === 'amount' ? '50000' : '100'}
-              />
-              {redeemHolding && redeemUnits > 0 && (
-                <span className="text-sm text-slate-500">
-                  ≈ {redeemUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units at ₹{priceOf(redeemHolding).toFixed(2)} each
-                </span>
-              )}
-            </div>
-
-            {!redeemHolding || (redeemHolding.transactions ?? []).length === 0 ? (
-              <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-                Upload your CAS to see your exact tax for this fund — without purchase dates we can&rsquo;t
-                work out which units are short-term and which are long-term.
-              </p>
-            ) : preview == null || preview.units <= 0 ? (
-              <p className="mt-4 text-sm text-slate-500">Enter an amount above ₹0 to see the preview.</p>
-            ) : (
-              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-base leading-relaxed text-slate-700">
-                  If you sell {inr(preview.value)} of {redeemHolding.name.split(' — ')[0]} today, about{' '}
-                  <strong className="text-slate-900">{inr(preview.totalTax)} goes as tax</strong> (
-                  {inr(preview.stcgTax)} short-term + {inr(preview.ltcgTax)} long-term), you keep about{' '}
-                  <strong className="text-slate-900">{inr(preview.net)}</strong>.
-                </p>
-                <div className="mt-3 space-y-1.5 text-sm">
-                  <p className="flex justify-between"><span className="text-slate-500">Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units)</span><strong>{inr(preview.value)}</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Total gain on those units</span><strong>{inr(preview.totalGain)}</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Short-term gain · tax at {preview.stcgRateLabel}</span><strong>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Long-term gain · tax at {preview.ltcgRateLabel}</span><strong>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong></p>
-                  {preview.ltcgGain > 0 && exemptionRemaining > 0 && (
-                    <p className="flex justify-between"><span className="text-slate-500">LTCG exemption used by this redemption</span><strong>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
-                  )}
-                  <p className="flex justify-between border-t border-slate-200 pt-2"><span className="font-semibold">You keep after tax</span><strong>{inr(preview.net)}</strong></p>
-                </div>
-                <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                  Oldest units are sold first (FIFO). Rates shown next to each line so you can see why.
-                  This is an estimate for planning — your actual tax depends on your full year&rsquo;s gains
-                  and your slab; consult a tax adviser for filing. Nothing is redeemed by this app.
-                </p>
-              </div>
-            )}
-          </>
-        )}
-      </Section>
-
-      <Section
-        title="Risk — from NAV history"
-        sub="Simple, honest maths on daily NAV moves (mfapi.in / AMFI): annualised volatility = daily std-dev × √252; worst drawdown = largest peak-to-trough fall in the period shown. Rolling returns are point-to-point NAV changes. No Monte Carlo, no factor model — labelled as simplified."
-      >
-        <Explain label="What are volatility and drawdown?">
-          Volatility is how jumpy a fund&rsquo;s price is — a high number means bigger daily ups and downs.
-          Drawdown is the biggest fall from a peak: if a fund was ₹100, fell to ₹85, then recovered, its
-          worst drawdown was 15%. Both come from past NAVs; they don&rsquo;t predict the future.
-        </Explain>
-        {loading && <p className="text-sm text-slate-500">Loading NAV history…</p>}
-        {!loading && (
-          <>
-          <div className="space-y-2 md:hidden">
-            {holdings.filter((h) => h.schemeCode != null).map((h) => {
-              const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-              const r = hist ? riskFromNavHistory(hist) : null
-              return (
-                <div key={h.id} className="rounded-xl border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">{h.name.split(' — ')[0]}</p>
-                  <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-                    <p className="text-xs text-slate-500">Volatility (ann.)</p><p className="text-right font-medium">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</p>
-                    <p className="text-xs text-slate-500">Worst drawdown</p><p className="text-right font-medium text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</p>
-                    <p className="text-xs text-slate-500">1y return</p><p className="text-right font-medium">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</p>
-                    <p className="text-xs text-slate-500">3y return</p><p className="text-right font-medium">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</p>
-                  </div>
-                </div>
-              )
-            })}
           </div>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                  <th className="py-2 pr-3 font-semibold">Fund</th>
-                  <th className="py-2 pr-3 font-semibold">Volatility (ann.)</th>
-                  <th className="py-2 pr-3 font-semibold">Worst drawdown</th>
-                  <th className="py-2 pr-3 font-semibold">1y return</th>
-                  <th className="py-2 font-semibold">3y return</th>
-                </tr>
-              </thead>
-              <tbody>
-                {holdings.filter((h) => h.schemeCode != null).map((h) => {
-                  const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-                  const r = hist ? riskFromNavHistory(hist) : null
-                  return (
-                    <tr key={h.id} className="border-b border-slate-100 last:border-0">
-                      <td className="py-2 pr-3 font-medium">{h.name.split(' — ')[0]}</td>
-                      <td className="py-2 pr-3">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</td>
-                      <td className="py-2 pr-3 text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</td>
-                      <td className="py-2 pr-3">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</td>
-                      <td className="py-2">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          </>
-        )}
-        {/* Rolling returns + worst drawdown charts — need units; otherwise "needs CAS". */}
-        {!hasUnits ? (
-          <p className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            Rolling returns and drawdown charts need CAS upload — they are drawn from your units × NAV
-            history, and there are no units yet.
-          </p>
-        ) : valuePoints.length > 30 ? (
-          <div className="mt-5 space-y-5">
-            <div>
-              <p className="text-sm font-semibold text-slate-900">Rolling 1-year return</p>
-              <p className="text-xs text-slate-500">Your portfolio&rsquo;s return over each trailing 12-month window, from real NAVs.</p>
-              <div className="mt-2">
-                <LineChart
-                  height={180}
-                  yFmt={(n) => `${n.toFixed(1)}%`}
-                  xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-                  series={[{ label: 'Rolling 1y return', color: 'var(--primary)', points: rolling }]}
-                />
-              </div>
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">Worst drawdown</p>
-              <p className="text-xs text-slate-500">How far your portfolio fell from its peak at each point — the lowest point is your worst drawdown.</p>
-              <div className="mt-2">
-                <LineChart
-                  height={180}
-                  yFmt={(n) => `${n.toFixed(1)}%`}
-                  xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-                  series={[{ label: 'Drawdown', color: 'var(--error)', area: true, points: drawdown }]}
-                />
-              </div>
-            </div>
-          </div>
-        ) : (
-          <p className="mt-4 text-sm text-slate-500">Not enough NAV history yet to draw rolling returns — try again after a NAV refresh.</p>
-        )}
-      </Section>
+        </Collapsible>
+      </div>
 
-      <Section
-        title="Portfolio vs Nifty 50"
-        sub="Your holdings' value-weighted NAV return vs the UTI Nifty 50 Index Fund (Direct Growth, AMFI 120716) over the same windows. Approximate — each fund's window is taken from its own NAV history, and the snapshot holdings have no purchase dates, so this compares NAV moves, not your personal XIRR."
-      >
-        <Explain label="What is the Nifty 50?">
-          The Nifty 50 is India&rsquo;s 50 biggest companies, rolled into one index. The comparison fund
-          simply tracks it. If your line is above the Nifty line, your funds grew faster than the big-50
-          market over that period — and vice versa.
-        </Explain>
-        {!hasUnits ? (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            The comparison chart needs CAS upload — it is drawn from your units × NAV history.
-          </p>
-        ) : vsPortfolio.length > 1 && vsNifty.length > 1 ? (
-          <div className="mb-5">
-            <div className="mb-3 flex gap-2" role="group" aria-label="Comparison range">
-              {(['6M', '1Y', 'All'] as const).map((r) => (
-                <button
-                  key={r}
-                  onClick={() => setVsRange(r)}
-                  aria-pressed={vsRange === r}
-                  className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
-                  style={
-                    vsRange === r
-                      ? { background: 'var(--gradient-brand)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
-                      : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
-                  }
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-            <LineChart
-              height={220}
-              yFmt={(n) => `${n.toFixed(0)}`}
-              xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-              series={[
-                { label: 'Your portfolio', color: 'var(--primary)', points: vsPortfolio },
-                { label: 'Nifty 50 fund', color: '#9ca3af', dashed: true, points: vsNifty },
-              ]}
-            />
-            <p className="mt-1 text-xs text-slate-500">Both lines start at 100 — above 100 means growth since the start of the range.</p>
-          </div>
-        ) : (
-          <p className="mb-5 text-sm text-slate-500">Loading comparison chart… (needs NAV history for your funds and the Nifty 50 fund).</p>
-        )}
-        <div className="space-y-2 md:hidden">
-          {windows.map((w) => {
-            const p = portfolioWindowReturn(w.days)
-            const n = windowReturn(nifty ?? undefined, w.days)
-            return (
-              <div key={w.label} className="flex items-baseline justify-between gap-2 rounded-xl border border-slate-200 p-3">
-                <p className="font-semibold text-slate-900">{w.label}</p>
-                <p className="text-sm">
-                  You {p != null ? pct(p) : '—'} · Nifty {n != null ? pct(n) : '—'}{' '}
-                  <span className={`font-bold ${p != null && n != null ? (p - n >= 0 ? 'text-emerald-600' : 'text-rose-600') : ''}`}>
-                    {p != null && n != null ? `(${p - n >= 0 ? '+' : ''}${pct(p - n)})` : ''}
-                  </span>
-                </p>
-              </div>
-            )
-          })}
-        </div>
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                <th className="py-2 pr-3 font-semibold">Window</th>
-                <th className="py-2 pr-3 font-semibold">Your portfolio</th>
-                <th className="py-2 pr-3 font-semibold">Nifty 50 fund</th>
-                <th className="py-2 font-semibold">Difference</th>
-              </tr>
-            </thead>
-            <tbody>
-              {windows.map((w) => {
-                const p = portfolioWindowReturn(w.days)
-                const n = windowReturn(nifty ?? undefined, w.days)
-                return (
-                  <tr key={w.label} className="border-b border-slate-100 last:border-0">
-                    <td className="py-2 pr-3 font-medium">{w.label}</td>
-                    <td className="py-2 pr-3">{p != null ? pct(p) : '—'}</td>
-                    <td className="py-2 pr-3">{n != null ? pct(n) : '—'}</td>
-                    <td className={`py-2 font-medium ${p != null && n != null ? (p - n >= 0 ? 'text-emerald-600' : 'text-rose-600') : ''}`}>
-                      {p != null && n != null ? `${p - n >= 0 ? '+' : ''}${pct(p - n)}` : '—'}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-
-      <Section
-        title="Monthly SIP vs growth"
-        sub="Each month: what you put in (SIPs and buys, minus redemptions) vs how much your money grew from NAV moves. From your CAS transactions and real NAVs."
-      >
-        {!anyTxns ? (
-          <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            Needs CAS upload — monthly invested vs growth is built from your CAS transactions.
-          </p>
-        ) : monthlyFlows.length === 0 ? (
-          <p className="text-sm text-slate-500">No monthly data to draw yet.</p>
-        ) : (
-          <GroupedBars
-            height={220}
-            yFmt={(n) => inrShort(n)}
-            groups={monthlyFlows.map((m) => ({
-              label: new Date(m.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short' }),
-              bars: [
-                { label: 'You put in', value: m.invested, color: 'var(--primary)' },
-                { label: 'Growth', value: m.growth, color: '#22c55e' },
-              ],
-            }))}
-          />
-        )}
-      </Section>
     </div>
   )
 }

@@ -40,6 +40,7 @@ export default function CasTab({
   const [loadingHistory, setLoadingHistory] = useState(false)
   const [historyError, setHistoryError] = useState('')
   const [expandedSnapId, setExpandedSnapId] = useState<string | null>(null)
+  const [isDragOver, setIsDragOver] = useState(false)
 
   useEffect(() => {
     if (!user) {
@@ -109,6 +110,16 @@ export default function CasTab({
     }
   }
 
+  // Shared by the file picker and the drop zone: take a file, clear the old
+  // preview, and parse straight away — no extra tap. Only a protected file
+  // needs the password field below.
+  const takeFile = (f: File | null) => {
+    setFile(f)
+    setParsed(null)
+    setError('')
+    if (f) void runParse(f)
+  }
+
   // Per-folio XIRR from the parsed transactions — InvestApps' per-folio XIRR.
   const folioXirr = useMemo(() => {
     if (!parsed) return []
@@ -140,11 +151,11 @@ export default function CasTab({
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-semibold text-slate-900">Import a Detailed CAS</h2>
-        <p className="mt-1 text-sm leading-relaxed text-slate-600">
+      <div className="card p-5">
+        <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Import a Detailed CAS</h2>
+        <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
           Download a <strong>Detailed CAS</strong> from{' '}
-          <a href="https://www.mfcentral.com" target="_blank" rel="noreferrer" className="font-medium text-indigo-600 underline">
+          <a href="https://www.mfcentral.com" target="_blank" rel="noreferrer" className="font-medium underline" style={{ color: 'var(--primary)' }}>
             mfcentral.com
           </a>{' '}
           (PAN + OTP login → Statements → Detailed CAS). The PDF is parsed <strong>entirely in your
@@ -152,7 +163,7 @@ export default function CasTab({
           is never stored. This gives the tracker real units and every transaction, which is what makes the
           XIRR live and the NAV refresh able to revalue each holding.
         </p>
-        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm text-slate-600">
+        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm" style={{ color: 'var(--text-2)' }}>
           <li>Download the Detailed CAS from MFCentral (CAMS / KFintech).</li>
           <li>Choose the PDF below. If it asks for a password, enter your PAN — most MFCentral files need none.</li>
           <li>Review the parsed holdings, then Replace or Merge them into your tracker.</li>
@@ -160,25 +171,43 @@ export default function CasTab({
         </ol>
 
         <div className="mt-5 space-y-3">
-          <label className="block">
-            <span className="text-xs font-medium text-slate-500">CAS PDF file</span>
+          <label
+            onDragOver={(e) => {
+              e.preventDefault()
+              setIsDragOver(true)
+            }}
+            onDragLeave={() => setIsDragOver(false)}
+            onDrop={(e) => {
+              e.preventDefault()
+              setIsDragOver(false)
+              takeFile(e.dataTransfer.files?.[0] ?? null)
+            }}
+            className="block cursor-pointer rounded-2xl border-2 border-dashed px-4 py-6 text-center transition"
+            style={{
+              borderColor: isDragOver ? 'var(--primary)' : 'var(--border-strong)',
+              background: isDragOver ? 'var(--accent-soft)' : 'var(--card)',
+            }}
+          >
             <input
               type="file"
               accept="application/pdf"
-              onChange={(e) => {
-                const f = e.target.files?.[0] ?? null
-                setFile(f)
-                setParsed(null)
-                setError('')
-                // Parse straight away — no extra tap. Only a protected file
-                // needs the password field below.
-                if (f) void runParse(f)
-              }}
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="sr-only"
+              onChange={(e) => takeFile(e.target.files?.[0] ?? null)}
             />
+            <span className="mt-1 block text-sm font-semibold" style={{ color: 'var(--text)' }}>
+              {isDragOver ? 'Drop the PDF to parse it' : 'Drop your Detailed CAS PDF here'}
+            </span>
+            <span className="mt-0.5 block text-xs" style={{ color: 'var(--muted)' }}>
+              or tap to choose a file · PDF only, parsed in your browser
+            </span>
+            {file && (
+              <span className="mt-2 block text-xs font-semibold" style={{ color: 'var(--primary)' }}>
+                Chosen: {file.name} ({Math.max(1, Math.round(file.size / 1024)).toLocaleString('en-IN')} KB)
+              </span>
+            )}
           </label>
           <label className="block">
-            <span className="text-xs font-medium text-slate-500">
+            <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
               CAS password — only if the file is protected (usually PAN) · never stored
             </span>
             <input
@@ -187,21 +216,34 @@ export default function CasTab({
               onChange={(e) => setPassword(e.target.value)}
               placeholder="e.g. ABCDE1234F — leave blank for most MFCentral files"
               autoComplete="off"
-              className={`mt-1 block w-full rounded-lg border px-3 py-2 text-sm ${needsPassword ? 'border-rose-400' : 'border-slate-300'}`}
+              className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"
+              style={{
+                borderColor: needsPassword ? 'var(--rose)' : 'var(--border-strong)',
+                background: 'var(--input-bg)',
+                color: 'var(--text)',
+              }}
             />
           </label>
-          <button
-            onClick={() => {
-              haptics.primary()
-              void runParse()
-            }}
-            disabled={!file || parsing}
-            className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 disabled:opacity-50 sm:w-auto"
-          >
-            {parsing ? 'Parsing in your browser…' : 'Parse CAS'}
-          </button>
+          <div>
+            <button
+              onClick={() => {
+                haptics.primary()
+                void runParse()
+              }}
+              disabled={!file || parsing}
+              title={!file ? 'Choose a file first' : undefined}
+              className="btn-primary w-full text-sm sm:w-auto"
+            >
+              {parsing ? 'Parsing in your browser…' : 'Parse CAS'}
+            </button>
+            {!file && !parsing && (
+              <p className="mt-2 text-xs" style={{ color: 'var(--muted)' }}>
+                Choose a file first — drop your Detailed CAS PDF above, or tap the box to pick one.
+              </p>
+            )}
+          </div>
           {error && (
-            <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>
+            <p className="rounded-xl border px-4 py-3 text-sm" style={{ borderColor: 'var(--rose)', background: 'var(--rose-soft)', color: 'var(--rose)' }}>{error}</p>
           )}
           {parsing && (
             <div className="space-y-2" aria-label="Parsing your CAS file…">
@@ -214,25 +256,25 @@ export default function CasTab({
       </div>
 
       {parsed && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h3 className="text-base font-semibold text-slate-900">
+        <div className="card p-5">
+          <h3 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
             Parsed: {parsed.holdings.length} schemes across {parsed.folios.length} folio(s)
           </h3>
-          <p className="mt-1 text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+          <p className="mt-1 text-sm font-semibold" style={{ color: 'var(--text)' }}>
             Total value {inr(parsed.holdings.reduce((s, p) => s + (p.currentValue ?? 0), 0))} ·{' '}
             {parsed.holdings.reduce((s, p) => s + p.transactions.length, 0)} transactions
           </p>
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
             Check the names and units below before applying. Holdings already in your tracker (
             {holdings.length}) are matched by scheme name where possible.
           </p>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             {folioXirr.map((f) => (
-              <div key={f.folio} className="rounded-xl bg-slate-50 p-3">
-                <p className="text-sm font-semibold text-slate-900">
-                  Folio {f.folio} <span className="text-xs font-normal text-slate-500">· {f.amc ?? ''} · {f.schemes} scheme{f.schemes === 1 ? '' : 's'}</span>
+              <div key={f.folio} className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+                <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                  Folio {f.folio} <span className="text-xs font-normal" style={{ color: 'var(--muted)' }}>· {f.amc ?? ''} · {f.schemes} scheme{f.schemes === 1 ? '' : 's'}</span>
                 </p>
-                <p className="mt-1 text-sm">
+                <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
                   Value {inr(f.value)} · XIRR{' '}
                   <span className="font-bold">{f.x != null ? pct(f.x * 100, 2) : '— (no transactions parsed)'}</span>
                 </p>
@@ -241,10 +283,10 @@ export default function CasTab({
           </div>
           <div className="mt-4 space-y-2 md:hidden">
             {parsed.holdings.map((p, i) => (
-              <div key={`${p.folio ?? ''}-${i}`} className="rounded-xl border border-slate-200 p-3">
-                <p className="font-medium text-slate-900">{p.name}</p>
-                <p className="text-xs text-slate-500">Folio {p.folio ?? '—'} · {p.transactions.length} transactions</p>
-                <p className="mt-1 text-sm">
+              <div key={`${p.folio ?? ''}-${i}`} className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+                <p className="font-medium" style={{ color: 'var(--text)' }}>{p.name}</p>
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>Folio {p.folio ?? '—'} · {p.transactions.length} transactions</p>
+                <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
                   {p.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {p.currentValue != null ? inr(p.currentValue) : '—'}
                 </p>
               </div>
@@ -253,7 +295,7 @@ export default function CasTab({
           <div className="mt-4 hidden overflow-x-auto md:block">
             <table className="w-full text-left text-sm">
               <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
+                <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
                   <th className="py-2 pr-3 font-semibold">Scheme</th>
                   <th className="py-2 pr-3 font-semibold">Folio</th>
                   <th className="py-2 pr-3 font-semibold">Units</th>
@@ -263,19 +305,19 @@ export default function CasTab({
               </thead>
               <tbody>
                 {parsed.holdings.map((p, i) => (
-                  <tr key={`${p.folio ?? ''}-${i}`} className="border-b border-slate-100 last:border-0">
-                    <td className="py-2 pr-3 font-medium text-slate-900">{p.name}</td>
-                    <td className="py-2 pr-3 text-slate-600">{p.folio ?? '—'}</td>
-                    <td className="py-2 pr-3 text-slate-700">{p.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td>
-                    <td className="py-2 pr-3 text-slate-700">{p.currentValue != null ? inr(p.currentValue) : '—'}</td>
-                    <td className="py-2 text-slate-700">{p.transactions.length}</td>
+                  <tr key={`${p.folio ?? ''}-${i}`} className="border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                    <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text)' }}>{p.name}</td>
+                    <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.folio ?? '—'}</td>
+                    <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td>
+                    <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.currentValue != null ? inr(p.currentValue) : '—'}</td>
+                    <td className="py-2" style={{ color: 'var(--text-2)' }}>{p.transactions.length}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
           {isCombined && (
-            <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+            <div className="mt-4 rounded-xl border p-3 text-xs" style={{ borderColor: 'var(--amber)', background: 'var(--amber-soft)', color: 'var(--text)' }}>
               <p className="font-semibold">
                 Combined funds detected — undo combine before merging CAS
               </p>
@@ -289,7 +331,7 @@ export default function CasTab({
                     onUndoCombine()
                     haptics.tap()
                   }}
-                  className="mt-2 rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+                  className="btn-ghost mt-2 text-xs font-semibold"
                 >
                   Separate combined funds (Undo)
                 </button>
@@ -299,26 +341,27 @@ export default function CasTab({
           <div className="mt-5 flex flex-wrap gap-2">
             <button
               onClick={() => apply('replace')}
-              className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+              className="btn-primary text-sm"
             >
               Replace holdings with CAS
             </button>
             <button
               onClick={() => apply('merge')}
               disabled={isCombined}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 disabled:cursor-not-allowed disabled:opacity-45"
+              className="btn-ghost text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-45"
               title={isCombined ? 'Separate combined funds first before merging' : undefined}
             >
               Merge — keep existing, add new ones
             </button>
             <button
               onClick={() => setParsed(null)}
-              className="rounded-lg px-4 py-2 text-sm font-medium text-slate-500"
+              className="rounded-lg px-4 py-2 text-sm font-medium"
+              style={{ color: 'var(--muted)' }}
             >
               Discard
             </button>
           </div>
-          <p className="mt-3 text-xs leading-relaxed text-slate-500">
+          <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
             Replace: your current holdings are swapped for the CAS ones (allocations reset to 100%
             Retirement for equity funds, Emergency for liquid, Gold Reserve for gold — re-link them on the
             Holdings tab). Merge: CAS schemes not already present are added; existing ones are updated with
@@ -329,11 +372,11 @@ export default function CasTab({
       )}
 
       {/* MongoDB CAS History & Older Assets */}
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+      <div className="card p-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-900">Saved CAS History &amp; Older Assets</h2>
-            <p className="mt-0.5 text-xs text-slate-500">
+            <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Saved CAS History &amp; Older Assets</h2>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
               Every CAS import is archived to MongoDB so you keep historical CAS values and older/exited funds.
             </p>
           </div>
@@ -345,21 +388,21 @@ export default function CasTab({
         </div>
 
         {user && loadingHistory && (
-          <p className="mt-4 text-xs text-slate-500">Loading saved CAS snapshots from MongoDB…</p>
+          <p className="mt-4 text-xs" style={{ color: 'var(--muted)' }}>Loading saved CAS snapshots from MongoDB…</p>
         )}
         {user && historyError && (
-          <p className="mt-4 rounded-xl bg-rose-50 px-3 py-2 text-xs text-rose-700">{historyError}</p>
+          <p className="mt-4 rounded-xl px-3 py-2 text-xs" style={{ background: 'var(--rose-soft)', color: 'var(--rose)' }}>{historyError}</p>
         )}
 
         {user && !loadingHistory && snapshots.length === 0 && archivedAssets.length === 0 && !historyError && (
-          <p className="mt-4 text-xs text-slate-500">
+          <p className="mt-4 text-xs" style={{ color: 'var(--muted)' }}>
             No CAS snapshots saved yet. Import a Detailed CAS above to start recording your history.
           </p>
         )}
 
         {user && snapshots.length > 0 && (
           <div className="mt-4 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
               CAS Snapshots ({snapshots.length})
             </h3>
             <div className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
@@ -367,13 +410,13 @@ export default function CasTab({
                 const gain = snap.totalCurrentValue - snap.totalInvested
                 const expanded = expandedSnapId === snap.id
                 return (
-                  <div key={snap.id} className="rounded-xl border border-slate-200 p-4">
+                  <div key={snap.id} className="rounded-xl border p-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
-                        <div className="text-sm font-semibold text-slate-900">
+                        <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
                           CAS on {fmtDate(snap.statementDate)}
                         </div>
-                        <div className="text-xs text-slate-500">
+                        <div className="text-xs" style={{ color: 'var(--muted)' }}>
                           Uploaded {new Date(snap.uploadedAt).toLocaleString('en-IN')} · {snap.holdingsCount} funds ·{' '}
                           <span className="uppercase">{snap.mode}</span>
                         </div>
@@ -381,13 +424,14 @@ export default function CasTab({
                       <div className="flex items-center gap-2">
                         <button
                           onClick={() => setExpandedSnapId(expanded ? null : snap.id)}
-                          className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-medium text-slate-700"
+                          className="btn-ghost px-2.5 py-1 text-xs font-medium"
                         >
                           {expanded ? 'Hide funds' : 'View funds'}
                         </button>
                         <button
                           onClick={() => void handleDeleteSnapshot(snap.id)}
-                          className="rounded-lg px-2 py-1 text-xs text-rose-600 hover:bg-rose-50"
+                          className="rounded-lg px-2 py-1 text-xs"
+                          style={{ color: 'var(--rose)' }}
                           title="Delete snapshot"
                         >
                           Delete
@@ -396,26 +440,26 @@ export default function CasTab({
                     </div>
                     <div className="mt-3 grid grid-cols-3 gap-2 text-xs">
                       <div>
-                        <span className="text-slate-500">Invested</span>
-                        <div className="font-semibold text-slate-900">{inr(snap.totalInvested)}</div>
+                        <span style={{ color: 'var(--muted)' }}>Invested</span>
+                        <div className="font-semibold" style={{ color: 'var(--text)' }}>{inr(snap.totalInvested)}</div>
                       </div>
                       <div>
-                        <span className="text-slate-500">CAS Value</span>
-                        <div className="font-semibold text-slate-900">{inr(snap.totalCurrentValue)}</div>
+                        <span style={{ color: 'var(--muted)' }}>CAS Value</span>
+                        <div className="font-semibold" style={{ color: 'var(--text)' }}>{inr(snap.totalCurrentValue)}</div>
                       </div>
                       <div>
-                        <span className="text-slate-500">Gain / Loss</span>
-                        <div className={`font-semibold ${gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        <span style={{ color: 'var(--muted)' }}>Gain / Loss</span>
+                        <div className="font-semibold" style={{ color: gain >= 0 ? 'var(--green)' : 'var(--rose)' }}>
                           {gain >= 0 ? '+' : ''}{inr(gain)}
                         </div>
                       </div>
                     </div>
 
                     {expanded && snap.holdings.length > 0 && (
-                      <div className="mt-3 overflow-x-auto border-t border-slate-100 pt-3">
+                      <div className="mt-3 overflow-x-auto border-t pt-3" style={{ borderColor: 'var(--border)' }}>
                         <table className="w-full text-left text-xs">
                           <thead>
-                            <tr className="text-slate-500">
+                            <tr style={{ color: 'var(--muted)' }}>
                               <th className="pb-1.5 pr-2 font-medium">Scheme</th>
                               <th className="pb-1.5 pr-2 font-medium">Units</th>
                               <th className="pb-1.5 pr-2 font-medium">Invested</th>
@@ -424,13 +468,13 @@ export default function CasTab({
                           </thead>
                           <tbody>
                             {snap.holdings.map((h, idx) => (
-                              <tr key={`${h.folio ?? ''}-${idx}`} className="border-t border-slate-100">
-                                <td className="py-1.5 pr-2 font-medium text-slate-800">{h.name}</td>
-                                <td className="py-1.5 pr-2 text-slate-600">
+                              <tr key={`${h.folio ?? ''}-${idx}`} className="border-t" style={{ borderColor: 'var(--border)' }}>
+                                <td className="py-1.5 pr-2 font-medium" style={{ color: 'var(--text)' }}>{h.name}</td>
+                                <td className="py-1.5 pr-2" style={{ color: 'var(--text-2)' }}>
                                   {(h.units ?? 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })}
                                 </td>
-                                <td className="py-1.5 pr-2 text-slate-600">{h.invested != null ? inr(h.invested) : '—'}</td>
-                                <td className="py-1.5 font-medium text-slate-800">
+                                <td className="py-1.5 pr-2" style={{ color: 'var(--text-2)' }}>{h.invested != null ? inr(h.invested) : '—'}</td>
+                                <td className="py-1.5 font-medium" style={{ color: 'var(--text)' }}>
                                   {h.currentValue != null ? inr(h.currentValue) : '—'}
                                 </td>
                               </tr>
@@ -448,13 +492,13 @@ export default function CasTab({
 
         {user && archivedAssets.length > 0 && (
           <div className="mt-6 space-y-3">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            <h3 className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
               Older / Archived Assets ({archivedAssets.length})
             </h3>
-            <div className="overflow-x-auto rounded-xl border border-slate-200">
+            <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border)' }}>
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-200 text-slate-500">
+                  <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
                     <th className="px-3 py-2 font-medium">Scheme</th>
                     <th className="px-3 py-2 font-medium">Folio</th>
                     <th className="px-3 py-2 font-medium">Last Units</th>
@@ -465,15 +509,15 @@ export default function CasTab({
                 </thead>
                 <tbody>
                   {archivedAssets.map((a) => (
-                    <tr key={a.assetKey} className="border-b border-slate-100 last:border-0">
-                      <td className="px-3 py-2 font-medium text-slate-900">{a.name}</td>
-                      <td className="px-3 py-2 text-slate-600">{a.folio ?? '—'}</td>
-                      <td className="px-3 py-2 text-slate-700">
+                    <tr key={a.assetKey} className="border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
+                      <td className="px-3 py-2 font-medium" style={{ color: 'var(--text)' }}>{a.name}</td>
+                      <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>{a.folio ?? '—'}</td>
+                      <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>
                         {a.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}
                       </td>
-                      <td className="px-3 py-2 text-slate-700">{inr(a.invested)}</td>
-                      <td className="px-3 py-2 font-medium text-slate-900">{inr(a.currentValue)}</td>
-                      <td className="px-3 py-2 text-slate-500">{fmtDate(a.snapshotDate)}</td>
+                      <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>{inr(a.invested)}</td>
+                      <td className="px-3 py-2 font-medium" style={{ color: 'var(--text)' }}>{inr(a.currentValue)}</td>
+                      <td className="px-3 py-2" style={{ color: 'var(--muted)' }}>{fmtDate(a.snapshotDate)}</td>
                     </tr>
                   ))}
                 </tbody>

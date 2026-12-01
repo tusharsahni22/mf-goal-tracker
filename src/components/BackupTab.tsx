@@ -1,10 +1,24 @@
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { AppState } from '../lib/types'
 import { exportJson, importJson } from '../lib/store'
 import { localDateString } from '../lib/format'
 import { haptics, isHapticsEnabled, setHapticsEnabled } from '../lib/haptics'
 import ConfirmSheet from './ConfirmSheet'
+import { Collapsible } from './Accordion'
+
+const THEME_STORAGE_KEY = 'mf-goal-tracker-theme'
+
+function loadThemeSetting(): 'light' | 'dark' {
+  // Same key App.tsx reads on load and writes from the header toggle; the
+  // live value is the <html> data-theme attribute App's effect maintains.
+  if (typeof document !== 'undefined' && document.documentElement.dataset.theme === 'light') return 'light'
+  try {
+    return localStorage.getItem(THEME_STORAGE_KEY) === 'light' ? 'light' : 'dark'
+  } catch {
+    return 'dark'
+  }
+}
 
 export default function BackupTab({
   state,
@@ -16,6 +30,8 @@ export default function BackupTab({
   onDeleteHoldingsOnly,
   onDeleteBucketsOnly,
   onDeleteCasHistoryOnly,
+  theme: themeProp,
+  onToggleTheme,
 }: {
   state: AppState
   user?: User | null
@@ -26,11 +42,16 @@ export default function BackupTab({
   onDeleteHoldingsOnly?: () => void
   onDeleteBucketsOnly?: () => void
   onDeleteCasHistoryOnly?: () => Promise<void> | void
+  /** Theme owned by App (single source of truth — the header toggle reads the same state). */
+  theme?: 'light' | 'dark'
+  onToggleTheme?: () => void
 }) {
-  const fileRef = useRef<HTMLInputElement>(null)
   const [message, setMessage] = useState('')
   const [vibration, setVibration] = useState(isHapticsEnabled())
+  const [theme, setTheme] = useState<'light' | 'dark'>(loadThemeSetting)
   const [busyCasDelete, setBusyCasDelete] = useState(false)
+  const [isDragOver, setIsDragOver] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
   // In-app confirm (no window.confirm — native dialogs are auto-dismissed by
   // automated browsers and suppressed by some webviews, so the button looked dead).
   const [confirm, setConfirm] = useState<
@@ -125,61 +146,125 @@ export default function BackupTab({
     }
   }
 
+  // Theme toggle: when App passes its theme + toggle, use them (single source
+  // of truth — the header icon can never disagree). Otherwise fall back to
+  // writing the same key + data-theme attribute directly, as before.
+  const shownTheme = themeProp ?? theme
+  const toggleTheme = () => {
+    if (onToggleTheme) {
+      onToggleTheme()
+      return
+    }
+    const next = theme === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    document.documentElement.dataset.theme = next
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, next)
+    } catch {
+      // ignore
+    }
+  }
+
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h2 className="text-base font-semibold text-slate-900">Backup &amp; data</h2>
-        <p className="mt-1 text-sm leading-relaxed text-slate-600">
+      {/* (1) Backup — export, restore, demo data */}
+      <div className="card p-5">
+        <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Backup</h2>
+        <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
           Everything lives in this browser's localStorage — no account, no server, nothing uploaded. That
           also means clearing browser data erases it. Export a backup regularly, especially before a CAS
           replace or a browser clean-up.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button onClick={doExport} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">
+          <button onClick={doExport} className="btn-primary text-sm">
             Export backup (JSON)
           </button>
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
-          >
-            Import backup
-          </button>
+        </div>
+        <label
+          onDragOver={(e) => {
+            e.preventDefault()
+            setIsDragOver(true)
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault()
+            setIsDragOver(false)
+            const f = e.dataTransfer.files?.[0]
+            if (f) void doImportFile(f)
+          }}
+          className="mt-3 block cursor-pointer rounded-2xl border-2 border-dashed px-4 py-5 text-center transition"
+          style={{
+            borderColor: isDragOver ? 'var(--primary)' : 'var(--border-strong)',
+            background: isDragOver ? 'var(--accent-soft)' : 'var(--card)',
+          }}
+        >
           <input
-            ref={fileRef}
             type="file"
             accept="application/json"
-            className="hidden"
+            className="sr-only"
             onChange={(e) => {
               const f = e.target.files?.[0]
               if (f) void doImportFile(f)
               e.target.value = ''
             }}
           />
+          <span className="block text-sm font-semibold" style={{ color: 'var(--text)' }}>
+            {isDragOver ? 'Drop the backup file to restore it' : 'Restore a backup — drop a JSON file here'}
+          </span>
+          <span className="mt-0.5 block text-xs" style={{ color: 'var(--muted)' }}>
+            or tap to choose a backup file · it replaces your goals, holdings and allocations
+          </span>
+        </label>
+        <div className="mt-4 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <h3 className="font-semibold" style={{ color: 'var(--text)' }}>Demo data (optional)</h3>
+          <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
+            The app ships empty. To explore with sample numbers, load the 29 Nov 2026 demo snapshot
+            (7 holdings, 7 goals — sample data, not your data). It replaces what is here now, so export
+            a backup first if you have added anything you want to keep.
+          </p>
+          <button
+            onClick={() => setConfirm({ kind: 'demo' })}
+            className="btn-ghost mt-3 w-full text-sm font-semibold sm:w-auto"
+          >
+            Load demo data (29 Nov 2026 snapshot)
+          </button>
         </div>
-        {message && <p className="mt-3 text-sm text-slate-700">{message}</p>}
+        {message && <p className="mt-3 text-sm" style={{ color: 'var(--text-2)' }}>{message}</p>}
       </div>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="font-semibold text-slate-900">Demo data (optional)</h3>
-        <p className="mt-1 text-sm leading-relaxed text-slate-600">
-          The app ships empty. To explore with sample numbers, load the 29 Nov 2026 demo snapshot
-          (7 holdings, 7 goals — sample data, not your data). It replaces what is here now, so export
-          a backup first if you have added anything you want to keep.
-        </p>
-        <button
-          onClick={() => setConfirm({ kind: 'demo' })}
-          className="mt-3 w-full rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 sm:w-auto"
-        >
-          Load demo data (29 Nov 2026 snapshot)
-        </button>
-      </div>
-
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="font-semibold text-slate-900">Settings</h3>
+      {/* (2) Settings — theme + haptics */}
+      <div className="card p-5">
+        <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Settings</h2>
         <div className="mt-3 flex items-center justify-between gap-4">
           <div className="min-w-0">
-            <p className="text-sm font-semibold text-slate-900">Vibration</p>
-            <p className="mt-0.5 text-sm leading-relaxed text-slate-600">
+            <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>Theme</p>
+            <p className="mt-0.5 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
+              Dark is Navy + Gold; light keeps the existing light look. Same switch as the header — both
+              change the same setting.
+            </p>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={shownTheme === 'light'}
+            aria-label="Light theme"
+            onClick={toggleTheme}
+            className="relative h-8 w-14 shrink-0 rounded-full transition-colors"
+            style={{ background: shownTheme === 'light' ? 'var(--gradient-brand)' : '#cbd5e1' }}
+          >
+            <span
+              className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"
+              style={{ left: shownTheme === 'light' ? '28px' : '4px' }}
+            />
+          </button>
+        </div>
+        <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+          Currently: {shownTheme === 'light' ? 'Light' : 'Dark'} theme.
+        </p>
+        <div className="mt-4 flex items-center justify-between gap-4 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>Vibration</p>
+            <p className="mt-0.5 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
               A light tick when you tap buttons, tabs and goal chips. Turn it off and nothing vibrates
               anywhere. (Only works on phones that support vibration — silent on desktop.)
             </p>
@@ -206,11 +291,12 @@ export default function BackupTab({
         </div>
       </div>
 
-      <div className="rounded-2xl border border-rose-200 bg-rose-50 p-5">
-        <h3 className="font-semibold text-rose-800">Delete data selectively or reset</h3>
-        <p className="mt-1 text-sm text-rose-700">
+      {/* (3) Danger zone — visually separated, every action confirmed in-app. */}
+      <div className="rounded-2xl border-2 p-5" style={{ borderColor: 'var(--rose)', background: 'var(--rose-soft)' }}>
+        <h2 className="font-semibold" style={{ color: 'var(--rose)' }}>Danger zone</h2>
+        <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
           Delete only one part of your data (for example, Goals only or Saved CAS history only) without erasing
-          everything else — or do a full reset below.
+          everything else — or do a full reset below. Each action asks you to confirm first.
         </p>
 
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -218,7 +304,8 @@ export default function BackupTab({
             <button
               type="button"
               onClick={() => setConfirm({ kind: 'goals' })}
-              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              className="rounded-lg border bg-white px-3 py-2 text-left text-xs font-semibold hover:opacity-85"
+              style={{ borderColor: 'var(--rose)', color: 'var(--rose)' }}
             >
               Delete Goals only ({state.goals.length})
             </button>
@@ -227,7 +314,8 @@ export default function BackupTab({
             <button
               type="button"
               onClick={() => setConfirm({ kind: 'holdings' })}
-              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              className="rounded-lg border bg-white px-3 py-2 text-left text-xs font-semibold hover:opacity-85"
+              style={{ borderColor: 'var(--rose)', color: 'var(--rose)' }}
             >
               Delete Holdings only ({state.holdings.length})
             </button>
@@ -237,7 +325,8 @@ export default function BackupTab({
               type="button"
               disabled={busyCasDelete}
               onClick={() => setConfirm({ kind: 'cas' })}
-              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+              className="rounded-lg border bg-white px-3 py-2 text-left text-xs font-semibold hover:opacity-85 disabled:opacity-50"
+              style={{ borderColor: 'var(--rose)', color: 'var(--rose)' }}
             >
               {busyCasDelete ? 'Deleting CAS history…' : 'Delete Saved CAS History only (MongoDB)'}
             </button>
@@ -246,17 +335,19 @@ export default function BackupTab({
             <button
               type="button"
               onClick={() => setConfirm({ kind: 'buckets' })}
-              className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
+              className="rounded-lg border bg-white px-3 py-2 text-left text-xs font-semibold hover:opacity-85"
+              style={{ borderColor: 'var(--rose)', color: 'var(--rose)' }}
             >
               Delete Buckets &amp; Activity only
             </button>
           )}
         </div>
 
-        <div className="mt-4 border-t border-rose-200 pt-3">
+        <div className="mt-4 border-t pt-4" style={{ borderColor: 'var(--rose)' }}>
           <button
             onClick={() => setConfirm({ kind: 'reset' })}
-            className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white"
+            className="rounded-full px-4 py-2 text-sm font-semibold text-white"
+            style={{ background: 'var(--rose)' }}
           >
             Clear all data &amp; reset to empty
           </button>
@@ -275,15 +366,26 @@ export default function BackupTab({
         />
       )}
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-        <h3 className="font-semibold text-slate-900">How this tracker works</h3>
-        <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed text-slate-600">
-          <li>MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday.</li>
-          <li>NAV comes from mfapi.in (AMFI data), free and public, no key.</li>
-          <li>CAS PDFs are parsed in your browser only. Your CAS password is never stored.</li>
-          <li>XIRR is live only when CAS transactions are present; until then it shows "—".</li>
-          <li>SIP-needed figures assume 10% p.a. — illustrative only, not a promise of returns.</li>
-        </ul>
+      {/* Help — collapsed by default. */}
+      <div className="card px-4 py-3 sm:px-5">
+        <Collapsible
+          open={helpOpen}
+          onToggle={() => setHelpOpen((v) => !v)}
+          ariaLabel="How this tracker works"
+          summary={
+            <span className="block text-base font-semibold" style={{ color: 'var(--text)' }}>
+              How this tracker works
+            </span>
+          }
+        >
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
+            <li>MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday.</li>
+            <li>NAV comes from mfapi.in (AMFI data), free and public, no key.</li>
+            <li>CAS PDFs are parsed in your browser only. Your CAS password is never stored.</li>
+            <li>XIRR is live only when CAS transactions are present; until then it shows "—".</li>
+            <li>SIP-needed figures assume 10% p.a. — illustrative only, not a promise of returns.</li>
+          </ul>
+        </Collapsible>
       </div>
     </div>
   )

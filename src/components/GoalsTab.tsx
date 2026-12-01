@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { computeGoalStats, goalXirr } from '../lib/goals'
+import { computeGoalStats, goalXirr, type GoalStats } from '../lib/goals'
 import GoalCharts from './GoalCharts'
 import Explain from './Explain'
 import { bucketValue } from '../lib/buckets'
@@ -14,6 +14,9 @@ import {
   type MonteCarloAssumptions,
 } from '../lib/montecarlo'
 import ConfirmSheet from './ConfirmSheet'
+import { Collapsible } from './Accordion'
+import { SegmentedSelect } from './StyledSelect'
+import { ProgressRing } from './charts'
 
 function ProgressBar({ value }: { value: number }) {
   const w = Math.min(100, Math.max(0, value))
@@ -106,6 +109,20 @@ function GoalForm({
         />
         This is my retirement goal (drives the Retirement tab)
       </label>
+      <label className="flex items-start gap-2 text-xs font-medium text-slate-700">
+        <input
+          type="checkbox"
+          checked={draft.safe === true}
+          onChange={(e) => setDraft({ ...draft, safe: e.target.checked || undefined })}
+          className="mt-0.5 h-4 w-4 shrink-0 accent-indigo-600"
+        />
+        <span>
+          Safe goal — never move money into equity
+          <span className="block font-normal text-slate-500">
+            Stays in liquid / safe funds; rebalancing never moves its money into equity.
+          </span>
+        </span>
+      </label>
       {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
       <div className="flex gap-2">
         <button
@@ -127,6 +144,14 @@ function GoalForm({
     </div>
   )
 }
+
+const SORT_OPTIONS = [
+  { value: 'date', label: 'Target date (soonest)' },
+  { value: 'progress', label: 'Progress % ↓' },
+  { value: 'current', label: 'Current value ↓' },
+  { value: 'target', label: 'Target amount ↓' },
+  { value: 'name', label: 'Name: A → Z' },
+] as const
 
 export default function GoalsTab({
   goals,
@@ -160,6 +185,27 @@ export default function GoalsTab({
   const [goalSearch, setGoalSearch] = useState('')
   const [goalStatus, setGoalStatus] = useState<'all' | 'in_progress' | 'reached' | 'unfunded'>('all')
   const [goalSort, setGoalSort] = useState<'date' | 'progress' | 'current' | 'target' | 'name'>('date')
+  // One card expanded at a time. Default at mount: the first goal (by target
+  // date, matching the default sort) on desktop, none on mobile.
+  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(() => {
+    if (typeof window === 'undefined' || window.innerWidth < 1024) return null
+    if (selectedGoalId && goals.some((g) => g.id === selectedGoalId)) return selectedGoalId
+    const first = [...goals].sort((a, b) => a.targetDate.localeCompare(b.targetDate))[0]
+    return first?.id ?? null
+  })
+  // Tapping a GoalSelector chip (in App) expands that goal. Only on a real
+  // change of selection — never on mount, so the mobile none-expanded
+  // default above is not overridden by the initial selection.
+  const prevSelectedGoalId = useRef(selectedGoalId)
+  useEffect(() => {
+    if (prevSelectedGoalId.current !== selectedGoalId) {
+      prevSelectedGoalId.current = selectedGoalId
+      if (selectedGoalId && goals.some((g) => g.id === selectedGoalId)) {
+        setExpandedGoalId(selectedGoalId)
+      }
+    }
+  }, [selectedGoalId, goals])
+
   const stats = computeGoalStats(goals, holdings, allocations)
   const filteredSortedStats = useMemo(() => {
     const q = goalSearch.trim().toLowerCase()
@@ -178,6 +224,12 @@ export default function GoalsTab({
       return a.goal.targetDate.localeCompare(b.goal.targetDate)
     })
   }, [stats, goalSearch, goalStatus, goalSort])
+
+  const expandedStat = filteredSortedStats.find((s) => s.goal.id === expandedGoalId) ?? null
+  const toggleGoal = (id: string) => {
+    haptics.tap()
+    setExpandedGoalId((cur) => (cur === id ? null : id))
+  }
 
   const startEdit = (g: Goal) => {
     setEditingId(g.id)
@@ -212,6 +264,7 @@ export default function GoalsTab({
   const addGoal = () => {
     // Ask for the details FIRST — no blank goal is added to the list until
     // the user fills the form and saves. Cancelling creates nothing.
+    // New goals default to NOT safe (safe is left unset).
     setDraft({
       id: uid('goal'),
       name: '',
@@ -227,6 +280,294 @@ export default function GoalsTab({
   const deleteGoal = (id: string) => {
     onUpdateGoals(goals.filter((g) => g.id !== id))
     setConfirmDeleteId(null)
+  }
+
+  // Shared Monte Carlo editor UI — shown once, inside the expanded goal's
+  // detail. The state itself stays shared via the mcAssumptions props.
+  const mcSettingsPanel = (
+    <div className="mt-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 className="text-sm font-semibold text-slate-900">Monte Carlo assumptions (10,000 simulated paths)</h3>
+          <p className="text-xs text-slate-500">
+            Runs 10,000 simulated market paths with random ups and downs to estimate how likely you are to reach each goal.
+          </p>
+        </div>
+        <button
+          onClick={() => onUpdateMcAssumptions(DEFAULT_MC_ASSUMPTIONS)}
+          className="text-xs font-medium text-slate-500 underline"
+        >
+          Reset defaults
+        </button>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+        {(['equity', 'debt', 'gold'] as const).map((cls) => (
+          <div key={cls} className="rounded-xl border border-slate-200 p-3">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">{cls}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <label className="text-[11px] text-slate-500">
+                Return % p.a.
+                <input
+                  type="number"
+                  step="0.5"
+                  value={mcAssumptions[cls].returnPct}
+                  onChange={(e) =>
+                    onUpdateMcAssumptions({
+                      ...mcAssumptions,
+                      [cls]: { ...mcAssumptions[cls], returnPct: Number(e.target.value) || 0 },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
+                />
+              </label>
+              <label className="text-[11px] text-slate-500">
+                Swings (Vol %)
+                <input
+                  type="number"
+                  step="0.5"
+                  min="0"
+                  value={mcAssumptions[cls].volPct}
+                  onChange={(e) =>
+                    onUpdateMcAssumptions({
+                      ...mcAssumptions,
+                      [cls]: { ...mcAssumptions[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
+                    })
+                  }
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
+                />
+              </label>
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+
+  // The full detail for one goal — stats, buckets, 8/11/14% landing range,
+  // Monte Carlo probability + P10/P50/P90, glide path, MC editor, notes,
+  // Edit/Delete, and its GoalCharts. Rendered in two responsive homes (see
+  // below): inside the accordion card on mobile, in the right pane at lg.
+  // Only one home is visible at any viewport, so the detail — including the
+  // MC editor — appears once on screen. The two homes are separate mounts,
+  // so GoalCharts gets a distinct idPrefix per home to keep the extra-SIP
+  // slider id unique.
+  const renderGoalDetail = (s: GoalStats, idPrefix: string) => {
+    const g = s.goal
+    const isEditing = editingId === g.id && draft
+    if (isEditing && draft) {
+      return (
+        <GoalForm
+          draft={draft}
+          setDraft={setDraft}
+          error={editError}
+          onSave={saveEdit}
+          onCancel={cancelForm}
+          saveLabel="Save"
+        />
+      )
+    }
+    // 1-day change for this goal, from the holdings allocated to it.
+    let dayChange = 0
+    let dayChangeKnown = false
+    for (const h of holdings) {
+      const p = allocations[h.id]?.[g.id] ?? 0
+      const dc = dayChangeForHolding(h)
+      if (p > 0 && dc) {
+        dayChange += (dc.amount * p) / 100
+        dayChangeKnown = true
+      }
+    }
+    const sip = g.monthlySip ?? 0
+    const x = goalXirr(g, holdings, allocations)
+    const range = projectRange(s.current, sip, s.monthsLeft)
+    // Finish date uses the same 11% expected rate as the projection chart's
+    // "closes in" line — one source of truth, so the two can never disagree.
+    const monthsToFinish = monthsToReach(s.current, g.targetAmount, sip, 0.11)
+    const finish = monthsToFinish === 0 ? 'Already funded' : monthsToFinish === Infinity ? 'Never at this SIP' : fmtDate(finishDateISO(monthsToFinish) ?? '')
+    const targetDate = new Date(g.targetDate + 'T00:00:00')
+    const finishDate = monthsToFinish > 0 && Number.isFinite(monthsToFinish) ? new Date(finishDateISO(monthsToFinish) ?? '') : null
+    const ahead = finishDate ? finishDate < targetDate : false
+    const equityTarget = glideEquityPct(s.monthsLeft)
+
+    return (
+      <div className="space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">{g.name}</h3>
+            <p className="text-xs text-slate-500">
+              Target {inr(g.targetAmount)} · by {fmtDate(g.targetDate)}
+              {s.monthsLeft > 0 ? ` · ${s.monthsLeft} months left` : ' · target date reached'}
+            </p>
+          </div>
+          <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-slate-900">
+            {pct(s.progressPct)} reached
+          </span>
+        </div>
+        <div>
+          <ProgressBar value={s.progressPct} />
+        </div>
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+          <div><dt className="text-xs text-slate-500">Current value</dt><dd className="font-semibold">{inr(s.current)}</dd></div>
+          <div><dt className="text-xs text-slate-500">Invested</dt><dd className="font-semibold">{inr(s.invested)}</dd></div>
+          <div><dt className="text-xs text-slate-500">1-day change</dt><dd className={`font-semibold ${!dayChangeKnown ? 'text-slate-900' : dayChange >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{dayChangeKnown ? `${dayChange >= 0 ? '+' : ''}${inr(dayChange)}` : '— (needs NAV)'}</dd></div>
+          <div><dt className="text-xs text-slate-500">Blended return</dt><dd className={`font-semibold ${s.gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{pct(s.gainPct)} ({s.gain >= 0 ? '+' : ''}{inr(s.gain)})</dd></div>
+          <div><dt className="text-xs text-slate-500">Per-goal XIRR</dt><dd className="font-semibold">{x != null ? pct(x * 100, 2) : '— needs CAS'}</dd></div>
+          <div><dt className="text-xs text-slate-500">Remaining gap</dt><dd className="font-semibold text-slate-900">{inr(s.gap)}</dd></div>
+          <div><dt className="text-xs text-slate-500">SIP needed / mo*</dt><dd className="font-semibold">{s.gap > 0 ? inr(s.sipAt10) : '—'}</dd></div>
+          <div><dt className="text-xs text-slate-500">Planned SIP / mo</dt><dd className="font-semibold">{sip > 0 ? inr(sip) : 'Not set'}</dd></div>
+          <div>
+            <dt className="text-xs text-slate-500">Projected finish</dt>
+            <dd className={`font-semibold ${ahead ? 'text-emerald-600' : ''}`}>{finish}</dd>
+            {ahead && <dd className="text-xs text-emerald-600">Ahead of target — finishes early at this SIP.</dd>}
+          </div>
+        </dl>
+
+        <div className="rounded-xl bg-slate-50 p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Buckets feeding this goal
+            </p>
+            {onManageBuckets && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptics.tap()
+                  onManageBuckets()
+                }}
+                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
+              >
+                Manage buckets →
+              </button>
+            )}
+          </div>
+          {(() => {
+            const goalBuckets = buckets.filter((b) => b.goalId === g.id)
+            if (goalBuckets.length === 0) {
+              return (
+                <p className="mt-1 text-sm text-slate-500">
+                  No buckets feed this goal yet — create one on the Analysis tab and link
+                  it here, or add a fund and pick this goal.
+                </p>
+              )
+            }
+            return (
+              <ul className="mt-2 space-y-2">
+                {goalBuckets.map((b) => {
+                  const v = bucketValue(b, holdings)
+                  const target = b.targetAmount ?? g.targetAmount
+                  const prog = target > 0 ? (v.current / target) * 100 : 0
+                  return (
+                    <li key={b.id} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                      <p className="flex items-baseline justify-between gap-2 text-sm">
+                        <span className="font-medium text-slate-800">{b.name}</span>
+                        <span className="shrink-0 font-semibold text-slate-900">
+                          {inr(v.current)} · {pct(prog)} of {inrShort(target)}
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-slate-500">
+                        {v.count} fund{v.count === 1 ? '' : 's'} · invested {inr(v.invested)}
+                        {v.pendingInvested > 0 ? ` · ${inr(v.pendingInvested)} pending NAV` : ''}
+                      </p>
+                      <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-indigo-600"
+                          style={{ width: `${Math.min(100, Math.max(0, prog))}%` }}
+                        />
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            )
+          })()}
+          {s.pendingInvested > 0 && (
+            <p className="mt-2 text-xs text-amber-700">
+              {inr(s.pendingInvested)} of this goal is pending NAV — not counted in the
+              current value above until the NAV loads.
+            </p>
+          )}
+        </div>
+
+        <div className="rounded-xl bg-slate-50 p-3">
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+            Where it lands by {fmtDate(g.targetDate)} — at {sip > 0 ? `${inr(sip)}/mo SIP` : 'no SIP'}
+          </p>
+          <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
+            <div><p className="text-xs text-slate-500">Conservative · 8%</p><p className="font-semibold">{inr(range.conservative)}</p></div>
+            <div><p className="text-xs text-slate-500">Expected · 11%</p><p className="font-semibold text-slate-900">{inr(range.expected)}</p></div>
+            <div><p className="text-xs text-slate-500">Optimistic · 14%</p><p className="font-semibold">{inr(range.optimistic)}</p></div>
+          </div>
+          {(() => {
+            // Same shared inputs (and seed) as the Retirement tab, so the
+            // median pot for one goal is identical in both views.
+            const inputs = goalMonteCarloInputs(g, holdings, allocations, mcAssumptions)
+            const mc = runGoalMonteCarlo({
+              current: inputs.current,
+              target: inputs.target,
+              monthlySip: inputs.monthlySip,
+              months: inputs.months,
+              annualReturn: inputs.annualReturn,
+              annualVol: inputs.annualVol,
+            })
+            const blended = { returnPct: inputs.returnPct, volPct: inputs.volPct }
+            return (
+              <div className="mt-3 border-t border-slate-200 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-slate-800">
+                    Monte Carlo probability: <span className="text-slate-900">{pct(mc.probabilityPct, 0)}</span>
+                  </p>
+                  <span className="text-xs font-medium text-slate-600">{mc.plainWords}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
+                  <div>
+                    <p className="text-slate-500">10th pct (bad luck)</p>
+                    <p className="font-semibold text-slate-900">{inrShort(mc.p10)}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500">50th pct (median)</p>
+                    <p className="font-semibold text-slate-900">{inrShort(mc.p50)}</p>
+                  </div>
+                  <div>
+                    <p className="text-slate-500">90th pct (good luck)</p>
+                    <p className="font-semibold text-slate-900">{inrShort(mc.p90)}</p>
+                  </div>
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Assumes {blended.returnPct.toFixed(1)}% return, {blended.volPct.toFixed(1)}% swings across 10,000 simulated paths.
+                </p>
+              </div>
+            )
+          })()}
+          <p className="mt-2 text-xs text-slate-500">
+            Glide path (de-risking): target equity {equityTarget}% with {s.monthsLeft} months left —
+            equity falls to 30% in the final year and 10% at the target date. See the Analysis tab for
+            drift vs this glide path.
+          </p>
+        </div>
+
+        <div>
+          <button
+            onClick={() => setShowMcSettings((v) => !v)}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            {showMcSettings ? 'Hide return & swing assumptions' : 'Edit Monte Carlo assumptions'}
+          </button>
+          {showMcSettings && mcSettingsPanel}
+        </div>
+
+        {g.note && <p className="text-xs leading-relaxed text-slate-500">{g.note}</p>}
+        <div className="flex gap-2">
+          <button onClick={() => startEdit(g)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
+            Edit target
+          </button>
+          <button onClick={() => setConfirmDeleteId(g.id)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-sm font-medium text-rose-600 hover:bg-rose-50">
+            Delete
+          </button>
+        </div>
+
+        <GoalCharts goal={g} current={s.current} idPrefix={idPrefix} />
+      </div>
+    )
   }
 
   if (goals.length === 0) {
@@ -276,13 +617,9 @@ export default function GoalsTab({
         on that path.
       </Explain>
 
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <button
-          onClick={() => setShowMcSettings((v) => !v)}
-          className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-        >
-          {showMcSettings ? 'Hide return & swing assumptions' : 'Edit Monte Carlo assumptions'}
-        </button>
+      {/* Sticky on mobile (header is ~56px sticky, so sit just below it);
+          static on desktop, where the master-detail layout owns the top. */}
+      <div className="sticky top-[64px] z-10 flex justify-end lg:static lg:z-auto">
         <button
           onClick={() => {
             haptics.primary()
@@ -293,65 +630,6 @@ export default function GoalsTab({
           + Add goal
         </button>
       </div>
-
-      {showMcSettings && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-sm font-semibold text-slate-900">Monte Carlo assumptions (10,000 simulated paths)</h3>
-              <p className="text-xs text-slate-500">
-                Runs 10,000 simulated market paths with random ups and downs to estimate how likely you are to reach each goal.
-              </p>
-            </div>
-            <button
-              onClick={() => onUpdateMcAssumptions(DEFAULT_MC_ASSUMPTIONS)}
-              className="text-xs font-medium text-slate-500 underline"
-            >
-              Reset defaults
-            </button>
-          </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
-            {(['equity', 'debt', 'gold'] as const).map((cls) => (
-              <div key={cls} className="rounded-xl border border-slate-200 p-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">{cls}</p>
-                <div className="mt-2 grid grid-cols-2 gap-2">
-                  <label className="text-[11px] text-slate-500">
-                    Return % p.a.
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={mcAssumptions[cls].returnPct}
-                      onChange={(e) =>
-                        onUpdateMcAssumptions({
-                          ...mcAssumptions,
-                          [cls]: { ...mcAssumptions[cls], returnPct: Number(e.target.value) || 0 },
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
-                    />
-                  </label>
-                  <label className="text-[11px] text-slate-500">
-                    Swings (Vol %)
-                    <input
-                      type="number"
-                      step="0.5"
-                      min="0"
-                      value={mcAssumptions[cls].volPct}
-                      onChange={(e) =>
-                        onUpdateMcAssumptions({
-                          ...mcAssumptions,
-                          [cls]: { ...mcAssumptions[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
-                        })
-                      }
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
-                    />
-                  </label>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
 
       {creating && draft && (
         <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -367,30 +645,30 @@ export default function GoalsTab({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {([
-            ['all', 'All'],
-            ['in_progress', 'In progress'],
-            ['reached', 'Reached'],
-            ['unfunded', 'Unfunded'],
-          ] as const).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => setGoalStatus(k)}
-              className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-              style={
-                goalStatus === k
-                  ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
-                  : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-              }
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <div className="space-y-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              ['all', 'All'],
+              ['in_progress', 'In progress'],
+              ['reached', 'Reached'],
+              ['unfunded', 'Unfunded'],
+            ] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setGoalStatus(k)}
+                className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                style={
+                  goalStatus === k
+                    ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                    : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
           <input
             type="search"
             value={goalSearch}
@@ -398,19 +676,13 @@ export default function GoalsTab({
             placeholder="Search goals…"
             className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-48 sm:flex-none"
           />
-          <select
-            value={goalSort}
-            onChange={(e) => setGoalSort(e.target.value as typeof goalSort)}
-            aria-label="Sort goals"
-            className="rounded-full border px-2.5 py-1 text-xs font-medium"
-          >
-            <option value="date">Target date (soonest)</option>
-            <option value="progress">Progress % ↓</option>
-            <option value="current">Current value ↓</option>
-            <option value="target">Target amount ↓</option>
-            <option value="name">Name: A → Z</option>
-          </select>
         </div>
+        <SegmentedSelect
+          value={goalSort}
+          options={[...SORT_OPTIONS]}
+          onChange={(v) => setGoalSort(v as typeof goalSort)}
+          ariaLabel="Sort goals"
+        />
       </div>
 
       {filteredSortedStats.length === 0 ? (
@@ -418,214 +690,60 @@ export default function GoalsTab({
           No goals match your search or filter.
         </p>
       ) : (
-      <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        {filteredSortedStats.map((s) => {
-          const g = s.goal
-          const isEditing = editingId === g.id && draft
-          // 1-day change for this goal, from the holdings allocated to it.
-          let dayChange = 0
-          let dayChangeKnown = false
-          for (const h of holdings) {
-            const p = allocations[h.id]?.[g.id] ?? 0
-            const dc = dayChangeForHolding(h)
-            if (p > 0 && dc) {
-              dayChange += (dc.amount * p) / 100
-              dayChangeKnown = true
-            }
-          }
-          const sip = g.monthlySip ?? 0
-          const x = goalXirr(g, holdings, allocations)
-          const range = projectRange(s.current, sip, s.monthsLeft)
-          // Finish date uses the same 11% expected rate as the projection chart's
-          // "closes in" line — one source of truth, so the two can never disagree.
-          const monthsToFinish = monthsToReach(s.current, g.targetAmount, sip, 0.11)
-          const finish = monthsToFinish === 0 ? 'Already funded' : monthsToFinish === Infinity ? 'Never at this SIP' : fmtDate(finishDateISO(monthsToFinish) ?? '')
-          const targetDate = new Date(g.targetDate + 'T00:00:00')
-          const finishDate = monthsToFinish > 0 && Number.isFinite(monthsToFinish) ? new Date(finishDateISO(monthsToFinish) ?? '') : null
-          const ahead = finishDate ? finishDate < targetDate : false
-          const equityTarget = glideEquityPct(s.monthsLeft)
-
-          return (
-            <div key={g.id} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-              {isEditing && draft ? (
-                <GoalForm
-                  draft={draft}
-                  setDraft={setDraft}
-                  error={editError}
-                  onSave={saveEdit}
-                  onCancel={cancelForm}
-                  saveLabel="Save"
-                />
-              ) : (
-                <>
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <h3 className="text-base font-semibold text-slate-900">{g.name}</h3>
-                      <p className="text-xs text-slate-500">
-                        Target {inr(g.targetAmount)} · by {fmtDate(g.targetDate)}
-                        {s.monthsLeft > 0 ? ` · ${s.monthsLeft} months left` : ' · target date reached'}
-                      </p>
-                    </div>
-                    <span className="rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-bold text-slate-900">
-                      {pct(s.progressPct)} reached
+      <div className="lg:grid lg:grid-cols-5 lg:items-start lg:gap-4">
+        {/* Summary list — the only goal picker on this tab is the GoalSelector
+            chips rendered by App; there is no second <select> here. */}
+        <div className="space-y-3 lg:col-span-2">
+          {filteredSortedStats.map((s) => {
+            const g = s.goal
+            const open = expandedGoalId === g.id
+            return (
+              <div key={g.id} className="rounded-2xl border border-slate-200 bg-white px-4 py-2 shadow-sm">
+                <Collapsible
+                  open={open}
+                  onToggle={() => toggleGoal(g.id)}
+                  ariaLabel={`${g.name} — ${pct(s.progressPct)} reached`}
+                  summary={
+                    <span className="flex items-center gap-3">
+                      <span className="shrink-0">
+                        <ProgressRing pct={s.progressPct} size={56} label="" />
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-1.5 text-sm font-semibold text-slate-900">
+                          <span className="min-w-0 truncate">{g.name}</span>
+                          {g.safe === true && (
+                            <span className="shrink-0 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700">
+                              Safe
+                            </span>
+                          )}
+                        </span>
+                        <span className="mt-0.5 block truncate text-xs text-slate-500">
+                          Gap {inr(s.gap)} · SIP needed {s.gap > 0 ? inr(s.sipAt10) : '—'}/mo
+                        </span>
+                      </span>
                     </span>
-                  </div>
-                  <div className="mt-3">
-                    <ProgressBar value={s.progressPct} />
-                  </div>
-                  <dl className="mt-4 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
-                    <div><dt className="text-xs text-slate-500">Current value</dt><dd className="font-semibold">{inr(s.current)}</dd></div>
-                    <div><dt className="text-xs text-slate-500">Invested</dt><dd className="font-semibold">{inr(s.invested)}</dd></div>
-                    <div><dt className="text-xs text-slate-500">1-day change</dt><dd className={`font-semibold ${!dayChangeKnown ? 'text-slate-900' : dayChange >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{dayChangeKnown ? `${dayChange >= 0 ? '+' : ''}${inr(dayChange)}` : '— (needs NAV)'}</dd></div>
-                    <div><dt className="text-xs text-slate-500">Blended return</dt><dd className={`font-semibold ${s.gain >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{pct(s.gainPct)} ({s.gain >= 0 ? '+' : ''}{inr(s.gain)})</dd></div>
-                    <div><dt className="text-xs text-slate-500">Per-goal XIRR</dt><dd className="font-semibold">{x != null ? pct(x * 100, 2) : '— needs CAS'}</dd></div>
-                    <div><dt className="text-xs text-slate-500">Remaining gap</dt><dd className="font-semibold text-slate-900">{inr(s.gap)}</dd></div>
-                    <div><dt className="text-xs text-slate-500">SIP needed / mo*</dt><dd className="font-semibold">{s.gap > 0 ? inr(s.sipAt10) : '—'}</dd></div>
-                    <div><dt className="text-xs text-slate-500">Planned SIP / mo</dt><dd className="font-semibold">{sip > 0 ? inr(sip) : 'Not set'}</dd></div>
-                    <div>
-                      <dt className="text-xs text-slate-500">Projected finish</dt>
-                      <dd className={`font-semibold ${ahead ? 'text-emerald-600' : ''}`}>{finish}</dd>
-                      {ahead && <dd className="text-xs text-emerald-600">Ahead of target — finishes early at this SIP.</dd>}
-                    </div>
-                  </dl>
+                  }
+                >
+                  {/* Mobile detail — hidden at lg, where the right pane shows it. */}
+                  <div className="pt-2 lg:hidden">{renderGoalDetail(s, '-m')}</div>
+                </Collapsible>
+              </div>
+            )
+          })}
+        </div>
 
-                  <div className="mt-4 rounded-xl bg-slate-50 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Buckets feeding this goal
-                      </p>
-                      {onManageBuckets && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            haptics.tap()
-                            onManageBuckets()
-                          }}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                        >
-                          Manage buckets →
-                        </button>
-                      )}
-                    </div>
-                    {(() => {
-                      const goalBuckets = buckets.filter((b) => b.goalId === g.id)
-                      if (goalBuckets.length === 0) {
-                        return (
-                          <p className="mt-1 text-sm text-slate-500">
-                            No buckets feed this goal yet — create one on the Analysis tab and link
-                            it here, or add a fund and pick this goal.
-                          </p>
-                        )
-                      }
-                      return (
-                        <ul className="mt-2 space-y-2">
-                          {goalBuckets.map((b) => {
-                            const v = bucketValue(b, holdings)
-                            const target = b.targetAmount ?? g.targetAmount
-                            const prog = target > 0 ? (v.current / target) * 100 : 0
-                            return (
-                              <li key={b.id} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2">
-                                <p className="flex items-baseline justify-between gap-2 text-sm">
-                                  <span className="font-medium text-slate-800">{b.name}</span>
-                                  <span className="shrink-0 font-semibold text-slate-900">
-                                    {inr(v.current)} · {pct(prog)} of {inrShort(target)}
-                                  </span>
-                                </p>
-                                <p className="mt-0.5 text-[11px] text-slate-500">
-                                  {v.count} fund{v.count === 1 ? '' : 's'} · invested {inr(v.invested)}
-                                  {v.pendingInvested > 0 ? ` · ${inr(v.pendingInvested)} pending NAV` : ''}
-                                </p>
-                                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
-                                  <div
-                                    className="h-full rounded-full bg-indigo-600"
-                                    style={{ width: `${Math.min(100, Math.max(0, prog))}%` }}
-                                  />
-                                </div>
-                              </li>
-                            )
-                          })}
-                        </ul>
-                      )
-                    })()}
-                    {s.pendingInvested > 0 && (
-                      <p className="mt-2 text-xs text-amber-700">
-                        {inr(s.pendingInvested)} of this goal is pending NAV — not counted in the
-                        current value above until the NAV loads.
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="mt-4 rounded-xl bg-slate-50 p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                      Where it lands by {fmtDate(g.targetDate)} — at {sip > 0 ? `${inr(sip)}/mo SIP` : 'no SIP'}
-                    </p>
-                    <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
-                      <div><p className="text-xs text-slate-500">Conservative · 8%</p><p className="font-semibold">{inr(range.conservative)}</p></div>
-                      <div><p className="text-xs text-slate-500">Expected · 11%</p><p className="font-semibold text-slate-900">{inr(range.expected)}</p></div>
-                      <div><p className="text-xs text-slate-500">Optimistic · 14%</p><p className="font-semibold">{inr(range.optimistic)}</p></div>
-                    </div>
-                    {(() => {
-                      // Same shared inputs (and seed) as the Retirement tab, so the
-                      // median pot for one goal is identical in both views.
-                      const inputs = goalMonteCarloInputs(g, holdings, allocations, mcAssumptions)
-                      const mc = runGoalMonteCarlo({
-                        current: inputs.current,
-                        target: inputs.target,
-                        monthlySip: inputs.monthlySip,
-                        months: inputs.months,
-                        annualReturn: inputs.annualReturn,
-                        annualVol: inputs.annualVol,
-                      })
-                      const blended = { returnPct: inputs.returnPct, volPct: inputs.volPct }
-                      return (
-                        <div className="mt-3 border-t border-slate-200 pt-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <p className="text-xs font-semibold text-slate-800">
-                              Monte Carlo probability: <span className="text-slate-900">{pct(mc.probabilityPct, 0)}</span>
-                            </p>
-                            <span className="text-xs font-medium text-slate-600">{mc.plainWords}</span>
-                          </div>
-                          <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
-                            <div>
-                              <p className="text-slate-500">10th pct (bad luck)</p>
-                              <p className="font-semibold text-slate-900">{inrShort(mc.p10)}</p>
-                            </div>
-                            <div>
-                              <p className="text-slate-500">50th pct (median)</p>
-                              <p className="font-semibold text-slate-900">{inrShort(mc.p50)}</p>
-                            </div>
-                            <div>
-                              <p className="text-slate-500">90th pct (good luck)</p>
-                              <p className="font-semibold text-slate-900">{inrShort(mc.p90)}</p>
-                            </div>
-                          </div>
-                          <p className="mt-1.5 text-[11px] text-slate-500">
-                            Assumes {blended.returnPct.toFixed(1)}% return, {blended.volPct.toFixed(1)}% swings across 10,000 simulated paths.
-                          </p>
-                        </div>
-                      )
-                    })()}
-                    <p className="mt-2 text-xs text-slate-500">
-                      Glide path (de-risking): target equity {equityTarget}% with {s.monthsLeft} months left —
-                      equity falls to 30% in the final year and 10% at the target date. See the Analysis tab for
-                      drift vs this glide path.
-                    </p>
-                  </div>
-
-                  {g.note && <p className="mt-3 text-xs leading-relaxed text-slate-500">{g.note}</p>}
-                  <div className="mt-4 flex gap-2">
-                    <button onClick={() => startEdit(g)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
-                      Edit target
-                    </button>
-                    <button onClick={() => setConfirmDeleteId(g.id)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-sm font-medium text-rose-600 hover:bg-rose-50">
-                      Delete
-                    </button>
-                  </div>
-                </>
-              )}
+        {/* Desktop detail pane — the expanded goal's full detail, charts included. */}
+        <div className="hidden lg:col-span-3 lg:block">
+          {expandedStat ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+              {renderGoalDetail(expandedStat, '-d')}
             </div>
-          )
-        })}
+          ) : (
+            <p className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+              Pick a goal on the left to see its detail.
+            </p>
+          )}
+        </div>
       </div>
       )}
       <p className="text-xs leading-relaxed text-slate-500">
@@ -634,13 +752,6 @@ export default function GoalsTab({
         predictions. Progress % uses current value ÷ target amount. Per-goal XIRR is allocation-weighted
         from CAS transactions — it shows "— needs CAS" until a Detailed CAS is uploaded.
       </p>
-
-      {/* Per-goal visuals for the selected goal (picked with the chips above) */}
-      {(() => {
-        const sel = stats.find((s) => s.goal.id === selectedGoalId) ?? stats[0]
-        if (!sel) return null
-        return <GoalCharts goal={sel.goal} current={sel.current} />
-      })()}
 
       {confirmDeleteId && (
         <ConfirmSheet

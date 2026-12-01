@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Allocations, Goal, Holding } from '../lib/types'
 import { fmtDate, inr, inrShort } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
-import { classifyHolding, finishDateISO, monthsToReach } from '../lib/analysis'
+import { classifyHolding } from '../lib/analysis'
 import { useNavHistories } from '../lib/useNavHistory'
 import {
   CHART_COLORS,
@@ -10,7 +10,7 @@ import {
   portfolioValueSeries,
   toMs,
 } from '../lib/charts'
-import { DonutChart, GroupedBars, LineChart, ProgressRing } from './charts'
+import { DonutChart, GroupedBars, LineChart } from './charts'
 import { shortHoldingName } from '../lib/activity'
 import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
 import { milestones, streak, todayInsight } from '../lib/insights'
@@ -182,17 +182,22 @@ export default function PortfolioCharts({
 
   return (
     <div className="space-y-6">
-      {/* Portfolio value over time */}
+      {/* Portfolio value over time — hidden entirely until CAS data (units) exists;
+          then a slim banner, not a full empty card, while history is still missing. */}
+      {!hasUnits ? (
+        <p
+          className="rounded-xl border px-4 py-2.5 text-xs leading-relaxed"
+          style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-secondary)' }}
+        >
+          No chart yet — import your Detailed CAS so we can draw your portfolio&rsquo;s history from real
+          NAVs. We never draw made-up numbers.
+        </p>
+      ) : (
       <ChartCard
         title="Portfolio value over time"
         sub="Your actual value each day, from real NAVs × your units. The second line is what you put in (from your CAS transactions)."
       >
-        {!hasUnits ? (
-          <ChartEmpty>
-            No chart yet — import your Detailed CAS so we can draw your portfolio&rsquo;s history from real
-            NAVs. We never draw made-up numbers.
-          </ChartEmpty>
-        ) : loading ? (
+        {loading ? (
           <p className="text-sm text-slate-500">Loading NAV history…</p>
         ) : !hasHistory ? (
           <ChartEmpty>
@@ -253,6 +258,7 @@ export default function PortfolioCharts({
           </>
         )}
       </ChartCard>
+      )}
 
       {/* Asset allocation donut */}
       <ChartCard title="Where your money sits" sub="Tap a slice to highlight it. Switch between by fund, by goal, or by type (equity / debt / gold).">
@@ -315,34 +321,6 @@ export default function PortfolioCharts({
               <DonutChart segments={donutSegments} centreLabel="Total value" centreValue={inr(totalCurrent)} valueFmt={inr} />
             )}
           </>
-        )}
-      </ChartCard>
-
-      {/* Goal progress rings */}
-      <ChartCard title="Goal progress" sub="Each ring is one goal — how far along it is, what's left, and when it finishes at your current SIP.">
-        {goalStats.length === 0 ? (
-          <ChartEmpty>
-            No goals yet — create a goal and its progress ring will show up here.
-          </ChartEmpty>
-        ) : (
-          <div className="flex flex-wrap gap-x-6 gap-y-5">
-            {goalStats.map((s) => {
-              const finishMonths = s.gap <= 0 ? 0 : monthsToReach(s.current, s.goal.targetAmount, s.goal.monthlySip ?? 0)
-              const finish = s.gap <= 0 ? null : finishDateISO(finishMonths)
-              return (
-                <div key={s.goal.id} className="flex flex-col items-center">
-                  <ProgressRing
-                    pct={s.progressPct}
-                    label={s.goal.name}
-                    sub={`${inrShort(s.current)} of ${inrShort(s.goal.targetAmount)}`}
-                  />
-                  <p className="mt-1 max-w-[140px] text-center text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                    {s.gap <= 0 ? 'Goal reached.' : `${inrShort(s.gap)} to go${finish ? ` · finishes ~${fmtDate(finish)}` : ''}`}
-                  </p>
-                </div>
-              )
-            })}
-          </div>
         )}
       </ChartCard>
 

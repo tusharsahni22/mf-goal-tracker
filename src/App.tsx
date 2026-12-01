@@ -39,31 +39,41 @@ import CasTab, { parsedToHoldings } from './components/CasTab'
 import AnalysisTab from './components/AnalysisTab'
 import BackupTab from './components/BackupTab'
 import RetirementTab from './components/RetirementTab'
+import ExpensesTab from './components/ExpensesTab'
+import { useDismissedBanner } from './lib/useDismissedBanner'
 
-type Tab = 'dashboard' | 'goals' | 'holdings' | 'cas' | 'analysis' | 'retirement' | 'backup'
+type Tab = 'dashboard' | 'goals' | 'holdings' | 'cas' | 'analysis' | 'expenses' | 'retirement' | 'backup'
 
 const TABS: { id: Tab; label: string; short: string }[] = [
-  { id: 'dashboard', label: 'Dashboard', short: 'Home' },
+  { id: 'dashboard', label: 'Home', short: 'Home' },
   { id: 'goals', label: 'Goals', short: 'Goals' },
-  { id: 'holdings', label: 'Holdings', short: 'Holdings' },
+  { id: 'holdings', label: 'Funds', short: 'Funds' },
   { id: 'cas', label: 'Import CAS', short: 'Upload' },
   { id: 'analysis', label: 'Analysis', short: 'Analysis' },
+  { id: 'expenses', label: 'Expenses', short: 'Expenses' },
   { id: 'retirement', label: 'Retirement', short: 'Retire' },
-  { id: 'backup', label: 'Backup', short: 'Backup' },
+  { id: 'backup', label: 'Backup & Settings', short: 'Backup' },
 ]
 
-const MORE_TABS: Tab[] = ['holdings', 'retirement', 'backup']
-// 5-slot bottom nav (PDFTool): Home | Goals | Upload FAB (true centre) | Analysis | More.
-// Holdings lives in the More menu (and stays reachable from the Dashboard holdings card).
+// Mobile More panel: the tabs that are NOT in the bottom dock (Funds lives
+// here on mobile because the dock's centre slot is the Upload FAB).
+const MORE_TABS: Tab[] = ['holdings', 'expenses', 'retirement', 'backup']
+// Desktop top nav primaries + the tabs its More dropdown holds (Upload CAS is
+// a primary on mobile via the FAB, so it lives in the desktop More menu).
+const DESKTOP_TABS: Tab[] = ['dashboard', 'goals', 'holdings', 'analysis']
+const DESKTOP_MORE_TABS: Tab[] = ['cas', 'expenses', 'retirement', 'backup']
+// 5-slot bottom nav: Home | Goals | Upload FAB (true centre) | Analysis | More.
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis']
 
 type Theme = 'light' | 'dark'
 
 function loadTheme(): Theme {
+  // Default dark (approved Navy + Gold look); a stored preference always wins.
   try {
-    return localStorage.getItem('mf-goal-tracker-theme') === 'dark' ? 'dark' : 'light'
+    const stored = localStorage.getItem('mf-goal-tracker-theme')
+    return stored === 'light' ? 'light' : 'dark'
   } catch {
-    return 'light'
+    return 'dark'
   }
 }
 
@@ -73,6 +83,8 @@ export default function App() {
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreClosing, setMoreClosing] = useState(false)
+  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false)
+  const [navNoteDismissed, dismissNavNote] = useDismissedBanner('nav-note')
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
   const [focusHoldingId, setFocusHoldingId] = useState<string | null>(null)
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
@@ -146,6 +158,42 @@ export default function App() {
       // ignore
     }
   }, [mcAssumptions])
+  // Planner inputs lifted to App so the Expenses tab and the Retirement tab
+  // share one value (single source of truth). Persisted like DOB.
+  const [monthlyExpenseToday, setMonthlyExpenseToday] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('mf-goal-tracker-monthly-expense'))
+      return Number.isFinite(v) && v > 0 ? v : 50_000
+    } catch {
+      return 50_000
+    }
+  })
+  const [retireAge, setRetireAge] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('mf-goal-tracker-retire-age'))
+      return Number.isFinite(v) && v >= 30 && v <= 80 ? v : 50
+    } catch {
+      return 50
+    }
+  })
+  const [inflationPct, setInflationPct] = useState<number>(() => {
+    try {
+      const v = Number(localStorage.getItem('mf-goal-tracker-inflation-pct'))
+      return Number.isFinite(v) && v >= 0 && v <= 15 ? v : 6
+    } catch {
+      return 6
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('mf-goal-tracker-monthly-expense', String(monthlyExpenseToday))
+      localStorage.setItem('mf-goal-tracker-retire-age', String(retireAge))
+      localStorage.setItem('mf-goal-tracker-inflation-pct', String(inflationPct))
+    } catch {
+      // ignore
+    }
+  }, [monthlyExpenseToday, retireAge, inflationPct])
+
   // Issue 10c: date of birth (default 22/07/2000) — ages in the Retirement tab
   // are derived from it. Persisted; also stored on state for future use.
   const [dateOfBirth, setDateOfBirth] = useState<string>(() => {
@@ -648,10 +696,10 @@ export default function App() {
   }
 
   const moreIcon = (t: Tab): string =>
-    t === 'holdings' ? '▤' : t === 'retirement' ? '◐' : '⤓'
+    t === 'holdings' ? '▤' : t === 'expenses' ? '₹' : t === 'retirement' ? '◐' : '⤓'
 
   const navIcon = (t: Tab): string =>
-    t === 'dashboard' ? '⌂' : t === 'goals' ? '◎' : t === 'holdings' ? '▤' : t === 'cas' ? '+' : t === 'analysis' ? '▦' : '⋯'
+    t === 'dashboard' ? '⌂' : t === 'goals' ? '◎' : t === 'holdings' ? '▤' : t === 'cas' ? '+' : t === 'analysis' ? '▦' : t === 'expenses' ? '₹' : '⋯'
 
   return (
     <div className="w-full px-4 pb-[calc(108px+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-10 xl:px-12 md:pb-16">
@@ -661,12 +709,12 @@ export default function App() {
       <header className="glass-bar sticky top-0 z-30 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
         <div className="flex w-full items-center justify-between gap-2">
           <button onClick={() => goTab('dashboard')} className="flex min-w-0 shrink-0 items-center gap-2.5 text-left" aria-label="Goal Tracker — home">
-            <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: '#d52b1e', boxShadow: 'var(--shadow-glow)' }}>
+            <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: 'var(--gradient-brand)', boxShadow: 'var(--shadow-glow)' }}>
               GT
             </span>
             <span className="shrink-0 leading-tight sm:hidden">
               <span className="block whitespace-nowrap text-sm font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                {TABS.find((t) => t.id === tab)?.label ?? 'Dashboard'}
+                {TABS.find((t) => t.id === tab)?.label ?? 'Home'}
               </span>
               <span className="flex items-center gap-1 whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
                 {user ? (
@@ -964,44 +1012,67 @@ export default function App() {
       </header>
 
       <div className="pt-4 pb-2 md:py-5">
-        <div className="hidden md:block">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div className="min-w-0">
-              <h1 className="text-xl font-bold tracking-tight sm:text-2xl" style={{ color: 'var(--text)' }}>
-                Your money, mapped to your <span className="gradient-text">goals</span>
-              </h1>
-              <p className="mt-1 max-w-2xl text-sm" style={{ color: 'var(--muted)' }}>
-                {user
-                  ? `Signed in as ${user.email ?? user.displayName} — goals, CAS snapshots, and older assets sync to MongoDB. CAS PDFs are parsed locally in your browser.`
-                  : 'Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or use locally in this browser.'}
-              </p>
-            </div>
-            <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
-              <button
-                onClick={handleRefreshNav}
-                disabled={refreshing}
-                className="btn-primary w-full sm:w-auto"
-              >
-                <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
-                {refreshing ? ' Refreshing NAV…' : ' Refresh NAV'}
-              </button>
-              <p className="text-xs" style={{ color: 'var(--muted)' }}>
-                {state.lastNavRefresh
-                  ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
-                  : 'NAV refresh pending…'}
-                {dayChange != null && (
-                  <span className="ml-2 font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-                    1-day: {dayChange >= 0 ? '+' : ''}{inr(dayChange)}
-                  </span>
-                )}
-              </p>
-            </div>
+        {/* Desktop: Refresh NAV row only — the hero card and sign-in paragraph
+            were removed (redesign): the header already shows sign-in status,
+            and the sign-in pitch is one small "Why sign in?" link below. */}
+        <div className="hidden md:flex md:flex-wrap md:items-start md:justify-end md:gap-3">
+          <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
+            <button
+              onClick={handleRefreshNav}
+              disabled={refreshing}
+              className="btn-primary w-full sm:w-auto"
+            >
+              <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
+              {refreshing ? ' Refreshing NAV…' : ' Refresh NAV'}
+            </button>
+            <p className="text-xs" style={{ color: 'var(--muted)' }}>
+              {state.lastNavRefresh
+                ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
+                : 'NAV refresh pending…'}
+              {dayChange != null && (
+                <span className="ml-2 font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+                  1-day: {dayChange >= 0 ? '+' : ''}{inr(dayChange)}
+                </span>
+              )}
+            </p>
           </div>
-          <p className="mt-3 rounded-2xl border px-4 py-2.5 text-xs leading-relaxed" style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--muted)' }}>
-            MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live. NAV data
-            is AMFI's own, via mfapi.in. This is a tracking tool, not investment advice.
-          </p>
         </div>
+        {!user && (
+          <div className="mt-1">
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap()
+                setAuthModalOpen(true)
+              }}
+              className="text-xs font-semibold underline underline-offset-2"
+              style={{ color: 'var(--primary)' }}
+              title="Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or keep using it locally in this browser."
+            >
+              Why sign in?
+            </button>
+          </div>
+        )}
+        {!navNoteDismissed && (
+          <div
+            className="mt-3 flex items-start justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs leading-relaxed"
+            style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--muted)' }}
+          >
+            <span>
+              MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live. NAV data
+              is AMFI's own, via mfapi.in. This is a tracking tool, not investment advice.
+            </span>
+            <button
+              type="button"
+              onClick={dismissNavNote}
+              aria-label="Dismiss this note"
+              className="shrink-0 rounded-full px-2 py-1 text-xs font-bold"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              ✕
+            </button>
+          </div>
+        )}
         {notice && (
           <div
             className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm md:mb-0 md:mt-3"
@@ -1028,22 +1099,74 @@ export default function App() {
         )}
       </div>
 
-      {/* Desktop top nav */}
+      {/* Desktop top nav — 4 primaries + More (same 4 + More system as mobile). */}
       <nav className="mb-6 hidden gap-1 overflow-x-auto rounded-2xl border p-1 md:flex" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-        {TABS.map((t) => (
+        {DESKTOP_TABS.map((t) => {
+          const meta = TABS.find((x) => x.id === t)!
+          return (
+            <button
+              key={t}
+              onClick={() => goTab(t)}
+              className="flex-1 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
+              style={
+                tab === t
+                  ? { background: 'var(--primary)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
+                  : { color: 'var(--muted)' }
+              }
+            >
+              {meta.label}
+            </button>
+          )
+        })}
+        <div className="relative flex-1">
           <button
-            key={t.id}
-            onClick={() => goTab(t.id)}
-            className="flex-1 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
+            onClick={() => setDesktopMoreOpen((v) => !v)}
+            aria-expanded={desktopMoreOpen}
+            className="w-full whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
             style={
-              tab === t.id
+              DESKTOP_MORE_TABS.includes(tab)
                 ? { background: 'var(--primary)', color: '#fff', boxShadow: 'var(--shadow-glow)' }
                 : { color: 'var(--muted)' }
             }
           >
-            {t.label}
+            More ▾
           </button>
-        ))}
+          {desktopMoreOpen && (
+            <>
+              <button
+                className="fixed inset-0 z-40 cursor-default"
+                aria-label="Close more menu"
+                onClick={() => setDesktopMoreOpen(false)}
+              />
+              <div
+                className="absolute right-0 z-50 mt-2 w-56 rounded-2xl border p-1.5 shadow-xl"
+                style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
+              >
+                {DESKTOP_MORE_TABS.map((t) => {
+                  const meta = TABS.find((x) => x.id === t)!
+                  return (
+                    <button
+                      key={t}
+                      onClick={() => {
+                        setDesktopMoreOpen(false)
+                        goTab(t)
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium"
+                      style={
+                        tab === t
+                          ? { background: 'var(--accent-soft)', color: 'var(--primary)' }
+                          : { color: 'var(--text)' }
+                      }
+                    >
+                      <span aria-hidden>{navIcon(t)}</span>
+                      {meta.label}
+                    </button>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </div>
       </nav>
 
       <main>
@@ -1063,6 +1186,8 @@ export default function App() {
               lastNavRefresh={state.lastNavRefresh}
               navFailedFunds={state.navFailedFunds}
               onImportCas={() => goTab('cas', 'primary')}
+              onGoGoals={() => goTab('goals', 'primary')}
+              onGoFunds={() => goTab('holdings', 'primary')}
               onAddFund={() => {
                 setHoldingsForceAdd(true)
                 goTab('holdings', 'primary')
@@ -1070,39 +1195,6 @@ export default function App() {
               onCreateGoal={() => goTab('goals', 'primary')}
               onRefreshNav={handleRefreshNav}
               refreshing={refreshing}
-              mobileIntro={
-                <div className="space-y-3 rounded-2xl border p-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--muted)' }}>
-                    <span>
-                      {state.lastNavRefresh
-                        ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
-                        : 'NAV refresh pending…'}
-                    </span>
-                    {dayChange != null && (
-                      <span className="font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-                        1-day: {dayChange >= 0 ? '+' : ''}{inr(dayChange)}
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--primary)' }}>
-                      Goal Tracker · Mutual Funds
-                    </p>
-                    <h1 className="mt-1 text-lg font-bold tracking-tight" style={{ color: 'var(--text)' }}>
-                      Your money, mapped to your <span className="gradient-text">goals</span>
-                    </h1>
-                    <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-                      {user
-                        ? `Signed in as ${user.email ?? user.displayName} — goals, CAS snapshots, and older assets sync to MongoDB. CAS PDFs are parsed locally in your browser.`
-                        : 'Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or use locally in this browser.'}
-                    </p>
-                  </div>
-                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
-                    MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live. NAV data
-                    is AMFI's own, via mfapi.in. This is a tracking tool, not investment advice.
-                  </p>
-                </div>
-              }
             />
           </>
         )}
@@ -1147,6 +1239,7 @@ export default function App() {
             onAddHolding={handleAddHolding}
             onRefreshHoldingNav={refreshHoldingNav}
             onManageBuckets={() => goTab('analysis')}
+            onImportCas={() => goTab('cas', 'primary')}
             forceAdd={holdingsForceAdd}
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
             focusHoldingId={focusHoldingId}
@@ -1191,6 +1284,17 @@ export default function App() {
             buckets={state.buckets ?? []}
             onUpdateBuckets={setBuckets}
             redeemHoldingId={redeemHoldingId}
+            onImportCas={() => goTab('cas', 'primary')}
+          />
+        )}
+        {tab === 'expenses' && (
+          <ExpensesTab
+            monthlyExpenseToday={monthlyExpenseToday}
+            onUpdateMonthlyExpense={setMonthlyExpenseToday}
+            retireAge={retireAge}
+            inflationPct={inflationPct}
+            dateOfBirth={dateOfBirth}
+            onGoRetirement={() => goTab('retirement', 'primary')}
           />
         )}
         {tab === 'retirement' && (
@@ -1205,6 +1309,12 @@ export default function App() {
               setDateOfBirth(dob)
               update({ dateOfBirth: dob })
             }}
+            monthlyExpenseToday={monthlyExpenseToday}
+            onUpdateMonthlyExpense={setMonthlyExpenseToday}
+            retireAge={retireAge}
+            onUpdateRetireAge={setRetireAge}
+            inflationPct={inflationPct}
+            onUpdateInflationPct={setInflationPct}
             onUpdateGoals={setGoals}
           />
         )}
@@ -1212,6 +1322,8 @@ export default function App() {
           <BackupTab
             state={state}
             user={user}
+            theme={theme}
+            onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             onImport={(s) => {
               update({ ...s })
               setNotice('Backup imported.')

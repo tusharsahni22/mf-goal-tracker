@@ -23,9 +23,13 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
 export default function GoalCharts({
   goal,
   current,
+  idPrefix = '',
 }: {
   goal: Goal
   current: number
+  /** Suffix for element ids — GoalsTab mounts one GoalCharts per responsive
+      home (mobile accordion / desktop pane), so ids must stay unique. */
+  idPrefix?: string
 }) {
   const sip = goal.monthlySip ?? 0
   const gap = Math.max(0, goal.targetAmount - current)
@@ -92,7 +96,7 @@ export default function GoalCharts({
         <LineChart
           height={200}
           yFmt={(n) => `${Math.round(n)}%`}
-          xFmt={(y) => (y === 0 ? 'Target date' : `${y.toFixed(1)}y left`)}
+          xFmt={(y) => (y === 0 ? 'Target' : `${y}y`)}
           series={[
             { label: 'Equity', color: 'var(--primary)', points: equityLine },
             { label: 'Liquid / safe', color: '#22c55e', points: liquidLine },
@@ -113,11 +117,11 @@ export default function GoalCharts({
           <p className="text-sm text-slate-500">Goal already reached — no extra SIP needed.</p>
         ) : (
           <>
-            <label className="block text-sm font-semibold text-slate-900" htmlFor="extra-sip">
+            <label className="block text-sm font-semibold text-slate-900" htmlFor={`extra-sip${idPrefix}`}>
               Extra SIP: {inr(extraSip)}/month
             </label>
             <input
-              id="extra-sip"
+              id={`extra-sip${idPrefix}`}
               type="range"
               min={0}
               max={20000}
@@ -137,18 +141,22 @@ export default function GoalCharts({
                   <div className="animate-bar h-full rounded-full" style={{ width: '100%', background: '#9ca3af' }} />
                 </div>
               </div>
-              <div>
-                <p className="flex justify-between text-sm text-slate-500">
-                  <span>At {inr(sip + extraSip)}/month</span>
-                  <span style={{ color: 'var(--text-primary)' }}>{finishDateISO(newFinishMonths) ? fmtDate(finishDateISO(newFinishMonths) as string) : '—'} ({newFinishMonths} months)</span>
-                </p>
-                <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                  <div
-                    className="animate-bar h-full rounded-full"
-                    style={{ width: `${baseFinishMonths > 0 ? Math.max(4, (newFinishMonths / baseFinishMonths) * 100) : 100}%`, background: 'var(--gradient-brand)' }}
-                  />
+              {/* Comparison row only when extra SIP is actually added — at
+                  ₹0 extra it is identical to the base row above. */}
+              {extraSip > 0 && (
+                <div>
+                  <p className="flex justify-between text-sm text-slate-500">
+                    <span>At {inr(sip + extraSip)}/month</span>
+                    <span style={{ color: 'var(--text-primary)' }}>{finishDateISO(newFinishMonths) ? fmtDate(finishDateISO(newFinishMonths) as string) : '—'} ({newFinishMonths} months)</span>
+                  </p>
+                  <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                    <div
+                      className="animate-bar h-full rounded-full"
+                      style={{ width: `${baseFinishMonths > 0 ? Math.max(4, (newFinishMonths / baseFinishMonths) * 100) : 100}%`, background: 'var(--gradient-brand)' }}
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
             <p className="mt-3 text-sm leading-relaxed text-slate-700">
               {extraSip === 0 ? (

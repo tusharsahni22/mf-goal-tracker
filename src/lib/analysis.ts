@@ -1,5 +1,5 @@
 import type { Holding, Tx } from './types'
-import { localDateString, monthsUntil } from './format'
+import { localDateString, monthsUntil, pct } from './format'
 
 /** True when a holding's current value is still unknown (NAV pending) — its stored currentValue is only the invested placeholder. */
 export function isValuePending(h: Holding): boolean {
@@ -90,6 +90,57 @@ export function glideEquityPct(monthsLeft: number): number {
   if (monthsLeft < 36) return 50
   if (monthsLeft <= 60) return 65
   return 80
+}
+
+export type RebalanceAction = 'no-holdings' | 'on-track' | 'equity-to-safe' | 'safe-to-equity'
+
+export interface RebalanceRecommendation {
+  /** Effective target equity % — 0 for safe goals, else the glide path. */
+  targetEquityPct: number
+  currentEquityPct: number
+  drift: number
+  /** ₹ to move to reach the target (0 when on track / no holdings). */
+  moveAmount: number
+  action: RebalanceAction
+}
+
+/**
+ * Pure rebalance recommendation for one goal. Safe goals target 0% equity,
+ * so their drift can never be negative and they are never told to move money
+ * from safe to equity — a drift only ever moves equity back to safe.
+ * Drift under 5pts is "on track" (avoids churn on small moves).
+ */
+export function rebalanceRecommendation(opts: {
+  currentEquityPct: number
+  monthsLeft: number
+  current: number
+  safe?: boolean
+}): RebalanceRecommendation {
+  const targetEquityPct = opts.safe ? 0 : glideEquityPct(opts.monthsLeft)
+  const drift = opts.currentEquityPct - targetEquityPct
+  const moveAmount = (Math.abs(drift) / 100) * opts.current
+  if (opts.current === 0) {
+    return { targetEquityPct, currentEquityPct: opts.currentEquityPct, drift, moveAmount: 0, action: 'no-holdings' }
+  }
+  if (Math.abs(drift) < 5) {
+    return { targetEquityPct, currentEquityPct: opts.currentEquityPct, drift, moveAmount: 0, action: 'on-track' }
+  }
+  return {
+    targetEquityPct,
+    currentEquityPct: opts.currentEquityPct,
+    drift,
+    moveAmount,
+    action: drift > 0 ? 'equity-to-safe' : 'safe-to-equity',
+  }
+}
+
+/**
+ * Survival % label — the Retirement verdict badge AND the survival stat must
+ * show the same figure (1 decimal). 0.3% rounded to 0 decimals reads as "0%",
+ * contradicting the "0.3%" stat (Dec 2026 bug) — always use this helper.
+ */
+export function survivalPctLabel(survivalPct: number): string {
+  return pct(survivalPct, 1)
 }
 
 // ---------------------------------------------------------------------------
