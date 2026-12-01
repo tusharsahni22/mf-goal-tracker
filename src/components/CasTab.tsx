@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { Holding, ParsedCas } from '../lib/types'
 import { parseCasPdf } from '../lib/cas'
-import { fmtDate, inr, pct, uid } from '../lib/format'
+import { fmtDate, inr, pct, uid, localDateString} from '../lib/format'
 import { xirr } from '../lib/xirr'
 import { haptics } from '../lib/haptics'
 import {
@@ -120,7 +120,7 @@ export default function CasTab({
         amc: f.amc,
         schemes: f.schemes.length,
         value,
-        x: txns.length > 0 ? xirr(txns, value, new Date().toISOString().slice(0, 10)) : null,
+        x: txns.length > 0 ? xirr(txns, value, localDateString()) : null,
       }
     })
   }, [parsed])
@@ -498,7 +498,7 @@ export function parsedToHoldings(parsed: ParsedCas): Holding[] {
     units: p.units,
     invested: p.invested ?? p.currentValue ?? 0,
     currentValue: p.currentValue ?? p.invested ?? 0,
-    snapshotDate: new Date().toISOString().slice(0, 10),
+    snapshotDate: localDateString(),
     source: 'cas' as const,
     nav: p.nav ?? null,
     navDate: p.navDate ?? null,

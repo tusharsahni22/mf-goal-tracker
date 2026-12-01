@@ -1,0 +1,76 @@
+import { useEffect, useRef } from 'react'
+
+/**
+ * In-app confirm sheet — replaces native window.confirm() everywhere.
+ * Native confirms are auto-dismissed by automated/headless browsers (so the
+ * "Load demo data" button looked dead) and suppressed by some webviews, so
+ * destructive actions must ask in-app. Backdrop tap or Escape cancels.
+ */
+export default function ConfirmSheet({
+  open,
+  title,
+  body,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  danger = false,
+  onConfirm,
+  onCancel,
+}: {
+  open: boolean
+  title: string
+  body: string
+  confirmLabel?: string
+  cancelLabel?: string
+  danger?: boolean
+  onConfirm: () => void
+  onCancel: () => void
+}) {
+  const cancelRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    cancelRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onCancel()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open, onCancel])
+
+  if (!open) return null
+  return (
+    <div className="fixed inset-0 z-50" role="alertdialog" aria-modal="true" aria-label={title}>
+      <button
+        className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
+        aria-label="Cancel"
+        onClick={onCancel}
+      />
+      <div
+        className="absolute inset-x-4 bottom-24 mx-auto max-w-md rounded-3xl border p-5 shadow-xl"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+      >
+        <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>{title}</h3>
+        <p className="mt-1.5 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{body}</p>
+        <div className="mt-4 flex justify-end gap-2">
+          <button
+            ref={cancelRef}
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border px-4 py-2 text-sm font-semibold"
+            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+          >
+            {cancelLabel}
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="rounded-lg px-4 py-2 text-sm font-semibold text-white"
+            style={{ background: danger ? 'var(--gradient-brand)' : 'var(--primary)' }}
+          >
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

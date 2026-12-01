@@ -29,8 +29,13 @@ function niceTicks(min: number, max: number, count = 4): number[] {
   const nice = [1, 2, 2.5, 5, 10].find((m) => span / (step * m) <= count) ?? 10
   const s = step * nice
   const ticks: number[] = []
-  for (let v = Math.ceil(min / s) * s; v <= max + 1e-9; v += s) ticks.push(v)
-  return ticks.length > 0 ? ticks : [min, max]
+  for (let v = Math.ceil(min / s) * s; v <= max + 1e-9; v += s) {
+    // Round to the step's precision so float error (34.666666666666664)
+    // never reaches a label, and normalise -0 to 0.
+    const rounded = Math.round((Math.round(v / s) * s) * 1e10) / 1e10
+    ticks.push(rounded === 0 ? 0 : rounded)
+  }
+  return ticks.length > 0 ? ticks : [min === 0 ? 0 : min, max === 0 ? 0 : max]
 }
 
 export interface ChartSeries {
@@ -92,7 +97,14 @@ export function LineChart({
   const X = (x: number) => padL + ((x - xMin) / Math.max(1, xMax - xMin)) * (w - padL - padR)
   const Y = (y: number) => padT + (1 - (y - yMin) / (yMax - yMin)) * (height - padT - padB)
   const ticks = niceTicks(yMin, yMax)
-  const xTicks = [0, 1, 2, 3].map((i) => xMin + ((xMax - xMin) * i) / 3)
+  // X-axis ticks: round to whole numbers when the domain is integer-valued
+  // (months, years, timestamps) so labels never read "+34.666666666666664m".
+  // nz() normalises -0 to 0 for float domains.
+  const xTicks = [0, 1, 2, 3].map((i) => {
+    const v = xMin + ((xMax - xMin) * i) / 3
+    if (Number.isInteger(xMin) && Number.isInteger(xMax)) return Math.round(v)
+    return v === 0 ? 0 : v
+  })
 
   const selectAtClientX = (svg: SVGSVGElement, clientX: number) => {
     const rect = svg.getBoundingClientRect()

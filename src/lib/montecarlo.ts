@@ -1,4 +1,59 @@
-import { inrShort } from './format'
+import { inrShort, monthsUntil } from './format'
+import type { Allocations, Goal, Holding } from './types'
+import { classifyHolding } from './analysis'
+
+/**
+ * ONE seed for every Monte Carlo view of the same goal. The Goals tab and the
+ * Retirement tab ran with different seeds (20261130 vs 20261131), so the same
+ * Retirement goal showed a ₹3.87 Cr median on one tab and ₹3.85 Cr on the
+ * other (Dec 2026 bug). With the same seed AND the same inputs, the
+ * accumulation phase is bit-identical in both simulations.
+ */
+export const GOAL_MC_SEED = 20261130
+
+/**
+ * The shared Monte Carlo inputs for one goal — used by BOTH the Goals tab
+ * (runGoalMonteCarlo) and the Retirement tab (runRetirementMonteCarlo), so
+ * the two views can never disagree about the same goal. The assumptions must
+ * come from the same (lifted, shared) state in the app, not per-tab copies.
+ */
+export function goalMonteCarloInputs(
+  goal: Goal,
+  holdings: Holding[],
+  allocations: Allocations,
+  assumptions: MonteCarloAssumptions = DEFAULT_MC_ASSUMPTIONS,
+): {
+  current: number
+  target: number
+  monthlySip: number
+  months: number
+  annualReturn: number
+  annualVol: number
+  returnPct: number
+  volPct: number
+} {
+  let current = 0
+  const weights = { equity: 0, debt: 0, gold: 0 }
+  for (const h of holdings) {
+    const p = allocations[h.id]?.[goal.id] ?? 0
+    if (p <= 0) continue
+    const v = (h.currentValue * p) / 100
+    current += v
+    weights[classifyHolding(h)] += v
+  }
+  const blended = blendAssumptions(weights, assumptions)
+  const months = monthsUntil(goal.targetDate)
+  return {
+    current,
+    target: goal.targetAmount,
+    monthlySip: goal.monthlySip ?? 0,
+    months,
+    annualReturn: blended.annualReturn,
+    annualVol: blended.annualVol,
+    returnPct: blended.returnPct,
+    volPct: blended.volPct,
+  }
+}
 
 export interface AssetClassAssumption {
   /** Annual expected return in % (e.g. 11 for 11%). */
@@ -94,7 +149,7 @@ export function runGoalMonteCarlo({
   annualReturn,
   annualVol,
   paths = 10_000,
-  seed = 20261130,
+  seed = GOAL_MC_SEED,
 }: {
   current: number
   target: number
@@ -224,7 +279,7 @@ export function runRetirementMonteCarlo({
   annualVol,
   retirementAge,
   paths = 10_000,
-  seed = 20261131,
+  seed = GOAL_MC_SEED,
 }: {
   current: number
   monthlySip: number
@@ -247,6 +302,13 @@ export function runRetirementMonteCarlo({
   const atEnd = new Float64Array(paths)
   const shortfallAges: number[] = []
   const rand = mulberry32(seed)
+  // The withdrawal phase draws from a SEPARATE stream: if it shared `rand`,
+  // each path's withdrawal draws would shift the next path's accumulation
+  // sequence, and p50AtRetirement would drift from the Goals tab's p50 for
+  // the same goal (Dec 2026 bug: ₹3.87 Cr vs ₹3.85 Cr). With its own stream,
+  // the accumulation phase here consumes exactly the same draws as
+  // runGoalMonteCarlo, so the medians are bit-identical.
+  const randWithdraw = mulberry32((seed ^ 0x9e3779b9) >>> 0)
   let survived = 0
 
   for (let p = 0; p < paths; p++) {
@@ -270,7 +332,7 @@ export function runRetirementMonteCarlo({
         break
       }
       const factor =
-        sigmaMonthly === 0 ? 1 + rMonthly : Math.exp(drift + sigmaMonthly * nextNormal(rand))
+        sigmaMonthly === 0 ? 1 + rMonthly : Math.exp(drift + sigmaMonthly * nextNormal(randWithdraw))
       c = c * factor
       w = w * (1 + infMonthly)
     }

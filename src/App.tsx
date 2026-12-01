@@ -6,8 +6,15 @@ import { emptyState, seedAllocations, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
 import { xirr } from './lib/xirr'
 import { classifyHolding, dayChangeForHolding } from './lib/analysis'
-import { fmtDate, inr } from './lib/format'
+import { fmtDate, inr, localDateString } from './lib/format'
 import { computeGoalStats } from './lib/goals'
+import {
+  addHoldingToGoalBucket,
+  allocationsFromBuckets,
+  bucketsFromAllocations,
+  remapBucketHoldingIds,
+} from './lib/buckets'
+import { DEFAULT_MC_ASSUMPTIONS, type MonteCarloAssumptions } from './lib/montecarlo'
 import { allocationMoveEvents } from './lib/activity'
 import { computeHeaderDayChange, signedInr, signedPct } from './lib/dayChange'
 import { haptics } from './lib/haptics'
@@ -116,6 +123,44 @@ export default function App() {
       return null
     }
   })
+  // Issue 9: Monte Carlo assumptions are lifted to App and shared by the Goals
+  // tab and the Retirement tab — one state, one seed, identical medians.
+  // Persisted so a tweak in either view survives a reload.
+  const [mcAssumptions, setMcAssumptions] = useState<MonteCarloAssumptions>(() => {
+    try {
+      const raw = localStorage.getItem('mf-goal-tracker-mc-assumptions')
+      if (raw) {
+        const parsed = JSON.parse(raw) as MonteCarloAssumptions
+        if (parsed?.equity && parsed?.debt && parsed?.gold) return parsed
+      }
+    } catch {
+      // fall through to defaults
+    }
+    return DEFAULT_MC_ASSUMPTIONS
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('mf-goal-tracker-mc-assumptions', JSON.stringify(mcAssumptions))
+    } catch {
+      // ignore
+    }
+  }, [mcAssumptions])
+  // Issue 10c: date of birth (default 22/07/2000) — ages in the Retirement tab
+  // are derived from it. Persisted; also stored on state for future use.
+  const [dateOfBirth, setDateOfBirth] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mf-goal-tracker-dob') || state.dateOfBirth || '2000-07-22'
+    } catch {
+      return state.dateOfBirth || '2000-07-22'
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('mf-goal-tracker-dob', dateOfBirth)
+    } catch {
+      // ignore
+    }
+  }, [dateOfBirth])
 
   useEffect(() => {
     saveState(state)
@@ -231,27 +276,10 @@ export default function App() {
     prevStateRef.current = state
   }
 
-  /** Allocation changes also log a plain-language goal event for the Activity feed. */
-  const handleUpdateAllocations = (next: Allocations) => {
-    const events = allocationMoveEvents(state.allocations, next, state.holdings, state.goals)
-    if (events.length > 0) {
-      snapshot()
-      showNotice(`Done — ${events[0].text}.`, true)
-    }
-    update({
-      allocations: next,
-      goalEvents: events.length > 0 ? [...events, ...(state.goalEvents ?? [])].slice(0, 20) : state.goalEvents,
-    })
-  }
-
   // Local (device-timezone) YYYY-MM-DD — the UTC slice of an ISO timestamp is
   // yesterday in IST evenings, so never use toISOString().slice(0, 10) for dates
   // the user reads (30 Nov 2026 bug: empty app showed "Last NAV refresh: 29 Nov").
-  const localToday = () => {
-    const d = new Date()
-    const p = (n: number) => String(n).padStart(2, '0')
-    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
-  }
+  const localToday = () => localDateString()
   // Format an ISO timestamp as a date in the DEVICE's timezone, not UTC.
   const fmtLocalDate = (iso: string) => {
     const d = new Date(iso)
@@ -287,7 +315,12 @@ export default function App() {
         try {
           const r = await fetchLatestNav(code)
           const currentValue = h.units != null ? h.units * r.nav : h.currentValue
-          return { ...h, schemeCode: code, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue }
+          // A successful refresh clears the pending flag too — otherwise a
+          // holding revalued by the bulk refresh would stay "pending" (and
+          // excluded from totals) even though it now has a fresh NAV. Only
+          // when units exist: without units the value still cannot be
+          // computed from the NAV, so it stays pending.
+          return { ...h, schemeCode: code, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue, valuePending: h.units != null ? false : h.valuePending }
         } catch (e) {
           failedFunds.push(h.name.split(' — ')[0])
           // Safari reports a dropped download as a bare "Load failed" — say
@@ -374,7 +407,7 @@ export default function App() {
     const txns = state.holdings.flatMap((h) => h.transactions ?? [])
     if (txns.length === 0) return null
     const total = state.holdings.reduce((s, h) => s + h.currentValue, 0)
-    return xirr(txns, total, new Date().toISOString().slice(0, 10))
+    return xirr(txns, total, localDateString())
   }, [state.holdings])
 
   const dayChange = useMemo(() => {
@@ -427,30 +460,36 @@ export default function App() {
       })
       holdings = [...updated, ...fresh]
     }
-    // Default allocations for any holding without one: equity → Retirement, debt → Emergency, gold → Gold Reserve.
-    const allocations = { ...state.allocations }
-    for (const h of holdings) {
-      if (!allocations[h.id]) {
-        const row: Record<string, number> = {}
-        for (const g of state.goals) row[g.id] = 0
+    // Buckets are the single routing layer: CAS-imported funds reach goals
+    // through buckets, and allocations are derived from them.
+    let buckets = state.buckets ?? []
+    if (mode === 'replace') {
+      // Fresh start: rebuild buckets from the seed allocations.
+      const rebuilt = seedAllocations(holdings, state.goals)
+      buckets = bucketsFromAllocations(rebuilt, holdings, state.goals)
+    } else {
+      // Merge: existing holdings keep their buckets; fresh holdings get the
+      // default routing (equity → Retirement, debt → Emergency, gold → Gold Reserve).
+      for (const h of holdings) {
+        if (state.holdings.some((x) => x.id === h.id)) continue
         const cls = classifyHolding(h)
-        if (cls === 'equity') row['goal-retirement'] = 100
-        if (cls === 'debt') row['goal-emergency'] = 100
-        if (cls === 'gold') row['goal-gold'] = 100
-        allocations[h.id] = row
+        const goalId =
+          cls === 'equity' ? 'goal-retirement' : cls === 'debt' ? 'goal-emergency' : cls === 'gold' ? 'goal-gold' : null
+        const goal = state.goals.find((g) => g.id === goalId)
+        if (goal) buckets = addHoldingToGoalBucket(buckets, h.id, goal.id, 100, state.goals)
       }
     }
+    const allocations = allocationsFromBuckets(buckets, holdings, state.goals)
     snapshot()
     if (mode === 'replace') {
-      const rebuilt = seedAllocations(holdings, state.goals)
       try {
         localStorage.removeItem('mf-goal-tracker-pre-combine')
       } catch {
         // ignore
       }
-      update({ holdings, allocations: rebuilt, preCombine: null })
+      update({ holdings, allocations, buckets, preCombine: null })
     } else {
-      update({ holdings, allocations })
+      update({ holdings, allocations, buckets })
     }
     showNotice(
       mode === 'replace'
@@ -465,7 +504,7 @@ export default function App() {
         previousHoldings: state.holdings,
         folios: parsed.folios,
         mode,
-        statementDate: new Date().toISOString().slice(0, 10),
+        statementDate: localDateString(),
       })
         .then(() => setCasRefreshKey((k) => k + 1))
         .catch(() => {
@@ -479,13 +518,18 @@ export default function App() {
   }
 
   const setGoals = (goals: Goal[]) => {
+    // At most one goal may be the retirement goal: the first flagged one wins.
+    const firstRetirement = goals.find((g) => g.isRetirement)
+    if (firstRetirement) {
+      goals = goals.map((g) => (g === firstRetirement ? g : { ...g, isRetirement: undefined }))
+    }
     const prev = state.goals
     if (goals.length > prev.length) {
       const added = goals.find((g) => !prev.some((p) => p.id === g.id))
       snapshot()
       showNotice(
         added
-          ? `Done — your ${added.name || 'new'} goal is set${added.targetAmount > 0 ? `: ${inr(added.targetAmount)}` : ''}${added.targetDate ? ` by ${fmtDate(added.targetDate)}` : ''}.`
+          ? `Done — ${added.name || 'New goal'} is set${added.targetAmount > 0 ? `: ${inr(added.targetAmount)}` : ''}${added.targetDate ? ` by ${fmtDate(added.targetDate)}` : ''}.`
           : 'Done — goal added.',
         true,
       )
@@ -511,12 +555,60 @@ export default function App() {
     update({ goals })
   }
 
-  const handleAddHolding = (h: Holding) => {
+  // Issue 2: a newly added MF holding starts pending — its stored currentValue
+  // is only an invested placeholder, never shown as a value — and the app
+  // fetches its latest NAV immediately so it gets a real value without the
+  // user tapping Refresh. Non-MF assets keep the user's entered value.
+  const handleAddHolding = (h: Holding, goalId?: string | null) => {
     snapshot()
-    update({ holdings: [...state.holdings, h] })
+    const holdings = [...state.holdings, h]
+    let buckets = state.buckets ?? []
+    if (goalId) {
+      const goal = state.goals.find((g) => g.id === goalId)
+      if (goal) buckets = addHoldingToGoalBucket(buckets, h.id, goal.id, 100, state.goals)
+    }
+    const allocations = allocationsFromBuckets(buckets, holdings, state.goals)
+    update({ holdings, buckets, allocations })
     showNotice(`Done — ${h.name.split(' — ')[0]} is now in your holdings.`, true)
+    // Fetch the NAV right away (unless the holding already carries one).
+    if ((h.assetType ?? 'mf') === 'mf' && h.schemeCode != null && h.units != null && h.valuePending) {
+      void refreshHoldingNav(h.id)
+    }
   }
-  const setBuckets = (buckets: Bucket[]) => update({ buckets })
+
+  /** Fetch the latest NAV for one holding and clear its pending flag on success. */
+  const refreshHoldingNav = async (holdingId: string) => {
+    const h = state.holdings.find((x) => x.id === holdingId)
+    if (!h || h.schemeCode == null) return
+    try {
+      const r = await fetchLatestNav(h.schemeCode)
+      const currentValue = h.units != null ? h.units * r.nav : h.currentValue
+      update({
+        holdings: state.holdings.map((x) =>
+          x.id === holdingId
+            ? { ...x, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue, valuePending: h.units != null ? false : h.valuePending }
+            : x,
+        ),
+        lastNavRefresh: new Date().toISOString(),
+      })
+    } catch {
+      // Stays pending — the Holdings tab shows a Retry button.
+    }
+  }
+
+  // Issue 3: buckets are the single write path for goal routing. A bucket edit
+  // writes through to the stored allocations (derived) and logs a goal event,
+  // so the two can never disagree.
+  const setBuckets = (buckets: Bucket[]) => {
+    const allocations = allocationsFromBuckets(buckets, state.holdings, state.goals)
+    const events = allocationMoveEvents(state.allocations, allocations, state.holdings, state.goals)
+    snapshot()
+    update({
+      buckets,
+      allocations,
+      goalEvents: events.length > 0 ? [...events, ...(state.goalEvents ?? [])].slice(0, 20) : state.goalEvents,
+    })
+  }
 
   const goTab = (t: Tab, buzz: 'tap' | 'primary' | 'selection' | 'none' = 'tap') => {
     if (buzz === 'tap') haptics.tap()
@@ -1011,9 +1103,12 @@ export default function App() {
               goals={state.goals}
               holdings={state.holdings}
               allocations={state.allocations}
+              buckets={state.buckets ?? []}
               selectedGoalId={effectiveGoalId}
+              mcAssumptions={mcAssumptions}
+              onUpdateMcAssumptions={setMcAssumptions}
               onUpdateGoals={setGoals}
-              onUpdateAllocations={handleUpdateAllocations}
+              onManageBuckets={() => goTab('analysis')}
             />
           </>
         )}
@@ -1022,11 +1117,16 @@ export default function App() {
             holdings={state.holdings}
             goals={state.goals}
             allocations={state.allocations}
-            onUpdateAllocations={handleUpdateAllocations}
+            buckets={state.buckets ?? []}
             onUpdateHoldings={(h) => update({ holdings: h })}
-            onCombineHoldings={(nextHoldings, nextAllocations, preCombine) => {
+            onCombineHoldings={(nextHoldings, nextAllocations, preCombine, idMap, restoreBuckets) => {
               snapshot()
-              update({ holdings: nextHoldings, allocations: nextAllocations, preCombine: preCombine ?? null })
+              // Remap bucket members onto the merged holdings (via idMap) so
+              // bucket slices survive the combine; undo restores the snapshot.
+              const buckets = preCombine
+                ? remapBucketHoldingIds(state.buckets ?? [], idMap ?? {})
+                : (restoreBuckets ?? state.preCombine?.buckets ?? state.buckets ?? [])
+              update({ holdings: nextHoldings, allocations: nextAllocations, buckets, preCombine: preCombine ?? null })
               showNotice(
                 preCombine
                   ? `Combined duplicate folios — now ${nextHoldings.length} holdings.`
@@ -1035,6 +1135,8 @@ export default function App() {
               )
             }}
             onAddHolding={handleAddHolding}
+            onRefreshHoldingNav={refreshHoldingNav}
+            onManageBuckets={() => goTab('analysis')}
             forceAdd={holdingsForceAdd}
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
             focusHoldingId={focusHoldingId}
@@ -1059,7 +1161,7 @@ export default function App() {
                 ? () => {
                     const prev = state.preCombine!
                     snapshot()
-                    update({ holdings: prev.holdings, allocations: prev.allocations, preCombine: null })
+                    update({ holdings: prev.holdings, allocations: prev.allocations, buckets: prev.buckets ?? state.buckets ?? [], preCombine: null })
                     try {
                       localStorage.removeItem('mf-goal-tracker-pre-combine')
                     } catch {
@@ -1086,6 +1188,13 @@ export default function App() {
             goals={state.goals}
             holdings={state.holdings}
             allocations={state.allocations}
+            mcAssumptions={mcAssumptions}
+            onUpdateMcAssumptions={setMcAssumptions}
+            dateOfBirth={dateOfBirth}
+            onUpdateDateOfBirth={(dob) => {
+              setDateOfBirth(dob)
+              update({ dateOfBirth: dob })
+            }}
             onUpdateGoals={setGoals}
           />
         )}

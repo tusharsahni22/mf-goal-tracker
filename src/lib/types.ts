@@ -28,8 +28,20 @@ export interface Holding {
   /** Units held. Null for the 29 Nov 2026 snapshot — unknown until a CAS upload or manual entry. */
   units?: number | null
   invested: number
-  /** Current value. Snapshot value until units + live NAV are known. */
+  /**
+   * Current value. Snapshot value until units + live NAV are known.
+   * When `valuePending` is set, this field holds the invested amount only as
+   * a storage placeholder — the UI must show "pending NAV", never this number.
+   */
   currentValue: number
+  /**
+   * True when the current value is NOT known yet (newly added MF holding whose
+   * NAV has not been fetched, or a holding with no units/scheme). The value
+   * must be shown as "— pending NAV" and excluded from totals until a NAV
+   * arrives. Set on add; cleared when a NAV is fetched or the user enters a
+   * value by hand.
+   */
+  valuePending?: boolean
   snapshotDate: string // YYYY-MM-DD the invested/current figures are as of
   source: HoldingSource
   nav?: number | null
@@ -69,13 +81,30 @@ export interface Goal {
   /** Planned monthly SIP into this goal (₹/month). Used for projections and finish-date maths. */
   monthlySip?: number
   note?: string
+  /** This goal is the retirement goal (drives the Retirement tab). At most one goal has this set. */
+  isRetirement?: boolean
+}
+
+/** One fund's slice inside a bucket — the % IS the ratio (see buckets.ts). */
+export interface BucketMember {
+  holdingId: string
+  /** Percent of this holding's value in this bucket (0–100). */
+  percent: number
 }
 
 export interface Bucket {
   id: string
   name: string
-  /** Holding ids in this bucket. */
-  holdingIds: string[]
+  /**
+   * The ONE goal this bucket feeds (optional — "No goal, just a group").
+   * A goal can have many buckets; a bucket feeds exactly one goal.
+   */
+  goalId?: string | null
+  /** Optional target for this bucket alone; defaults to the linked goal's target. */
+  targetAmount?: number
+  /** Funds in this bucket, each as a % of that fund. Same fund may appear in
+   * several buckets, but its %s across ALL buckets must sum to ≤ 100. */
+  members: BucketMember[]
 }
 
 /** allocations[holdingId][goalId] = percent (0-100). Must sum to 100 per holding. */
@@ -193,7 +222,9 @@ export interface AppState {
   /** Phase 9: Family / Household members */
   householdMembers?: HouseholdMember[]
   /** Snapshot before combining duplicate folios so Undo works across devices. */
-  preCombine?: { holdings: Holding[]; allocations: Allocations } | null
+  preCombine?: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null
+  /** Date of birth (YYYY-MM-DD) for the Retirement tab's age maths. Defaults to 22/07/2000. */
+  dateOfBirth?: string
 }
 
 export interface ParsedHolding {

@@ -41,7 +41,7 @@ export default function ActivityFeed({
   refreshing: boolean
 }) {
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
-  const current = holdings.reduce((s, h) => s + h.currentValue, 0)
+  const current = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
   const gain = current - invested
   const gainPct = invested > 0 ? (gain / invested) * 100 : 0
   const hasHoldings = holdings.length > 0

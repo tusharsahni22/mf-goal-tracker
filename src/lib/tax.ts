@@ -1,5 +1,6 @@
 import type { Holding, Tx } from './types'
 import { classifyHolding } from './analysis'
+import { localDateString } from './format'
 
 /**
  * Redemption tax preview (INDmoney-style) — ESTIMATE, not tax advice.
@@ -96,7 +97,7 @@ export function holdingTaxSplit(
   h: Holding,
   opts?: { asOf?: string; slabRate?: number; exemptionRemaining?: number },
 ): HoldingTax {
-  const asOf = opts?.asOf ?? new Date().toISOString().slice(0, 10)
+  const asOf = opts?.asOf ?? localDateString()
   const slabRate = opts?.slabRate ?? 0.3
   const exemptionRemaining = opts?.exemptionRemaining ?? LTCG_EXEMPTION
   const type = taxTypeOf(h)
@@ -176,7 +177,7 @@ export function redeemPreview(
   redeemUnits: number,
   opts?: { asOf?: string; slabRate?: number; exemptionRemaining?: number },
 ): RedeemPreview | null {
-  const asOf = opts?.asOf ?? new Date().toISOString().slice(0, 10)
+  const asOf = opts?.asOf ?? localDateString()
   const slabRate = opts?.slabRate ?? 0.3
   const exemptionRemaining = opts?.exemptionRemaining ?? LTCG_EXEMPTION
   const type = taxTypeOf(h)
@@ -229,7 +230,7 @@ export function fyStart(asOf = new Date()): string {
 
 /** Realised STCG/LTCG in the current financial year, from redemption transactions (FIFO). */
 export function realisedGainsYTD(holdings: Holding[], asOf?: string): { stcg: number; ltcg: number } {
-  const asOfDate = asOf ?? new Date().toISOString().slice(0, 10)
+  const asOfDate = asOf ?? localDateString()
   const start = fyStart(new Date(asOfDate + 'T00:00:00'))
   let stcg = 0
   let ltcg = 0

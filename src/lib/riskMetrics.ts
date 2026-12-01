@@ -1,4 +1,5 @@
 import type { AppState, Holding } from './types'
+import { localDateString } from './format'
 
 export const DEFAULT_TBILL_91D_PCT = 6.5 // 91-day India T-bill indicative yield (configurable)
 
@@ -125,7 +126,7 @@ export function importSpreadsheetCsv(csvText: string): {
         assetType: (cols[3] || 'mf') as Holding['assetType'],
         currentValue: Number(cols[4]) || 0,
         invested: Number(cols[5]) || 0,
-        snapshotDate: cols[6] || new Date().toISOString().slice(0, 10),
+        snapshotDate: cols[6] || localDateString(),
         source: 'manual',
         memberId: cols[7] || 'self',
       })

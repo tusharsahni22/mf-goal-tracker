@@ -1,5 +1,5 @@
 import type { Allocations, Goal, Holding, Tx } from './types'
-import { monthsUntil, sipNeeded } from './format'
+import { localDateString, monthsUntil, sipNeeded } from './format'
 import { xirr } from './xirr'
 
 export interface GoalStats {
@@ -16,6 +16,11 @@ export interface GoalStats {
   /** Plain gap ÷ months, no return assumed. */
   sipPlain: number
   holdingCount: number
+  /**
+   * Invested amount allocated to this goal whose NAV is still pending — excluded
+   * from `current` (and from the gain) until a NAV arrives. Shown as a note.
+   */
+  pendingInvested: number
 }
 
 export function computeGoalStats(
@@ -27,12 +32,18 @@ export function computeGoalStats(
     let invested = 0
     let current = 0
     let holdingCount = 0
+    let pendingInvested = 0
     for (const h of holdings) {
       const pct = allocations[h.id]?.[goal.id] ?? 0
       if (pct > 0) {
         holdingCount += 1
         invested += (h.invested * pct) / 100
-        current += (h.currentValue * pct) / 100
+        if (h.valuePending) {
+          // Never count the invested-as-current placeholder as value.
+          pendingInvested += (h.invested * pct) / 100
+        } else {
+          current += (h.currentValue * pct) / 100
+        }
       }
     }
     const gain = current - invested
@@ -50,6 +61,7 @@ export function computeGoalStats(
       sipAt10: sipNeeded(gap, monthsLeft, 0.1),
       sipPlain: monthsLeft > 0 ? gap / monthsLeft : gap,
       holdingCount,
+      pendingInvested,
     }
   })
 }
@@ -75,7 +87,7 @@ export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocatio
     }
   }
   if (txns.length === 0) return null
-  return xirr(txns, current, new Date().toISOString().slice(0, 10))
+  return xirr(txns, current, localDateString())
 }
 
 export function allocationTotalForHolding(

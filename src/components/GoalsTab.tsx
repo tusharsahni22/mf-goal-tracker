@@ -1,17 +1,19 @@
 import { useMemo, useState } from 'react'
-import type { Allocations, Goal, Holding } from '../lib/types'
+import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { computeGoalStats, goalXirr } from '../lib/goals'
 import GoalCharts from './GoalCharts'
 import Explain from './Explain'
-import { classifyHolding, dayChangeForHolding, finishDateISO, glideEquityPct, monthsToReach, projectRange } from '../lib/analysis'
+import { bucketValue } from '../lib/buckets'
+import { dayChangeForHolding, finishDateISO, glideEquityPct, monthsToReach, projectRange } from '../lib/analysis'
 import { fmtDate, inr, inrShort, pct, uid } from '../lib/format'
 import { haptics } from '../lib/haptics'
 import {
-  blendAssumptions,
   DEFAULT_MC_ASSUMPTIONS,
+  goalMonteCarloInputs,
   runGoalMonteCarlo,
   type MonteCarloAssumptions,
 } from '../lib/montecarlo'
+import ConfirmSheet from './ConfirmSheet'
 
 function ProgressBar({ value }: { value: number }) {
   const w = Math.min(100, Math.max(0, value))
@@ -95,6 +97,15 @@ function GoalForm({
           className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
         />
       </label>
+      <label className="flex items-center gap-2 text-xs font-medium text-slate-700">
+        <input
+          type="checkbox"
+          checked={draft.isRetirement === true}
+          onChange={(e) => setDraft({ ...draft, isRetirement: e.target.checked || undefined })}
+          className="h-4 w-4 accent-indigo-600"
+        />
+        This is my retirement goal (drives the Retirement tab)
+      </label>
       {error && <p className="text-xs font-medium text-rose-600">{error}</p>}
       <div className="flex gap-2">
         <button
@@ -121,23 +132,30 @@ export default function GoalsTab({
   goals,
   holdings,
   allocations,
+  buckets,
   selectedGoalId,
+  mcAssumptions,
+  onUpdateMcAssumptions,
   onUpdateGoals,
-  onUpdateAllocations,
+  onManageBuckets,
 }: {
   goals: Goal[]
   holdings: Holding[]
   allocations: Allocations
+  buckets: Bucket[]
   selectedGoalId: string | null
+  /** Shared Monte Carlo assumptions — the same state the Retirement tab edits, so both views agree. */
+  mcAssumptions: MonteCarloAssumptions
+  onUpdateMcAssumptions: (next: MonteCarloAssumptions) => void
   onUpdateGoals: (goals: Goal[]) => void
-  onUpdateAllocations?: (next: Allocations) => void
+  /** Jump to the Analysis tab's buckets. */
+  onManageBuckets?: () => void
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
-  const [assigningGoalId, setAssigningGoalId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState<Goal | null>(null)
   const [editError, setEditError] = useState('')
-  const [mcAssumptions, setMcAssumptions] = useState<MonteCarloAssumptions>(DEFAULT_MC_ASSUMPTIONS)
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [showMcSettings, setShowMcSettings] = useState(false)
   const stats = computeGoalStats(goals, holdings, allocations)
 
@@ -187,8 +205,8 @@ export default function GoalsTab({
     setEditError('')
   }
   const deleteGoal = (id: string) => {
-    if (!window.confirm('Delete this goal? Holdings linked to it will become unallocated.')) return
     onUpdateGoals(goals.filter((g) => g.id !== id))
+    setConfirmDeleteId(null)
   }
 
   if (goals.length === 0) {
@@ -228,8 +246,8 @@ export default function GoalsTab({
   return (
     <div className="space-y-6">
       <div className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm leading-relaxed text-indigo-900">
-        Every number on this page recalculates instantly when you add a fund or move money between
-        goals — no refresh needed. Link holdings to goals on the Holdings tab.
+        Every number on this page recalculates instantly when you add a fund or change a bucket —
+        no refresh needed. Funds reach goals through buckets — manage the split on the Analysis tab.
       </div>
       <Explain label="What is a glide path?">
         A glide path is the plan to slowly move a goal&rsquo;s money from equity funds (which grow fast but
@@ -266,7 +284,7 @@ export default function GoalsTab({
               </p>
             </div>
             <button
-              onClick={() => setMcAssumptions(DEFAULT_MC_ASSUMPTIONS)}
+              onClick={() => onUpdateMcAssumptions(DEFAULT_MC_ASSUMPTIONS)}
               className="text-xs font-medium text-slate-500 underline"
             >
               Reset defaults
@@ -284,10 +302,10 @@ export default function GoalsTab({
                       step="0.5"
                       value={mcAssumptions[cls].returnPct}
                       onChange={(e) =>
-                        setMcAssumptions((prev) => ({
-                          ...prev,
-                          [cls]: { ...prev[cls], returnPct: Number(e.target.value) || 0 },
-                        }))
+                        onUpdateMcAssumptions({
+                          ...mcAssumptions,
+                          [cls]: { ...mcAssumptions[cls], returnPct: Number(e.target.value) || 0 },
+                        })
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
                     />
@@ -300,10 +318,10 @@ export default function GoalsTab({
                       min="0"
                       value={mcAssumptions[cls].volPct}
                       onChange={(e) =>
-                        setMcAssumptions((prev) => ({
-                          ...prev,
-                          [cls]: { ...prev[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
-                        }))
+                        onUpdateMcAssumptions({
+                          ...mcAssumptions,
+                          [cls]: { ...mcAssumptions[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
+                        })
                       }
                       className="mt-1 w-full rounded-lg border border-slate-300 px-2 py-1 text-xs font-semibold"
                     />
@@ -347,7 +365,9 @@ export default function GoalsTab({
           const sip = g.monthlySip ?? 0
           const x = goalXirr(g, holdings, allocations)
           const range = projectRange(s.current, sip, s.monthsLeft)
-          const monthsToFinish = monthsToReach(s.current, g.targetAmount, sip, 0.1)
+          // Finish date uses the same 11% expected rate as the projection chart's
+          // "closes in" line — one source of truth, so the two can never disagree.
+          const monthsToFinish = monthsToReach(s.current, g.targetAmount, sip, 0.11)
           const finish = monthsToFinish === 0 ? 'Already funded' : monthsToFinish === Infinity ? 'Never at this SIP' : fmtDate(finishDateISO(monthsToFinish) ?? '')
           const targetDate = new Date(g.targetDate + 'T00:00:00')
           const finishDate = monthsToFinish > 0 && Number.isFinite(monthsToFinish) ? new Date(finishDateISO(monthsToFinish) ?? '') : null
@@ -401,114 +421,67 @@ export default function GoalsTab({
                   <div className="mt-4 rounded-xl bg-slate-50 p-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Funds feeding this goal
+                        Buckets feeding this goal
                       </p>
-                      {onUpdateAllocations && holdings.length > 0 && (
+                      {onManageBuckets && (
                         <button
                           type="button"
                           onClick={() => {
                             haptics.tap()
-                            setAssigningGoalId((cur) => (cur === g.id ? null : g.id))
+                            onManageBuckets()
                           }}
                           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                         >
-                          {assigningGoalId === g.id ? 'Done assigning' : '+ Assign / edit funds'}
+                          Manage buckets →
                         </button>
                       )}
                     </div>
-                    {assigningGoalId === g.id && onUpdateAllocations ? (
-                      <div className="mt-3 space-y-2 border-t border-slate-200 pt-3">
-                        <p className="text-[11px] text-slate-500">
-                          Tick a fund to assign its free %, or type any % (0–100) directly.
-                        </p>
-                        {holdings.map((h) => {
-                          const row = allocations[h.id] ?? {}
-                          const curPct = row[g.id] ?? 0
-                          const otherPct = goals.reduce((s, og) => (og.id === g.id ? s : s + (row[og.id] ?? 0)), 0)
-                          const freePct = Math.max(0, 100 - otherPct)
-                          const setFundPct = (nextPct: number) => {
-                            const clamped = Math.max(0, Math.min(100, nextPct))
-                            onUpdateAllocations({
-                              ...allocations,
-                              [h.id]: { ...row, [g.id]: clamped },
-                            })
-                          }
-                          return (
-                            <div
-                              key={h.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-2.5 py-2 text-xs"
-                            >
-                              <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2">
-                                <input
-                                  type="checkbox"
-                                  checked={curPct > 0}
-                                  onChange={(e) => {
-                                    haptics.selection()
-                                    setFundPct(e.target.checked ? (freePct > 0 ? freePct : 100) : 0)
-                                  }}
-                                  className="h-4 w-4 accent-indigo-600"
-                                />
-                                <span className="min-w-0 flex-1">
-                                  <span className="block truncate font-medium text-slate-800">{h.name}</span>
-                                  <span className="block text-[11px] text-slate-500">
-                                    {inr(h.currentValue)} · {otherPct > 0 ? `${otherPct}% in other goals · ${freePct}% free` : '100% free'}
-                                  </span>
-                                </span>
-                              </label>
-                              <div className="flex items-center gap-1.5">
-                                {freePct > 0 && curPct !== freePct && (
-                                  <button
-                                    type="button"
-                                    onClick={() => setFundPct(freePct)}
-                                    className="rounded border border-slate-300 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 hover:bg-slate-50"
-                                  >
-                                    {freePct}%
-                                  </button>
-                                )}
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={100}
-                                  placeholder="0"
-                                  value={curPct === 0 ? '' : String(curPct)}
-                                  onFocus={(e) => e.currentTarget.select()}
-                                  onChange={(e) => {
-                                    const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
-                                    setFundPct(Number(cleaned) || 0)
-                                  }}
-                                  className="w-14 rounded border border-slate-300 px-1.5 py-1 text-right text-xs font-semibold"
-                                  aria-label={`${h.name} % for ${g.name}`}
-                                />
-                                <span className="text-slate-500">%</span>
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                    ) : (() => {
-                      const feeders = holdings
-                        .map((h) => ({ h, p: allocations[h.id]?.[g.id] ?? 0 }))
-                        .filter(({ p }) => p > 0)
-                      if (feeders.length === 0) {
+                    {(() => {
+                      const goalBuckets = buckets.filter((b) => b.goalId === g.id)
+                      if (goalBuckets.length === 0) {
                         return (
                           <p className="mt-1 text-sm text-slate-500">
-                            No funds linked to this goal yet — click <strong>+ Assign / edit funds</strong> above.
+                            No buckets feed this goal yet — create one on the Analysis tab and link
+                            it here, or add a fund and pick this goal.
                           </p>
                         )
                       }
                       return (
-                        <ul className="mt-2 space-y-1">
-                          {feeders.map(({ h, p }) => (
-                            <li key={h.id} className="flex items-start justify-between gap-2 text-sm">
-                              <span className="min-w-0 flex-1 leading-snug text-slate-700">{h.name}</span>
-                              <span className="shrink-0 font-semibold text-slate-900">
-                                {p}% · {inr((h.currentValue * p) / 100)}
-                              </span>
-                            </li>
-                          ))}
+                        <ul className="mt-2 space-y-2">
+                          {goalBuckets.map((b) => {
+                            const v = bucketValue(b, holdings)
+                            const target = b.targetAmount ?? g.targetAmount
+                            const prog = target > 0 ? (v.current / target) * 100 : 0
+                            return (
+                              <li key={b.id} className="rounded-lg border border-slate-200 bg-white px-2.5 py-2">
+                                <p className="flex items-baseline justify-between gap-2 text-sm">
+                                  <span className="font-medium text-slate-800">{b.name}</span>
+                                  <span className="shrink-0 font-semibold text-slate-900">
+                                    {inr(v.current)} · {pct(prog)} of {inrShort(target)}
+                                  </span>
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-slate-500">
+                                  {v.count} fund{v.count === 1 ? '' : 's'} · invested {inr(v.invested)}
+                                  {v.pendingInvested > 0 ? ` · ${inr(v.pendingInvested)} pending NAV` : ''}
+                                </p>
+                                <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                                  <div
+                                    className="h-full rounded-full bg-indigo-600"
+                                    style={{ width: `${Math.min(100, Math.max(0, prog))}%` }}
+                                  />
+                                </div>
+                              </li>
+                            )
+                          })}
                         </ul>
                       )
                     })()}
+                    {s.pendingInvested > 0 && (
+                      <p className="mt-2 text-xs text-amber-700">
+                        {inr(s.pendingInvested)} of this goal is pending NAV — not counted in the
+                        current value above until the NAV loads.
+                      </p>
+                    )}
                   </div>
 
                   <div className="mt-4 rounded-xl bg-slate-50 p-3">
@@ -521,20 +494,18 @@ export default function GoalsTab({
                       <div><p className="text-xs text-slate-500">Optimistic · 14%</p><p className="font-semibold">{inr(range.optimistic)}</p></div>
                     </div>
                     {(() => {
-                      const weights = { equity: 0, debt: 0, gold: 0 }
-                      for (const h of holdings) {
-                        const p = allocations[h.id]?.[g.id] ?? 0
-                        if (p > 0) weights[classifyHolding(h)] += (h.currentValue * p) / 100
-                      }
-                      const blended = blendAssumptions(weights, mcAssumptions)
+                      // Same shared inputs (and seed) as the Retirement tab, so the
+                      // median pot for one goal is identical in both views.
+                      const inputs = goalMonteCarloInputs(g, holdings, allocations, mcAssumptions)
                       const mc = runGoalMonteCarlo({
-                        current: s.current,
-                        target: g.targetAmount,
-                        monthlySip: sip,
-                        months: s.monthsLeft,
-                        annualReturn: blended.annualReturn,
-                        annualVol: blended.annualVol,
+                        current: inputs.current,
+                        target: inputs.target,
+                        monthlySip: inputs.monthlySip,
+                        months: inputs.months,
+                        annualReturn: inputs.annualReturn,
+                        annualVol: inputs.annualVol,
                       })
+                      const blended = { returnPct: inputs.returnPct, volPct: inputs.volPct }
                       return (
                         <div className="mt-3 border-t border-slate-200 pt-3">
                           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -575,7 +546,7 @@ export default function GoalsTab({
                     <button onClick={() => startEdit(g)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">
                       Edit target
                     </button>
-                    <button onClick={() => deleteGoal(g.id)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-sm font-medium text-rose-600 hover:bg-rose-50">
+                    <button onClick={() => setConfirmDeleteId(g.id)} className="rounded-lg border border-rose-200 px-3 py-1.5 text-sm font-medium text-rose-600 hover:bg-rose-50">
                       Delete
                     </button>
                   </div>
@@ -598,6 +569,18 @@ export default function GoalsTab({
         if (!sel) return null
         return <GoalCharts goal={sel.goal} current={sel.current} />
       })()}
+
+      {confirmDeleteId && (
+        <ConfirmSheet
+          open
+          title="Delete this goal?"
+          body="Buckets feeding this goal will lose their goal link (their funds stay in the buckets, unassigned). Holdings linked to it will become unallocated."
+          confirmLabel="Delete goal"
+          danger
+          onConfirm={() => deleteGoal(confirmDeleteId)}
+          onCancel={() => setConfirmDeleteId(null)}
+        />
+      )}
     </div>
   )
 }

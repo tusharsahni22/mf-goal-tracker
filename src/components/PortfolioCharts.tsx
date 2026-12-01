@@ -33,7 +33,7 @@ export function EngagementCards({
   allTimeHigh: number | null
 }) {
   const insight = todayInsight(holdings, goals, allocations)
-  const totalCurrent = holdings.reduce((s, h) => s + h.currentValue, 0)
+  const totalCurrent = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
   const miles = milestones(holdings, goals, allocations, totalCurrent, allTimeHigh)
   const st = streak(checkIns)
   return (
@@ -150,13 +150,13 @@ export default function PortfolioCharts({
   }, [valueSeries, range])
 
   const goalStats = useMemo(() => computeGoalStats(goals, holdings, allocations), [goals, holdings, allocations])
-  const totalCurrent = holdings.reduce((s, h) => s + h.currentValue, 0)
+  const totalCurrent = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
 
   const donutSegments = useMemo(() => {
     if (donutMode === 'fund') {
       const list = combineFunds ? combineSameHoldings(holdings, allocations, goals).holdings : holdings
       return list
-        .filter((h) => h.currentValue > 0)
+        .filter((h) => !h.valuePending && h.currentValue > 0)
         .map((h, i) => ({ label: shortHoldingName(h.name), value: h.currentValue, color: CHART_COLORS[i % CHART_COLORS.length] }))
     }
     if (donutMode === 'goal') {
@@ -165,7 +165,7 @@ export default function PortfolioCharts({
         .map((s, i) => ({ label: s.goal.name, value: s.current, color: CHART_COLORS[i % CHART_COLORS.length] }))
     }
     const sums: Record<string, number> = { equity: 0, debt: 0, gold: 0 }
-    for (const h of holdings) sums[classifyHolding(h)] += h.currentValue
+    for (const h of holdings) if (!h.valuePending) sums[classifyHolding(h)] += h.currentValue
     const labels: Record<string, string> = { equity: 'Equity', debt: 'Debt / Liquid', gold: 'Gold' }
     const colors: Record<string, string> = { equity: '#3b82f6', debt: '#22c55e', gold: '#f59e0b' }
     return Object.entries(sums)

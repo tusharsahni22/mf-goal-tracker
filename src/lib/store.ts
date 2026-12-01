@@ -1,5 +1,6 @@
 import type { AppState } from './types'
 import { emptyState } from './seed'
+import { bucketsFromAllocations, migrateBucketShapes } from './buckets'
 
 // v2 storage key — v1 stored the 29 Nov 2026 seed as the default, which v2
 // removes. A fresh v2 install starts EMPTY; old v1 data is not carried over.
@@ -18,7 +19,14 @@ export function loadState(): AppState {
     if (parsed.expenseBudgets == null || typeof parsed.expenseBudgets !== 'object') {
       parsed.expenseBudgets = {}
     }
+    // Buckets: migrate the old whole-fund shape (holdingIds) to % members, and
+    // build buckets from existing goal allocations when a save predates buckets
+    // entirely — never drop the goal links the user already made.
     if (!Array.isArray(parsed.buckets)) parsed.buckets = []
+    else parsed.buckets = migrateBucketShapes(parsed.buckets)
+    if (parsed.buckets.length === 0 && parsed.holdings.length > 0 && parsed.goals.length > 0) {
+      parsed.buckets = bucketsFromAllocations(parsed.allocations ?? {}, parsed.holdings, parsed.goals)
+    }
     if (!Array.isArray(parsed.navFailedFunds)) parsed.navFailedFunds = []
     if (!Array.isArray(parsed.goalEvents)) parsed.goalEvents = []
     if (!Array.isArray(parsed.checkIns)) parsed.checkIns = []
@@ -51,6 +59,10 @@ export function importJson(text: string): AppState {
     parsed.expenseBudgets = {}
   }
   if (!Array.isArray(parsed.buckets)) parsed.buckets = []
+  else parsed.buckets = migrateBucketShapes(parsed.buckets)
+  if (parsed.buckets.length === 0 && parsed.holdings.length > 0 && parsed.goals.length > 0) {
+    parsed.buckets = bucketsFromAllocations(parsed.allocations ?? {}, parsed.holdings, parsed.goals)
+  }
   if (!Array.isArray(parsed.navFailedFunds)) parsed.navFailedFunds = []
   if (!Array.isArray(parsed.goalEvents)) parsed.goalEvents = []
   if (!Array.isArray(parsed.checkIns)) parsed.checkIns = []

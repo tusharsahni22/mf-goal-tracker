@@ -1,5 +1,5 @@
 import type { Allocations, Goal, GoalEvent, Holding, Tx } from './types'
-import { inr, uid } from './format'
+import { inr, localDateDaysAgo, localDateString, uid } from './format'
 import { dayChangeForHolding } from './analysis'
 
 /** "Parag Parikh Flexi Cap Fund — Direct Plan — Growth" → "Parag Parikh Flexi Cap Fund" */
@@ -63,8 +63,7 @@ export function goalMoves(
   holdings: Holding[],
   allocations: Allocations,
 ): { goal: Goal; dayChange: number | null; inflow30d: number }[] {
-  const today = new Date()
-  const thirtyDaysAgo = new Date(today.getTime() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10)
+  const thirtyDaysAgo = localDateDaysAgo(30)
   return goals.map((goal) => {
     let dayChange = 0
     let dayKnown = false
@@ -93,7 +92,7 @@ export function allocationMoveEvents(
   goals: Goal[],
 ): GoalEvent[] {
   const events: GoalEvent[] = []
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDateString()
   for (const [hid, perGoal] of Object.entries(nextAlloc)) {
     const old = oldAlloc[hid] ?? {}
     const holding = holdings.find((h) => h.id === hid)

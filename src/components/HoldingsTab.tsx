@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react'
-import type { Allocations, AssetType, Goal, Holding } from '../lib/types'
-import { allocationTotalForHolding } from '../lib/goals'
-import { fmtDate, inr, uid } from '../lib/format'
+import type { Allocations, AssetType, Bucket, Goal, Holding } from '../lib/types'
+import { fmtDate, inr, localDateString, uid } from '../lib/format'
 import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
@@ -14,15 +13,19 @@ import {
   STATUTORY_RATES,
 } from '../lib/assets'
 import HoldingChart from './HoldingChart'
+import ConfirmSheet from './ConfirmSheet'
 
 export default function HoldingsTab({
   holdings,
   goals,
   allocations,
+  buckets,
   onUpdateAllocations,
   onUpdateHoldings,
   onCombineHoldings,
   onAddHolding,
+  onRefreshHoldingNav,
+  onManageBuckets,
   onPreviewTax,
   forceAdd,
   onForceAddConsumed,
@@ -33,20 +36,30 @@ export default function HoldingsTab({
   holdings: Holding[]
   goals: Goal[]
   allocations: Allocations
-  onUpdateAllocations: (a: Allocations) => void
+  /** Current buckets — snapshotted with the combine so undo restores the slices. */
+  buckets: Bucket[]
+  /** Only used by the combine-fallback path (App always passes onCombineHoldings). Goal splits live in buckets now. */
+  onUpdateAllocations?: (a: Allocations) => void
   onUpdateHoldings: (h: Holding[]) => void
   onCombineHoldings?: (
     h: Holding[],
     a: Allocations,
-    preCombine: { holdings: Holding[]; allocations: Allocations } | null,
+    preCombine: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null,
+    idMap?: Record<string, string>,
+    restoreBuckets?: Bucket[],
   ) => void
-  onAddHolding: (h: Holding) => void
+  /** Add a holding; the app routes it into the chosen goal's bucket and fetches its NAV. */
+  onAddHolding: (h: Holding, goalId?: string | null) => void
+  /** Re-fetch the latest NAV for one holding (used for the pending-NAV retry and after linking a scheme). */
+  onRefreshHoldingNav?: (holdingId: string) => void
+  /** Jump to the Analysis tab's buckets — funds reach goals through buckets now. */
+  onManageBuckets?: () => void
   onPreviewTax?: (holdingId: string) => void
   forceAdd?: boolean
   onForceAddConsumed?: () => void
   focusHoldingId?: string | null
   onFocusConsumed?: () => void
-  cloudPreCombine?: { holdings: Holding[]; allocations: Allocations } | null
+  cloudPreCombine?: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null
 }) {
   // First run (no holdings): show the add form straight away.
   const [showAdd, setShowAdd] = useState(holdings.length === 0)
@@ -61,7 +74,6 @@ export default function HoldingsTab({
   const [linkQuery, setLinkQuery] = useState('')
   const [linkResults, setLinkResults] = useState<SchemeSearchResult[]>([])
   const [assignGoal, setAssignGoal] = useState('goal-retirement')
-  const [move, setMove] = useState<Record<string, { from: string; to: string; pct: string }>>({})
   const [expandedChart, setExpandedChart] = useState<string | null>(null)
   const [expandedOrders, setExpandedOrders] = useState<string | null>(null)
   const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null)
@@ -72,12 +84,16 @@ export default function HoldingsTab({
     units: '',
   })
   const [newOrder, setNewOrder] = useState<{ date: string; kind: 'buy' | 'sell'; amount: string; units: string; note: string }>({
-    date: new Date().toISOString().slice(0, 10),
+    date: localDateString(),
     kind: 'buy',
     amount: '',
     units: '',
     note: '',
   })
+  // In-app confirms (no window.confirm — native dialogs are auto-dismissed by automated browsers).
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  const [confirmCombine, setConfirmCombine] = useState(false)
+  const [retryingId, setRetryingId] = useState<string | null>(null)
   const [assetType, setAssetType] = useState<AssetType>('mf')
   const [assetName, setAssetName] = useState('')
   const [assetRate, setAssetRate] = useState('7.1')
@@ -115,24 +131,23 @@ export default function HoldingsTab({
     onFocusConsumed?.()
   }, [focusHoldingId, onFocusConsumed])
 
-  const doMove = (holdingId: string) => {
-    const m = move[holdingId]
-    if (!m) return
-    const pct = Math.max(0, Math.min(100, Number(m.pct) || 0))
-    if (pct <= 0 || m.from === m.to) return
-    const row = { ...(allocations[holdingId] ?? {}) }
-    const fromVal = row[m.from] ?? 0
-    const movePct = Math.min(pct, fromVal)
-    if (movePct <= 0) return
-    row[m.from] = fromVal - movePct
-    row[m.to] = (row[m.to] ?? 0) + movePct
-    onUpdateAllocations({ ...allocations, [holdingId]: row })
-    setMove({ ...move, [holdingId]: { ...m, pct: '' } })
-  }
-
-  const setAlloc = (holdingId: string, goalId: string, value: number) => {
-    const next = { ...allocations, [holdingId]: { ...(allocations[holdingId] ?? {}), [goalId]: value } }
-    onUpdateAllocations(next)
+  const doCombine = () => {
+    const prevSnap = { holdings, allocations, buckets }
+    try {
+      localStorage.setItem('mf-goal-tracker-pre-combine', JSON.stringify(prevSnap))
+      setHasPreCombine(true)
+    } catch {
+      // ignore storage quota errors
+    }
+    const merged = combineSameHoldings(holdings, allocations, goals)
+    if (onCombineHoldings) {
+      onCombineHoldings(merged.holdings, merged.allocations, prevSnap, merged.idMap)
+    } else {
+      onUpdateHoldings(merged.holdings)
+      onUpdateAllocations?.(merged.allocations)
+    }
+    setConfirmCombine(false)
+    haptics.success()
   }
 
   const doSearch = async (q: string, forLink: string | null) => {
@@ -157,23 +172,25 @@ export default function HoldingsTab({
     const inv = parseFloat(invested)
     if (!Number.isFinite(u) || u <= 0 || !Number.isFinite(inv) || inv < 0) return
     const id = uid('h')
-    onAddHolding({
-      id,
-      name: picked.schemeName,
-      schemeCode: picked.schemeCode,
-      units: u,
-      invested: inv,
-      currentValue: inv, // revalued on the next NAV refresh
-      snapshotDate: new Date().toISOString().slice(0, 10),
-      source: 'manual',
-      nav: null,
-      navDate: null,
-    })
-    // Assign the new fund to its goal on the same screen — goals update instantly.
-    const row: Record<string, number> = {}
-    for (const g of goals) row[g.id] = 0
-    if (goals.some((g) => g.id === assignGoal)) row[assignGoal] = 100
-    onUpdateAllocations({ ...allocations, [id]: row })
+    // Current value is NOT the invested amount — it is unknown until the NAV
+    // arrives. The app marks it pending and fetches the NAV right away (see
+    // App.handleAddHolding); the card shows "pending NAV" until then.
+    onAddHolding(
+      {
+        id,
+        name: picked.schemeName,
+        schemeCode: picked.schemeCode,
+        units: u,
+        invested: inv,
+        currentValue: inv,
+        valuePending: true,
+        snapshotDate: localDateString(),
+        source: 'manual',
+        nav: null,
+        navDate: null,
+      },
+      goals.some((g) => g.id === assignGoal) ? assignGoal : null,
+    )
     setShowAdd(false)
     setPicked(null)
     setUnits('')
@@ -192,29 +209,28 @@ export default function HoldingsTab({
         : parseFloat(assetCurrentVal) || inv
     if (cur <= 0 && inv <= 0) return
     const id = uid('h')
-    onAddHolding({
-      id,
-      name,
-      assetType,
-      units: units ? parseFloat(units) || null : null,
-      invested: inv > 0 ? inv : cur,
-      currentValue: cur,
-      snapshotDate: new Date().toISOString().slice(0, 10),
-      source: 'manual',
-      interestRatePct: parseFloat(assetRate) || undefined,
-      compoundingPerYear: parseInt(assetCompounding, 10) || undefined,
-      maturityDate: assetMaturityDate || undefined,
-      monthlyContribution: parseFloat(assetMonthly) || undefined,
-      yearlyContribution: parseFloat(assetYearly) || undefined,
-      tenureMonths: parseInt(assetTenureMonths, 10) || undefined,
-      stockPrice: parseFloat(assetStockPrice) || undefined,
-    })
+    // Non-MF values are entered by the user, so the value is known (not pending).
     const defaultTarget = goals.some((g) => g.id === assignGoal) ? assignGoal : goals[0]?.id
-    if (defaultTarget) {
-      const row: Record<string, number> = {}
-      for (const g of goals) row[g.id] = g.id === defaultTarget ? 100 : 0
-      onUpdateAllocations({ ...allocations, [id]: row })
-    }
+    onAddHolding(
+      {
+        id,
+        name,
+        assetType,
+        units: units ? parseFloat(units) || null : null,
+        invested: inv > 0 ? inv : cur,
+        currentValue: cur,
+        snapshotDate: localDateString(),
+        source: 'manual',
+        interestRatePct: parseFloat(assetRate) || undefined,
+        compoundingPerYear: parseInt(assetCompounding, 10) || undefined,
+        maturityDate: assetMaturityDate || undefined,
+        monthlyContribution: parseFloat(assetMonthly) || undefined,
+        yearlyContribution: parseFloat(assetYearly) || undefined,
+        tenureMonths: parseInt(assetTenureMonths, 10) || undefined,
+        stockPrice: parseFloat(assetStockPrice) || undefined,
+      },
+      defaultTarget ?? null,
+    )
     setAssetName('')
     setInvested('')
     setAssetCurrentVal('')
@@ -238,24 +254,7 @@ export default function HoldingsTab({
           {countDuplicateGroups(holdings) > 0 ? (
             <button
               type="button"
-              onClick={() => {
-                if (!window.confirm('Combine duplicate folios (Demat + Non-Demat) of the same fund into one summed holding?')) return
-                const prevSnap = { holdings, allocations }
-                try {
-                  localStorage.setItem('mf-goal-tracker-pre-combine', JSON.stringify(prevSnap))
-                  setHasPreCombine(true)
-                } catch {
-                  // ignore storage quota errors
-                }
-                const merged = combineSameHoldings(holdings, allocations, goals)
-                if (onCombineHoldings) {
-                  onCombineHoldings(merged.holdings, merged.allocations, prevSnap)
-                } else {
-                  onUpdateHoldings(merged.holdings)
-                  onUpdateAllocations(merged.allocations)
-                }
-                haptics.success()
-              }}
+              onClick={() => setConfirmCombine(true)}
               className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
             >
               Combine same funds ({countDuplicateGroups(holdings)})
@@ -266,13 +265,13 @@ export default function HoldingsTab({
               onClick={() => {
                 try {
                   const raw = localStorage.getItem('mf-goal-tracker-pre-combine')
-                  const prev = cloudPreCombine ?? (raw ? (JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations }) : null)
+                  const prev = cloudPreCombine ?? (raw ? (JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] }) : null)
                   if (!prev) return
                   if (onCombineHoldings) {
-                    onCombineHoldings(prev.holdings, prev.allocations, null)
+                    onCombineHoldings(prev.holdings, prev.allocations, null, undefined, prev.buckets)
                   } else {
                     onUpdateHoldings(prev.holdings)
-                    onUpdateAllocations(prev.allocations)
+                    onUpdateAllocations?.(prev.allocations)
                   }
                   localStorage.removeItem('mf-goal-tracker-pre-combine')
                   setHasPreCombine(false)
@@ -586,19 +585,43 @@ export default function HoldingsTab({
 
       <div className="space-y-4">
         {holdings.map((h) => {
-          const total = allocationTotalForHolding(allocations, h.id, goals.map((g) => g.id))
           const isLinking = linkingId === h.id
+          const pending = h.valuePending === true
           return (
             <div key={h.id} id={`holding-card-${h.id}`} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <h3 className="font-semibold text-slate-900">{h.name}</h3>
                   <p className="mt-0.5 text-xs text-slate-500">
-                    Invested {inr(h.invested)} · Current {inr(h.currentValue)} ·{' '}
+                    Invested {inr(h.invested)} · Current{' '}
+                    {pending ? (
+                      <span className="font-semibold text-amber-600">— pending NAV</span>
+                    ) : (
+                      inr(h.currentValue)
+                    )}{' '}
+                    ·{' '}
                     {h.units != null ? `${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units` : 'Units unknown — upload CAS or add units'}
                     {h.schemeCode ? ` · AMFI ${h.schemeCode}` : ' · NAV not linked'}
                     {h.nav != null && h.navDate ? ` · NAV ₹${h.nav} (${h.navDate})` : ''}
                   </p>
+                  {pending && (
+                    <p className="mt-1 text-xs leading-relaxed text-amber-700">
+                      Current value not known yet — the NAV has not loaded. It is not counted in
+                      totals until then.{' '}
+                      <button
+                        type="button"
+                        disabled={retryingId === h.id}
+                        onClick={() => {
+                          setRetryingId(h.id)
+                          onRefreshHoldingNav?.(h.id)
+                          window.setTimeout(() => setRetryingId((cur) => (cur === h.id ? null : cur)), 5000)
+                        }}
+                        className="font-semibold underline disabled:opacity-50"
+                      >
+                        {retryingId === h.id ? 'Retrying…' : 'Retry NAV'}
+                      </button>
+                    </p>
+                  )}
                   {(() => {
                     const via = brokerDisplayName(h.broker)
                     const bits = [via ? `via ${via}` : null, h.folio ? `Folio ${h.folio}` : null].filter(Boolean)
@@ -653,10 +676,7 @@ export default function HoldingsTab({
                     </button>
                   )}
                   <button
-                    onClick={() => {
-                      if (!window.confirm(`Remove ${h.name}? This cannot be undone — export a backup first if needed.`)) return
-                      onUpdateHoldings(holdings.filter((x) => x.id !== h.id))
-                    }}
+                    onClick={() => setConfirmRemoveId(h.id)}
                     className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
                   >
                     Remove
@@ -718,7 +738,9 @@ export default function HoldingsTab({
                                   ...x,
                                   name: editDraft.name.trim() || x.name,
                                   invested: Number(editDraft.invested) || 0,
+                                  // A hand-entered value is known — it clears the pending flag.
                                   currentValue: Number(editDraft.currentValue) || 0,
+                                  valuePending: false,
                                   units: editDraft.units.trim() ? Number(editDraft.units) || 0 : null,
                                 }
                               : x,
@@ -795,7 +817,7 @@ export default function HoldingsTab({
                     ),
                   )
                   setNewOrder({
-                    date: new Date().toISOString().slice(0, 10),
+                    date: localDateString(),
                     kind: 'buy',
                     amount: '',
                     units: '',
@@ -1041,6 +1063,8 @@ export default function HoldingsTab({
                             onClick={() => {
                               onUpdateHoldings(holdings.map((x) => (x.id === h.id ? { ...x, schemeCode: r.schemeCode, name: r.schemeName } : x)))
                               setLinkingId(null)
+                              // Fetch the NAV right away so the linked fund gets a real value.
+                              onRefreshHoldingNav?.(h.id)
                             }}
                             className="block w-full px-3 py-2 text-left text-sm hover:bg-indigo-50"
                           >
@@ -1053,85 +1077,70 @@ export default function HoldingsTab({
                 </div>
               )}
 
-              <div className="mt-4">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Split across goals — must total 100%{' '}
-                  <span className={total === 100 ? 'text-emerald-600' : 'text-rose-600'}>(now {total}%)</span>
-                </p>
-                <div className="mt-2 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-                  {goals.map((g) => (
-                    <label key={g.id} className="flex items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm">
-                      <span className="truncate text-slate-700">{g.name}</span>
-                      <span className="flex items-center gap-1">
-                        <input
-                          type="number"
-                          min={0}
-                          max={100}
-                          placeholder="0"
-                          value={(allocations[h.id]?.[g.id] ?? 0) === 0 ? '' : String(allocations[h.id][g.id])}
-                          onFocus={(e) => e.currentTarget.select()}
-                          onChange={(e) => {
-                            const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
-                            setAlloc(h.id, g.id, Math.max(0, Math.min(100, Number(cleaned) || 0)))
-                          }}
-                          className="w-16 rounded-md border border-slate-300 px-2 py-1 text-right text-sm"
-                          aria-label={`${g.name} percent for ${h.name}`}
-                        />
-                        <span className="text-xs text-slate-500">%</span>
-                      </span>
-                    </label>
-                  ))}
-                </div>
-                {total !== 100 && (
-                  <p className="mt-2 text-xs text-rose-600">
-                    This holding totals {total}%, not 100% — the unallocated part is not counted in any goal.
-                  </p>
-                )}
-              </div>
-
               <div className="mt-4 rounded-xl bg-slate-50 p-3">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  Move between goals — both goals recalculate instantly
+                  Which goals does this fund feed?
                 </p>
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <input
-                    type="number"
-                    min={0}
-                    max={100}
-                    placeholder="%"
-                    value={move[h.id]?.pct ?? ''}
-                    onChange={(e) => setMove({ ...move, [h.id]: { from: move[h.id]?.from ?? goals[0]?.id ?? '', to: move[h.id]?.to ?? goals[1]?.id ?? '', pct: e.target.value } })}
-                    className="w-20 rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                    aria-label="Percent to move"
-                  />
-                  <span className="text-xs text-slate-500">of this holding from</span>
-                  <select
-                    value={move[h.id]?.from ?? goals[0]?.id ?? ''}
-                    onChange={(e) => setMove({ ...move, [h.id]: { from: e.target.value, to: move[h.id]?.to ?? goals[1]?.id ?? '', pct: move[h.id]?.pct ?? '' } })}
-                    className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                  >
-                    {goals.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
-                  <span className="text-xs text-slate-500">to</span>
-                  <select
-                    value={move[h.id]?.to ?? goals[1]?.id ?? goals[0]?.id ?? ''}
-                    onChange={(e) => setMove({ ...move, [h.id]: { from: move[h.id]?.from ?? goals[0]?.id ?? '', to: e.target.value, pct: move[h.id]?.pct ?? '' } })}
-                    className="rounded-lg border border-slate-300 px-2 py-1.5 text-sm"
-                  >
-                    {goals.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
-                  <button
-                    onClick={() => doMove(h.id)}
-                    className="rounded-lg bg-slate-900 px-3 py-1.5 text-sm font-semibold text-white"
-                  >
-                    Move
-                  </button>
-                </div>
+                {(() => {
+                  const row = allocations[h.id] ?? {}
+                  const linked = goals.filter((g) => (row[g.id] ?? 0) > 0)
+                  const total = goals.reduce((s, g) => s + (row[g.id] ?? 0), 0)
+                  return (
+                    <>
+                      <p className="mt-1 text-sm leading-relaxed text-slate-700">
+                        {linked.length === 0
+                          ? 'Not linked to any goal yet — its value sits in Unassigned.'
+                          : linked.map((g) => `${row[g.id]}% → ${g.name}`).join(' · ')}
+                        {total < 100 && linked.length > 0 && (
+                          <span className="text-slate-500"> · {100 - total}% unassigned</span>
+                        )}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                        Funds reach goals through buckets now — one place to split a fund across
+                        goals, so the split can never disagree with the goal totals.
+                      </p>
+                      {onManageBuckets && (
+                        <button
+                          type="button"
+                          onClick={onManageBuckets}
+                          className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                        >
+                          Manage buckets →
+                        </button>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             </div>
           )
         })}
       </div>
+
+      {confirmRemoveId && (
+        <ConfirmSheet
+          open
+          title={`Remove ${holdings.find((x) => x.id === confirmRemoveId)?.name ?? 'this holding'}?`}
+          body="This cannot be undone — export a backup first if needed. Its goal links and bucket slices go with it."
+          confirmLabel="Remove holding"
+          danger
+          onConfirm={() => {
+            onUpdateHoldings(holdings.filter((x) => x.id !== confirmRemoveId))
+            setConfirmRemoveId(null)
+          }}
+          onCancel={() => setConfirmRemoveId(null)}
+        />
+      )}
+      {confirmCombine && (
+        <ConfirmSheet
+          open
+          title="Combine duplicate folios?"
+          body="Combine duplicate folios (Demat + Non-Demat) of the same fund into one summed holding? You can undo this afterwards from the same button."
+          confirmLabel="Combine funds"
+          onConfirm={doCombine}
+          onCancel={() => setConfirmCombine(false)}
+        />
+      )}
     </div>
   )
 }

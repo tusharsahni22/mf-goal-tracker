@@ -2,7 +2,9 @@ import { useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { AppState } from '../lib/types'
 import { exportJson, importJson } from '../lib/store'
+import { localDateString } from '../lib/format'
 import { haptics, isHapticsEnabled, setHapticsEnabled } from '../lib/haptics'
+import ConfirmSheet from './ConfirmSheet'
 
 export default function BackupTab({
   state,
@@ -29,16 +31,87 @@ export default function BackupTab({
   const [message, setMessage] = useState('')
   const [vibration, setVibration] = useState(isHapticsEnabled())
   const [busyCasDelete, setBusyCasDelete] = useState(false)
+  // In-app confirm (no window.confirm — native dialogs are auto-dismissed by
+  // automated browsers and suppressed by some webviews, so the button looked dead).
+  const [confirm, setConfirm] = useState<
+    | { kind: 'demo' }
+    | { kind: 'goals' }
+    | { kind: 'holdings' }
+    | { kind: 'cas' }
+    | { kind: 'buckets' }
+    | { kind: 'reset' }
+    | null
+  >(null)
 
   const doExport = () => {
     const blob = new Blob([exportJson(state)], { type: 'application/json' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
-    a.download = `mf-goal-tracker-backup-${new Date().toISOString().slice(0, 10)}.json`
+    a.download = `mf-goal-tracker-backup-${localDateString()}.json`
     a.click()
     URL.revokeObjectURL(url)
     setMessage('Backup downloaded. Keep it somewhere safe — it is the only copy outside this browser.')
+  }
+
+  /** Run the pending destructive action after the in-app confirm. */
+  const runConfirm = () => {
+    if (!confirm) return
+    if (confirm.kind === 'demo') {
+      onLoadDemo()
+      setMessage('Demo data loaded (29 Nov 2026 snapshot — sample data). Reset to empty any time from the Danger zone below.')
+    } else if (confirm.kind === 'goals') {
+      onDeleteGoalsOnly?.()
+      setMessage('All goals deleted. Holdings and CAS history were kept.')
+    } else if (confirm.kind === 'holdings') {
+      onDeleteHoldingsOnly?.()
+      setMessage('All holdings deleted. Goals and saved CAS history were kept.')
+    } else if (confirm.kind === 'cas') {
+      setBusyCasDelete(true)
+      Promise.resolve(onDeleteCasHistoryOnly?.())
+        .then(() => setMessage('Saved CAS history & archived assets deleted from MongoDB.'))
+        .catch((e) => setMessage(e instanceof Error ? e.message : 'Failed to delete CAS history.'))
+        .finally(() => setBusyCasDelete(false))
+    } else if (confirm.kind === 'buckets') {
+      onDeleteBucketsOnly?.()
+      setMessage('Buckets, fund groups, and activity log cleared.')
+    } else if (confirm.kind === 'reset') {
+      onReset()
+    }
+    setConfirm(null)
+  }
+
+  const confirmCopy: Record<NonNullable<typeof confirm>['kind'], { title: string; body: string; confirmLabel: string }> = {
+    demo: {
+      title: 'Load demo data?',
+      body: 'Load the 29 Nov 2026 demo snapshot (7 holdings, 7 goals — sample data, not your data)? Your current data will be replaced. Export a backup first if you have added anything you want to keep.',
+      confirmLabel: 'Load demo data',
+    },
+    goals: {
+      title: `Delete all ${state.goals.length} goal(s)?`,
+      body: 'Your holdings and CAS history will stay intact. Goal links on holdings will be removed.',
+      confirmLabel: 'Delete goals',
+    },
+    holdings: {
+      title: `Delete all ${state.holdings.length} holding(s)?`,
+      body: 'Your goals and saved CAS history will stay intact.',
+      confirmLabel: 'Delete holdings',
+    },
+    cas: {
+      title: 'Delete saved CAS history?',
+      body: 'Delete all saved CAS snapshots & archived older assets from MongoDB? Current holdings and goals will stay intact.',
+      confirmLabel: 'Delete CAS history',
+    },
+    buckets: {
+      title: 'Delete buckets & activity?',
+      body: 'Delete all buckets, fund groups, and activity log? Holdings and goals will stay intact.',
+      confirmLabel: 'Delete buckets',
+    },
+    reset: {
+      title: 'Clear ALL data & reset?',
+      body: 'This erases everything in this browser — holdings, goals, buckets, expenses — and resets to empty. Export a backup first if you want to keep anything.',
+      confirmLabel: 'Clear all data',
+    },
   }
 
   const doImportFile = async (file: File) => {
@@ -94,12 +167,7 @@ export default function BackupTab({
           a backup first if you have added anything you want to keep.
         </p>
         <button
-          onClick={() => {
-            if (window.confirm('Load the 29 Nov 2026 demo snapshot? Your current data will be replaced (export a backup first if needed).')) {
-              onLoadDemo()
-              setMessage('Demo data loaded (29 Nov 2026 snapshot — sample data). Reset to empty any time from the Danger zone below.')
-            }
-          }}
+          onClick={() => setConfirm({ kind: 'demo' })}
           className="mt-3 w-full rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 sm:w-auto"
         >
           Load demo data (29 Nov 2026 snapshot)
@@ -149,11 +217,7 @@ export default function BackupTab({
           {onDeleteGoalsOnly && (
             <button
               type="button"
-              onClick={() => {
-                if (!window.confirm(`Delete all ${state.goals.length} goal(s) and their links? Your holdings and CAS history will stay intact.`)) return
-                onDeleteGoalsOnly()
-                setMessage('All goals deleted. Holdings and CAS history were kept.')
-              }}
+              onClick={() => setConfirm({ kind: 'goals' })}
               className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
             >
               Delete Goals only ({state.goals.length})
@@ -162,11 +226,7 @@ export default function BackupTab({
           {onDeleteHoldingsOnly && (
             <button
               type="button"
-              onClick={() => {
-                if (!window.confirm(`Delete all ${state.holdings.length} holding(s)? Your goals and saved CAS history will stay intact.`)) return
-                onDeleteHoldingsOnly()
-                setMessage('All holdings deleted. Goals and saved CAS history were kept.')
-              }}
+              onClick={() => setConfirm({ kind: 'holdings' })}
               className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
             >
               Delete Holdings only ({state.holdings.length})
@@ -176,14 +236,7 @@ export default function BackupTab({
             <button
               type="button"
               disabled={busyCasDelete}
-              onClick={() => {
-                if (!window.confirm('Delete all saved CAS snapshots & archived older assets from MongoDB? Current holdings and goals will stay intact.')) return
-                setBusyCasDelete(true)
-                Promise.resolve(onDeleteCasHistoryOnly())
-                  .then(() => setMessage('Saved CAS history & archived assets deleted from MongoDB.'))
-                  .catch((e) => setMessage(e instanceof Error ? e.message : 'Failed to delete CAS history.'))
-                  .finally(() => setBusyCasDelete(false))
-              }}
+              onClick={() => setConfirm({ kind: 'cas' })}
               className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
             >
               {busyCasDelete ? 'Deleting CAS history…' : 'Delete Saved CAS History only (MongoDB)'}
@@ -192,11 +245,7 @@ export default function BackupTab({
           {onDeleteBucketsOnly && (
             <button
               type="button"
-              onClick={() => {
-                if (!window.confirm('Delete all buckets, fund groups, and activity log? Holdings and goals will stay intact.')) return
-                onDeleteBucketsOnly()
-                setMessage('Buckets, fund groups, and activity log cleared.')
-              }}
+              onClick={() => setConfirm({ kind: 'buckets' })}
               className="rounded-lg border border-rose-300 bg-white px-3 py-2 text-left text-xs font-semibold text-rose-700 hover:bg-rose-100"
             >
               Delete Buckets &amp; Activity only
@@ -206,15 +255,25 @@ export default function BackupTab({
 
         <div className="mt-4 border-t border-rose-200 pt-3">
           <button
-            onClick={() => {
-              if (window.confirm('Clear ALL data and reset to empty?')) onReset()
-            }}
+            onClick={() => setConfirm({ kind: 'reset' })}
             className="rounded-lg bg-rose-600 px-4 py-2 text-sm font-semibold text-white"
           >
             Clear all data &amp; reset to empty
           </button>
         </div>
       </div>
+
+      {confirm && (
+        <ConfirmSheet
+          open
+          title={confirmCopy[confirm.kind].title}
+          body={confirmCopy[confirm.kind].body}
+          confirmLabel={confirmCopy[confirm.kind].confirmLabel}
+          danger={confirm.kind !== 'demo'}
+          onConfirm={runConfirm}
+          onCancel={() => setConfirm(null)}
+        />
+      )}
 
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
         <h3 className="font-semibold text-slate-900">How this tracker works</h3>

@@ -1,5 +1,5 @@
 import type { Allocations, Goal, Holding } from './types'
-import { fmtDate, inr, pct } from './format'
+import { fmtDate, inr, localDateDaysAgo, localDateString, pct } from './format'
 import { dayChangeForHolding } from './analysis'
 import { computeGoalStats } from './goals'
 import { shortHoldingName } from './activity'
@@ -24,7 +24,7 @@ export function todayInsight(
     )
   }
   // Biggest SIP in the last 30 days.
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 24 * 3600 * 1000).toISOString().slice(0, 10)
+  const thirtyDaysAgo = localDateDaysAgo(30)
   let biggest: { amount: number; name: string; date: string } | null = null
   for (const h of holdings) {
     for (const t of h.transactions ?? []) {
@@ -65,7 +65,7 @@ export function milestones(
   allTimeHigh: number | null,
 ): Milestone[] {
   const out: Milestone[] = []
-  const today = new Date().toISOString().slice(0, 10)
+  const today = localDateString()
   const stats = computeGoalStats(goals, holdings, allocations)
   for (const s of stats) {
     for (const t of [25, 50, 75, 100]) {
@@ -88,7 +88,7 @@ export function milestones(
       const anniv = new Date(now.getFullYear(), first.getMonth(), first.getDate())
       if (anniv <= now) {
         out.push({
-          date: anniv.toISOString().slice(0, 10),
+          date: localDateString(anniv),
           text: `${years} year${years === 1 ? '' : 's'} of investing in ${shortHoldingName(h.name)} — started ${fmtDate(txns[0].date)}.`,
         })
       }
@@ -100,7 +100,13 @@ export function milestones(
   return out.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8)
 }
 
-/** Consecutive-day check-in streak from locally stored check-in dates. */
+/**
+ * Consecutive-day check-in streak from locally stored check-in dates.
+ * Check-ins are stamped with the DEVICE-local date (see App.refreshNav), so
+ * the walk must use local dates too — the UTC slice is yesterday in IST
+ * evenings, which made every early-morning check-in invisible and the streak
+ * never started (Dec 2026 bug).
+ */
 export function streak(checkIns: string[]): { days: number; last: string | null } {
   if (checkIns.length === 0) return { days: 0, last: null }
   const set = new Set(checkIns)
@@ -108,8 +114,8 @@ export function streak(checkIns: string[]): { days: number; last: string | null 
   let days = 0
   const d = new Date()
   // If today isn't checked in yet, the streak counts up to yesterday.
-  if (!set.has(d.toISOString().slice(0, 10))) d.setDate(d.getDate() - 1)
-  while (set.has(d.toISOString().slice(0, 10))) {
+  if (!set.has(localDateString(d))) d.setDate(d.getDate() - 1)
+  while (set.has(localDateString(d))) {
     days += 1
     d.setDate(d.getDate() - 1)
   }

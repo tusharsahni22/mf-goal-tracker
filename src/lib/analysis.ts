@@ -1,5 +1,15 @@
 import type { Holding, Tx } from './types'
-import { monthsUntil } from './format'
+import { localDateString, monthsUntil } from './format'
+
+/** True when a holding's current value is still unknown (NAV pending) — its stored currentValue is only the invested placeholder. */
+export function isValuePending(h: Holding): boolean {
+  return h.valuePending === true
+}
+
+/** Current value that is safe to add into totals: 0 while the NAV is pending. */
+export function knownCurrentValue(h: Holding): number {
+  return h.valuePending ? 0 : h.currentValue
+}
 
 export type AssetClass = 'equity' | 'debt' | 'gold'
 
@@ -43,8 +53,12 @@ export function projectRange(current: number, monthlySip: number, months: number
 /**
  * Months until the goal is reached at `monthlySip` and `annualRate`, starting from `current`.
  * Returns 0 if already funded, Infinity if it never reaches (no SIP and no growth).
+ * Default rate is 11% — the "expected" rate used by every finish-date display
+ * (goal card, projection chart, extra-SIP card, Dashboard) so they all agree.
+ * The goal card used 10% while the chart used 11%, which showed 95 months in
+ * one place and 98 in another for the same goal (Dec 2026 bug).
  */
-export function monthsToReach(current: number, target: number, monthlySip: number, annualRate = 0.1): number {
+export function monthsToReach(current: number, target: number, monthlySip: number, annualRate = 0.11): number {
   if (current >= target) return 0
   const r = annualRate / 12
   if (r <= 0) {
@@ -61,7 +75,8 @@ export function monthsToReach(current: number, target: number, monthlySip: numbe
 export function finishDateISO(months: number, from = new Date()): string | null {
   if (!Number.isFinite(months)) return null
   const d = new Date(from.getFullYear(), from.getMonth() + months, from.getDate())
-  return d.toISOString().slice(0, 10)
+  // Local date, not the UTC slice — toISOString() shifts a local-midnight date back a day in IST.
+  return localDateString(d)
 }
 
 /**

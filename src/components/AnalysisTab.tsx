@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { classifyHolding, dayChangeForHolding, fifoGains, glideEquityPct, riskFromNavHistory } from '../lib/analysis'
+import { classifyHolding, fifoGains, glideEquityPct, riskFromNavHistory } from '../lib/analysis'
+import { haptics } from '../lib/haptics'
 import { fetchLatestNav, fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats } from '../lib/goals'
 import { fmtDate, inr, inrShort, pct, uid } from '../lib/format'
-import { xirr } from '../lib/xirr'
 import { LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview } from '../lib/tax'
 import {
   drawdownSeries,
@@ -15,6 +15,14 @@ import {
   toMs,
 } from '../lib/charts'
 import { GroupedBars, LineChart } from './charts'
+import ConfirmSheet from './ConfirmSheet'
+import {
+  bucketPercentTotals,
+  bucketValue,
+  freePercentForHolding,
+  overCapHoldings,
+  unassignedValue,
+} from '../lib/buckets'
 import Explain from './Explain'
 
 const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmark proxy)
@@ -48,8 +56,15 @@ export default function AnalysisTab({
   const [nifty, setNifty] = useState<NavPoint[] | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
-  const [newBucketName, setNewBucketName] = useState('')
-  const [newBucketHoldings, setNewBucketHoldings] = useState<string[]>([])
+  // Bucket editor draft: null = no editor open. Members are holdingId -> % of that fund.
+  const [bucketDraft, setBucketDraft] = useState<{
+    id: string | null
+    name: string
+    goalId: string | null
+    targetAmount: string
+    members: Record<string, number>
+  } | null>(null)
+  const [deleteBucketId, setDeleteBucketId] = useState<string | null>(null)
 
   // --- Redeem preview state ---
   const [redeemId, setRedeemId] = useState<string | null>(null)
@@ -144,21 +159,19 @@ export default function AnalysisTab({
     return { ...s, currentEquityPct, targetEquityPct, drift, moveAmount }
   })
 
-  // --- Buckets: auto (Equity / Debt / Gold) + custom ---
-  const autoBuckets: { name: string; holdings: Holding[] }[] = [
-    { name: 'Equity', holdings: holdings.filter((h) => classifyHolding(h) === 'equity') },
-    { name: 'Debt / Liquid', holdings: holdings.filter((h) => classifyHolding(h) === 'debt') },
-    { name: 'Gold', holdings: holdings.filter((h) => classifyHolding(h) === 'gold') },
-  ]
-  const bucketView = (name: string, hs: Holding[]) => {
-    const invested = hs.reduce((s, h) => s + h.invested, 0)
-    const current = hs.reduce((s, h) => s + h.currentValue, 0)
-    const txns = hs.flatMap((h) => h.transactions ?? [])
-    const live = txns.length > 0 ? xirr(txns, current, new Date().toISOString().slice(0, 10)) : null
-    const day = hs.reduce((s, h) => s + (dayChangeForHolding(h)?.amount ?? 0), 0)
-    const dayKnown = hs.some((h) => dayChangeForHolding(h) !== null)
-    return { name, invested, current, gainPct: invested > 0 ? ((current - invested) / invested) * 100 : 0, live, day, dayKnown, count: hs.length }
-  }
+  // --- Buckets: auto (Equity / Debt / Gold) are computed VIEWS, not allocation
+  // buckets — the same fund always sits in exactly one view, so they never
+  // double-count and must never be summed with each other. ---
+  const autoBuckets: Bucket[] = (['equity', 'debt', 'gold'] as const).map((cls) => ({
+    id: `auto-${cls}`,
+    name: cls === 'equity' ? 'Equity' : cls === 'debt' ? 'Debt / Liquid' : 'Gold',
+    members: holdings
+      .filter((h) => classifyHolding(h) === cls)
+      .map((h) => ({ holdingId: h.id, percent: 100 })),
+  }))
+  // Holdings whose bucket %s add up to over 100% (legacy data only — the editor blocks it).
+  const overCap = overCapHoldings(buckets)
+  const unassigned = unassignedValue(holdings, buckets)
 
   // --- Capital gains (FIFO) ---
   const gains = holdings.map((h) => ({ holding: h, g: fifoGains(h) }))
@@ -190,7 +203,6 @@ export default function AnalysisTab({
     }
     return covered > 0 ? sum / covered : null
   }
-  const niftyStats = nifty ? riskFromNavHistory(nifty.slice(-756)) : null
   const windows: { label: string; days: number }[] = [
     { label: '1m', days: 21 },
     { label: '3m', days: 63 },
@@ -284,14 +296,32 @@ export default function AnalysisTab({
 
       <Section
         title="Buckets"
-        sub="Group holdings portfolio-wide or inside a goal. Each bucket shows its own return and 1-day change. XIRR is live only where CAS transactions exist; otherwise the blended gain % is shown."
+        sub="Buckets are how funds map to goals: each bucket holds % slices of funds and links to exactly one goal. A fund's slices across all buckets must add up to 100% or less — the rest stays Unassigned. Auto buckets (Equity / Debt / Gold) are read-only views, not allocations — they are never summed."
       >
-        <div className="grid gap-3 sm:grid-cols-3">
+        {overCap.length > 0 && (
+          <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+            <p className="font-semibold">Some funds are over-assigned — please fix:</p>
+            <ul className="mt-1 list-disc pl-5">
+              {overCap.map((o) => (
+                <li key={o.holdingId}>
+                  {holdings.find((h) => h.id === o.holdingId)?.name ?? 'Unknown fund'} — {o.total}% across buckets (max 100%). Reduce a slice below.
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <p className="text-sm font-semibold text-slate-900">Auto views — never summed</p>
+        <div className="mt-2 grid gap-3 sm:grid-cols-3">
           {autoBuckets.map((b) => {
-            const v = bucketView(b.name, b.holdings)
+            const v = bucketValue(b, holdings)
             return (
-              <div key={b.name} className="rounded-xl border border-slate-200 p-4">
-                <p className="font-semibold text-slate-900">{v.name} <span className="text-xs font-normal text-slate-500">· {v.count} holdings</span></p>
+              <div key={b.id} className="rounded-xl border border-slate-200 p-4">
+                <p className="font-semibold text-slate-900">
+                  {b.name}{' '}
+                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">view</span>{' '}
+                  <span className="text-xs font-normal text-slate-500">· {v.count} holdings</span>
+                </p>
                 <p className="mt-2 text-lg font-bold">{inr(v.current)}</p>
                 <p className="text-xs text-slate-500">Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
                 <p className={`mt-1 text-xs font-medium ${v.day >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
@@ -301,69 +331,277 @@ export default function AnalysisTab({
             )
           })}
         </div>
+
         <div className="mt-5">
-          <p className="text-sm font-semibold text-slate-900">Your buckets</p>
-          {buckets.length === 0 && <p className="mt-1 text-xs text-slate-500">No custom buckets yet — create one below.</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm font-semibold text-slate-900">Your buckets</p>
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap()
+                setBucketDraft({ id: null, name: '', goalId: null, targetAmount: '', members: {} })
+              }}
+              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+            >
+              + New bucket
+            </button>
+          </div>
+          {buckets.length === 0 && (
+            <p className="mt-1 text-xs text-slate-500">
+              No custom buckets yet — create one to split funds across goals. A goal can have many buckets.
+            </p>
+          )}
           <div className="mt-2 grid gap-3 sm:grid-cols-2">
             {buckets.map((b) => {
-              const hs = holdings.filter((h) => b.holdingIds.includes(h.id))
-              const v = bucketView(b.name, hs)
+              const v = bucketValue(b, holdings)
+              const goal = goals.find((g) => g.id === b.goalId)
+              const target = b.targetAmount ?? goal?.targetAmount
+              const prog = target != null && target > 0 ? (v.current / target) * 100 : null
               return (
                 <div key={b.id} className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex items-start justify-between">
-                    <p className="font-semibold text-slate-900">{v.name} <span className="text-xs font-normal text-slate-500">· {v.count} holdings</span></p>
-                    <button
-                      onClick={() => onUpdateBuckets(buckets.filter((x) => x.id !== b.id))}
-                      className="text-xs font-medium text-rose-600"
-                    >
-                      Delete
-                    </button>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-semibold text-slate-900">{b.name}</p>
+                      <p className="text-xs text-slate-500">
+                        {goal ? `Feeds ${goal.name}` : 'No goal — just a group'}
+                        {target != null ? ` · target ${inr(target)}` : ''}
+                        {prog != null ? ` · ${pct(prog)} reached` : ''}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBucketDraft({
+                            id: b.id,
+                            name: b.name,
+                            goalId: b.goalId ?? null,
+                            targetAmount: b.targetAmount != null ? String(b.targetAmount) : '',
+                            members: Object.fromEntries(b.members.map((m) => [m.holdingId, m.percent])),
+                          })
+                        }
+                        className="text-xs font-medium text-indigo-600"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeleteBucketId(b.id)}
+                        className="text-xs font-medium text-rose-600"
+                      >
+                        Delete
+                      </button>
+                    </div>
                   </div>
                   <p className="mt-2 text-lg font-bold">{inr(v.current)}</p>
                   <p className="text-xs text-slate-500">Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
                   <p className={`mt-1 text-xs font-medium ${v.day >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                     1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
                   </p>
+                  {v.pendingInvested > 0 && (
+                    <p className="mt-1 text-xs font-medium text-amber-700">
+                      {inr(v.pendingInvested)} pending NAV — not counted above yet.
+                    </p>
+                  )}
+                  {prog != null && (
+                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
+                      <div className="h-full rounded-full bg-indigo-600" style={{ width: `${Math.min(100, Math.max(0, prog))}%` }} />
+                    </div>
+                  )}
+                  <ul className="mt-2 space-y-1 text-xs">
+                    {b.members.filter((m) => m.percent > 0).map((m) => {
+                      const h = holdings.find((x) => x.id === m.holdingId)
+                      return (
+                        <li key={m.holdingId} className="flex items-start justify-between gap-2">
+                          <span className="min-w-0 flex-1 text-slate-700">{h?.name ?? 'Removed fund'}</span>
+                          <span className="shrink-0 font-semibold text-slate-900">
+                            {m.percent}% · {h ? inr((h.currentValue * m.percent) / 100) : '—'}
+                          </span>
+                        </li>
+                      )
+                    })}
+                  </ul>
                 </div>
               )
             })}
           </div>
-          <div className="mt-4 rounded-xl bg-slate-50 p-3">
-            <input
-              value={newBucketName}
-              onChange={(e) => setNewBucketName(e.target.value)}
-              placeholder="New bucket name, e.g. Core equity"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm sm:max-w-xs"
-            />
-            <div className="mt-2 flex flex-wrap gap-2">
-              {holdings.map((h) => (
-                <label key={h.id} className="flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-xs">
-                  <input
-                    type="checkbox"
-                    checked={newBucketHoldings.includes(h.id)}
-                    onChange={(e) =>
-                      setNewBucketHoldings(
-                        e.target.checked ? [...newBucketHoldings, h.id] : newBucketHoldings.filter((x) => x !== h.id),
-                      )
-                    }
-                  />
-                  {h.name.split(' — ')[0]}
-                </label>
-              ))}
-            </div>
-            <button
-              onClick={() => {
-                if (!newBucketName.trim() || newBucketHoldings.length === 0) return
-                onUpdateBuckets([...buckets, { id: uid('bucket'), name: newBucketName.trim(), holdingIds: newBucketHoldings }])
-                setNewBucketName('')
-                setNewBucketHoldings([])
-              }}
-              className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
-            >
-              Create bucket
-            </button>
-          </div>
         </div>
+
+        <div className="mt-4 rounded-xl border border-slate-200 p-4">
+          <p className="font-semibold text-slate-900">
+            Unassigned{' '}
+            <span className="text-xs font-normal text-slate-500">· the remainder of every fund that isn&apos;t in a bucket yet</span>
+          </p>
+          <p className="mt-2 text-lg font-bold">{inr(unassigned.current)}</p>
+          <p className="text-xs text-slate-500">
+            Invested {inr(unassigned.invested)}
+            {unassigned.pendingInvested > 0 ? ` · ${inr(unassigned.pendingInvested)} pending NAV` : ''}
+          </p>
+        </div>
+
+        {bucketDraft && (() => {
+          const totals = bucketPercentTotals(buckets, bucketDraft.id ?? undefined)
+          const errors: string[] = []
+          for (const [hid, p] of Object.entries(bucketDraft.members)) {
+            if (p <= 0) continue
+            const total = (totals[hid] ?? 0) + p
+            if (total > 100) {
+              const h = holdings.find((x) => x.id === hid)
+              errors.push(`${h?.name ?? 'A fund'} totals ${total}% across buckets — max 100%.`)
+            }
+          }
+          const draftGoal = goals.find((g) => g.id === bucketDraft.goalId)
+          const saveDraft = () => {
+            if (errors.length > 0 || !bucketDraft.name.trim()) return
+            const members = Object.entries(bucketDraft.members)
+              .filter(([, p]) => p > 0)
+              .map(([holdingId, percent]) => ({ holdingId, percent }))
+            const b: Bucket = {
+              id: bucketDraft.id ?? uid('bucket'),
+              name: bucketDraft.name.trim(),
+              goalId: bucketDraft.goalId,
+              targetAmount: bucketDraft.targetAmount ? Number(bucketDraft.targetAmount) : undefined,
+              members,
+            }
+            onUpdateBuckets(
+              bucketDraft.id ? buckets.map((x) => (x.id === bucketDraft.id ? b : x)) : [...buckets, b],
+            )
+            setBucketDraft(null)
+          }
+          return (
+            <div className="mt-4 rounded-xl border border-indigo-200 bg-indigo-50/50 p-4">
+              <p className="text-sm font-semibold text-slate-900">{bucketDraft.id ? 'Edit bucket' : 'New bucket'}</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs font-medium text-slate-500">
+                  Name
+                  <input
+                    value={bucketDraft.name}
+                    onChange={(e) => setBucketDraft({ ...bucketDraft, name: e.target.value })}
+                    placeholder="e.g. Core equity"
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </label>
+                <label className="block text-xs font-medium text-slate-500">
+                  Goal (optional)
+                  <select
+                    value={bucketDraft.goalId ?? ''}
+                    onChange={(e) => setBucketDraft({ ...bucketDraft, goalId: e.target.value || null })}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  >
+                    <option value="">No goal — just a group</option>
+                    {goals.map((g) => (
+                      <option key={g.id} value={g.id}>{g.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block text-xs font-medium text-slate-500">
+                  Target (optional)
+                  <input
+                    type="number"
+                    min={0}
+                    value={bucketDraft.targetAmount}
+                    onChange={(e) => setBucketDraft({ ...bucketDraft, targetAmount: e.target.value })}
+                    placeholder={draftGoal ? `Goal target ${inr(draftGoal.targetAmount)}` : 'e.g. 500000'}
+                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  />
+                </label>
+              </div>
+              <p className="mt-4 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Funds in this bucket — % of each fund
+              </p>
+              <div className="mt-2 space-y-3">
+                {holdings.map((h) => {
+                  const cur = bucketDraft.members[h.id] ?? 0
+                  const free = freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined)
+                  return (
+                    <div key={h.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2">
+                      <div className="flex items-baseline justify-between gap-2 text-sm">
+                        <span className="min-w-0 flex-1 truncate text-slate-800">{h.name}</span>
+                        <span className="shrink-0 font-semibold text-slate-900">
+                          {cur}%{free > 0 ? <span className="font-normal text-slate-500"> · {free}% free</span> : <span className="font-normal text-slate-500"> · fully assigned</span>}
+                        </span>
+                      </div>
+                      <div className="mt-1 flex items-center gap-2">
+                        <input
+                          type="range"
+                          min={0}
+                          max={free}
+                          value={cur}
+                          onChange={(e) =>
+                            setBucketDraft({
+                              ...bucketDraft,
+                              members: { ...bucketDraft.members, [h.id]: Number(e.target.value) },
+                            })
+                          }
+                          className="min-w-0 flex-1"
+                          aria-label={`${h.name} percent in bucket`}
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          max={free}
+                          placeholder="0"
+                          value={cur === 0 ? '' : String(cur)}
+                          onFocus={(e) => e.currentTarget.select()}
+                          onChange={(e) => {
+                            const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
+                            setBucketDraft({
+                              ...bucketDraft,
+                              members: { ...bucketDraft.members, [h.id]: Math.max(0, Math.min(free, Number(cleaned) || 0)) },
+                            })
+                          }}
+                          className="w-16 shrink-0 rounded-md border border-slate-300 px-2 py-1 text-right text-sm"
+                          aria-label={`${h.name} percent in bucket`}
+                        />
+                        <span className="text-xs text-slate-500">%</span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {inr((h.currentValue * cur) / 100)} of this fund in this bucket
+                      </p>
+                    </div>
+                  )
+                })}
+              </div>
+              {errors.length > 0 && (
+                <ul className="mt-2 space-y-1 text-xs text-rose-600">
+                  {errors.map((e) => <li key={e}>{e}</li>)}
+                </ul>
+              )}
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  onClick={saveDraft}
+                  disabled={errors.length > 0 || !bucketDraft.name.trim()}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  Save bucket
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBucketDraft(null)}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700"
+                >
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )
+        })()}
+
+        {deleteBucketId && (
+          <ConfirmSheet
+            open
+            title={`Delete bucket "${buckets.find((b) => b.id === deleteBucketId)?.name ?? ''}"?`}
+            body="Its funds return to Unassigned — no money is deleted, just the grouping."
+            confirmLabel="Delete bucket"
+            danger
+            onConfirm={() => {
+              onUpdateBuckets(buckets.filter((b) => b.id !== deleteBucketId))
+              setDeleteBucketId(null)
+            }}
+            onCancel={() => setDeleteBucketId(null)}
+          />
+        )}
       </Section>
 
       <Section
@@ -582,15 +820,15 @@ export default function AnalysisTab({
           <div className="space-y-2 md:hidden">
             {holdings.filter((h) => h.schemeCode != null).map((h) => {
               const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-              const r = hist ? riskFromNavHistory(hist.slice(-756)) : null
+              const r = hist ? riskFromNavHistory(hist) : null
               return (
                 <div key={h.id} className="rounded-xl border border-slate-200 p-3">
                   <p className="font-semibold text-slate-900">{h.name.split(' — ')[0]}</p>
                   <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-                    <p className="text-xs text-slate-500">Volatility (ann.)</p><p className="text-right font-medium">{r?.volatilityPct != null ? pct(r.volatilityPct) : '—'}</p>
-                    <p className="text-xs text-slate-500">Worst drawdown</p><p className="text-right font-medium text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : '—'}</p>
-                    <p className="text-xs text-slate-500">1y return</p><p className="text-right font-medium">{r?.return1y != null ? pct(r.return1y) : '—'}</p>
-                    <p className="text-xs text-slate-500">3y return</p><p className="text-right font-medium">{r?.return3y != null ? pct(r.return3y) : '—'}</p>
+                    <p className="text-xs text-slate-500">Volatility (ann.)</p><p className="text-right font-medium">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</p>
+                    <p className="text-xs text-slate-500">Worst drawdown</p><p className="text-right font-medium text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</p>
+                    <p className="text-xs text-slate-500">1y return</p><p className="text-right font-medium">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</p>
+                    <p className="text-xs text-slate-500">3y return</p><p className="text-right font-medium">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</p>
                   </div>
                 </div>
               )
@@ -610,14 +848,14 @@ export default function AnalysisTab({
               <tbody>
                 {holdings.filter((h) => h.schemeCode != null).map((h) => {
                   const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-                  const r = hist ? riskFromNavHistory(hist.slice(-756)) : null
+                  const r = hist ? riskFromNavHistory(hist) : null
                   return (
                     <tr key={h.id} className="border-b border-slate-100 last:border-0">
                       <td className="py-2 pr-3 font-medium">{h.name.split(' — ')[0]}</td>
-                      <td className="py-2 pr-3">{r?.volatilityPct != null ? pct(r.volatilityPct) : '—'}</td>
-                      <td className="py-2 pr-3 text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : '—'}</td>
-                      <td className="py-2 pr-3">{r?.return1y != null ? pct(r.return1y) : '—'}</td>
-                      <td className="py-2">{r?.return3y != null ? pct(r.return3y) : '—'}</td>
+                      <td className="py-2 pr-3">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</td>
+                      <td className="py-2 pr-3 text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</td>
+                      <td className="py-2 pr-3">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</td>
+                      <td className="py-2">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</td>
                     </tr>
                   )
                 })}
@@ -741,8 +979,6 @@ export default function AnalysisTab({
               {windows.map((w) => {
                 const p = portfolioWindowReturn(w.days)
                 const n = windowReturn(nifty ?? undefined, w.days)
-                const nifty1y = niftyStats
-                void nifty1y
                 return (
                   <tr key={w.label} className="border-b border-slate-100 last:border-0">
                     <td className="py-2 pr-3 font-medium">{w.label}</td>

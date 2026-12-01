@@ -38,7 +38,7 @@ export function combineSameHoldings(
   holdings: Holding[],
   allocations: Allocations,
   goals: Goal[],
-): { holdings: Holding[]; allocations: Allocations } {
+): { holdings: Holding[]; allocations: Allocations; idMap: Record<string, string> } {
   const groups = new Map<string, Holding[]>()
   for (const h of holdings) {
     const k = normalizeFundKey(h)
@@ -49,11 +49,16 @@ export function combineSameHoldings(
 
   const nextHoldings: Holding[] = []
   const nextAllocations: Allocations = {}
+  // Old holding id → merged holding id (identity for unmerged holdings), so
+  // bucket members can be remapped through a combine instead of silently
+  // pointing at holdings that no longer exist.
+  const idMap: Record<string, string> = {}
 
   for (const group of groups.values()) {
     if (group.length === 1) {
       const only = group[0]
       nextHoldings.push(only)
+      idMap[only.id] = only.id
       if (allocations[only.id]) nextAllocations[only.id] = { ...allocations[only.id] }
       continue
     }
@@ -81,12 +86,16 @@ export function combineSameHoldings(
       name: cleanName,
       invested: totalInvested,
       currentValue: totalCurrent,
+      // Pending if ANY folio is pending — the merged value is only fully known
+      // once every part has a real NAV.
+      valuePending: group.some((h) => h.valuePending),
       units: totalUnits,
       folio: folios.length > 0 ? folios.join(', ') : primary.folio,
       broker: brokers.length > 0 ? brokers.join(', ') : primary.broker,
       transactions: txns,
     }
     nextHoldings.push(merged)
+    for (const h of group) idMap[h.id] = merged.id
 
     // Value-weighted allocation across goals
     const row: Record<string, number> = {}
@@ -102,5 +111,5 @@ export function combineSameHoldings(
     nextAllocations[merged.id] = row
   }
 
-  return { holdings: nextHoldings, allocations: nextAllocations }
+  return { holdings: nextHoldings, allocations: nextAllocations, idMap }
 }

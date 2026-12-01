@@ -5,6 +5,8 @@
  * (data[0] is the latest NAV, data[1] the previous business day). Search: GET /mf/search?q=<name>.
  */
 
+import { localDateString } from './format'
+
 export interface NavResult {
   nav: number
   date: string
@@ -142,7 +144,7 @@ async function fetchLatestNavDirect(schemeCode: number): Promise<NavResult> {
   // so every fund gets both latest NAV and previous-day NAV fast without dropped downloads.
   const end = new Date()
   const start = new Date(end.getTime() - 14 * 24 * 3600 * 1000)
-  const fmt = (d: Date) => d.toISOString().slice(0, 10)
+  const fmt = (d: Date) => localDateString(d)
 
   try {
     const recentJson = (await fetchJson(
@@ -224,7 +226,7 @@ export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
 export async function fetchNavHistory(schemeCode: number): Promise<NavPoint[]> {
   const end = new Date()
   const start = new Date(end.getTime() - 5 * 365 * 24 * 3600 * 1000)
-  const fmt = (d: Date) => d.toISOString().slice(0, 10)
+  const fmt = (d: Date) => localDateString(d)
   let json = (await fetchJson(
     `https://api.mfapi.in/mf/${schemeCode}?startDate=${fmt(start)}&endDate=${fmt(end)}`,
   )) as {

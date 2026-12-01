@@ -1,4 +1,5 @@
 import type { Allocations, AppState, Goal, Holding } from './types'
+import { bucketsFromAllocations } from './buckets'
 
 /**
  * Seed data — 29 Nov 2026 plan. Values are a SNAPSHOT as of 29 Nov 2026.
@@ -47,6 +48,7 @@ export function seedGoals(): Goal[] {
       targetDate: '2050-07-22',
       monthlySip: 0,
       note: 'Target ₹10.12 Cr at age 50 (24y from 2026). Not reachable at ₹50k/mo flat — needs salary growth / later retirement / lower target. Decision open.',
+      isRetirement: true,
     },
     {
       id: 'goal-child1',
@@ -124,11 +126,14 @@ export function seedAllocations(holdings: Holding[], goals: Goal[]): Allocations
 export function seedState(): AppState {
   const goals = seedGoals()
   const holdings = seedHoldings()
+  const allocations = seedAllocations(holdings, goals)
   return {
     version: 1,
     holdings,
     goals,
-    allocations: seedAllocations(holdings, goals),
+    allocations,
+    // Demo buckets mirror the seed allocations (equity → Retirement, liquid → Emergency, gold → Gold Reserve).
+    buckets: bucketsFromAllocations(allocations, holdings, goals),
     snapshotXirr: SNAPSHOT_XIRR,
     lastNavRefresh: null,
     navError: null,
@@ -148,10 +153,12 @@ export function emptyState(): AppState {
     holdings: [],
     goals: [],
     allocations: {},
+    buckets: [],
     snapshotXirr: 0,
     lastNavRefresh: null,
     navError: null,
     expenses: [],
     expenseBudgets: {},
+    dateOfBirth: '2000-07-22',
   }
 }

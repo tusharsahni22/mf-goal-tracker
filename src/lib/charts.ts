@@ -1,5 +1,6 @@
 import type { Holding } from './types'
 import type { NavPoint } from './nav'
+import { localDateString } from './format'
 
 export interface SeriesPoint {
   x: number // ms epoch for dates, or a plain number (e.g. month index)
@@ -225,9 +226,10 @@ export function monthlyFlowSeries(
     const start = new Date(y, mo - 1, 1)
     const end = new Date(y, mo, 0) // last day of the month
     const prevEnd = new Date(y, mo - 1, 0)
-    const startDate = start.toISOString().slice(0, 10)
-    const endDate = end.toISOString().slice(0, 10)
-    const prevDate = prevEnd.toISOString().slice(0, 10)
+    // Local dates — toISOString() on a local-midnight date shifts it back a day in IST.
+    const startDate = localDateString(start)
+    const endDate = localDateString(end)
+    const prevDate = localDateString(prevEnd)
     const row = byMonth.get(m)!
     const vStart = valueAt(prevDate)
     const vEnd = valueAt(endDate)

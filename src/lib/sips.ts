@@ -1,4 +1,4 @@
-import { uid } from './format'
+import { localDateString, uid } from './format'
 import type { Holding, SipEntry } from './types'
 
 /**
@@ -8,7 +8,7 @@ import type { Holding, SipEntry } from './types'
 export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date()): SipEntry[] {
   const cutoff = new Date(asOfDate)
   cutoff.setDate(cutoff.getDate() - 120)
-  const cutoffIso = cutoff.toISOString().slice(0, 10)
+  const cutoffIso = localDateString(cutoff)
   const out: SipEntry[] = []
 
   for (const h of holdings) {

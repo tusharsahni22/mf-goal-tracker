@@ -1,5 +1,5 @@
 import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
-import { fmtDate, inr, inrShort, pct } from '../lib/format'
+import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
 import { extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
@@ -149,9 +149,11 @@ export default function Dashboard({
     [combineHoldingsTable, holdings, allocations, goals],
   )
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
-  const current = holdings.reduce((s, h) => s + h.currentValue, 0)
-  const gain = current - invested
-  const gainPct = invested > 0 ? (gain / invested) * 100 : 0
+  const pendingInvested = holdings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
+  const knownInvested = invested - pendingInvested
+  const current = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
+  const gain = current - knownInvested
+  const gainPct = knownInvested > 0 ? (gain / knownInvested) * 100 : 0
   const withUnits = holdings.filter((h) => h.units != null).length
   const isEmpty = holdings.length === 0
   // All-time high for the milestones card — from the same cached NAV histories
@@ -205,7 +207,13 @@ export default function Dashboard({
         <StatCard
           label="Current value"
           value={inr(current)}
-          sub={isEmpty ? 'Add a fund or import a CAS' : `What it is worth today at the latest NAV (${withUnits} of ${holdings.length} have units)`}
+          sub={
+            isEmpty
+              ? 'Add a fund or import a CAS'
+              : pendingInvested > 0
+                ? `Known value only — ${inr(pendingInvested)} pending NAV (${withUnits} of ${holdings.length} have units)`
+                : `What it is worth today at the latest NAV (${withUnits} of ${holdings.length} have units)`
+          }
         />
         <StatCard
           label="Gain / loss"
@@ -254,7 +262,7 @@ export default function Dashboard({
       {!isEmpty && (() => {
         const allTxns = holdings.flatMap((h) => h.transactions ?? [])
         if (allTxns.length === 0) return null
-        const today = new Date().toISOString().slice(0, 10)
+        const today = localDateString()
         const rXirr = realXirr(allTxns, current, today)
         const rGain = realGain(allTxns, current, today)
         return (
@@ -381,8 +389,8 @@ export default function Dashboard({
                 </p>
                 <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
                   <p className="text-xs text-slate-500">Invested</p><p className="text-right font-medium">{inr(h.invested)}</p>
-                  <p className="text-xs text-slate-500">Current</p><p className="text-right font-semibold">{inr(h.currentValue)}</p>
-                  <p className="text-xs text-slate-500">Gain</p><p className={`text-right font-medium ${g >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{g >= 0 ? '+' : ''}{inr(g)}</p>
+                  <p className="text-xs text-slate-500">Current</p><p className="text-right font-semibold">{h.valuePending ? '— pending NAV' : inr(h.currentValue)}</p>
+                  <p className="text-xs text-slate-500">Gain</p><p className={`text-right font-medium ${g >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>{h.valuePending ? '—' : `${g >= 0 ? '+' : ''}${inr(g)}`}</p>
                   <p className="text-xs text-slate-500">Units / NAV</p><p className="text-right">{h.units != null ? h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}{h.nav != null ? ` · ₹${h.nav.toLocaleString('en-IN', { maximumFractionDigits: 4 })}` : ''}</p>
                 </div>
               </div>
@@ -421,10 +429,9 @@ export default function Dashboard({
                       {h.units != null ? h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
                     </td>
                     <td className="py-3 pr-3 text-slate-700">{inr(h.invested)}</td>
-                    <td className="py-3 pr-3 font-medium text-slate-900">{inr(h.currentValue)}</td>
+                    <td className="py-3 pr-3 font-medium text-slate-900">{h.valuePending ? '— pending NAV' : inr(h.currentValue)}</td>
                     <td className={`py-3 pr-3 font-medium ${g >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                      {g >= 0 ? '+' : ''}
-                      {inr(g)}
+                      {h.valuePending ? '—' : (<>{g >= 0 ? '+' : ''}{inr(g)}</>)}
                     </td>
                     <td className="py-3 text-slate-700">
                       {h.nav != null ? (

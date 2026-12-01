@@ -1,19 +1,23 @@
+/** Normalise -0 to 0 — Math.round(-0.4) is -0, which formats as "₹-0" / "-0.0%". */
+const nz = (n: number): number => (n === 0 ? 0 : n)
+
 export function inr(n: number): string {
-  return '₹' + Math.round(n).toLocaleString('en-IN')
+  return '₹' + Math.round(nz(n)).toLocaleString('en-IN')
 }
 
 export function inrPrecise(n: number): string {
   return (
     '₹' +
-    n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    nz(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   )
 }
 
 export function inrShort(n: number): string {
-  if (Math.abs(n) >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`
-  if (Math.abs(n) >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`
-  if (Math.abs(n) >= 1e3) return `₹${(n / 1e3).toFixed(1)}k`
-  return inr(n)
+  const v = nz(n)
+  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`
+  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`
+  if (Math.abs(v) >= 1e3) return `₹${(v / 1e3).toFixed(1)}k`
+  return inr(v)
 }
 
 /**
@@ -22,7 +26,28 @@ export function inrShort(n: number): string {
  * decimal shows "0.2%" instead of "20.8%" (bug fixed 30 Nov 2026).
  */
 export function pct(n: number, digits = 1): string {
-  return `${n.toFixed(digits)}%`
+  // (-0.04).toFixed(1) is "-0.0" — collapse a rounded-to-zero value to plain 0.
+  let s = n.toFixed(digits)
+  if (Number(s) === 0) s = (0).toFixed(digits)
+  return `${s}%`
+}
+
+/**
+ * Device-local YYYY-MM-DD. The UTC slice of an ISO timestamp is yesterday in
+ * IST evenings, so never use toISOString().slice(0, 10) for dates the user
+ * reads or for "today" comparisons (Dec 2026 bugs: feed dated 30 Nov for
+ * 1 Dec 02:00 IST actions; check-in streak never started).
+ */
+export function localDateString(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+/** Device-local YYYY-MM-DD, `days` days ago (e.g. a 30-day look-back cutoff). */
+export function localDateDaysAgo(days: number): string {
+  const d = new Date()
+  d.setDate(d.getDate() - days)
+  return localDateString(d)
 }
 
 export function fmtDate(iso: string): string {
