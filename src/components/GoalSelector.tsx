@@ -7,18 +7,25 @@ import { haptics } from '../lib/haptics'
  * Goal selector chips — the header pill follows this selection.
  * Horizontal scroll on mobile, wraps on desktop. Each chip shows the goal
  * name and its progress %; the selected chip uses the theme primary (gold in
- * dark, red in light).
+ * dark, red in light). With showAll, an "All goals" chip leads the row and
+ * selects the aggregate view (id null).
  */
 export default function GoalSelector({
   goals,
   selectedId,
   progressById,
   onSelect,
+  showAll = false,
+  allProgress = 0,
+  allTarget = 0,
 }: {
   goals: Goal[]
   selectedId: string | null
   progressById: Record<string, number>
-  onSelect: (id: string) => void
+  onSelect: (id: string | null) => void
+  showAll?: boolean
+  allProgress?: number
+  allTarget?: number
 }) {
   const listRef = useRef<HTMLDivElement>(null)
   // Smooth-slide the selected chip into view when the selection changes.
@@ -37,6 +44,38 @@ export default function GoalSelector({
       aria-label="Select a goal"
       style={{ scrollbarWidth: 'none' }}
     >
+      {showAll && (
+        <button
+          type="button"
+          data-goal-id="all"
+          role="tab"
+          aria-selected={selectedId === null}
+          onClick={() => {
+            haptics.selection()
+            onSelect(null)
+          }}
+          className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-semibold"
+          style={
+            selectedId === null
+              ? {
+                  background: 'var(--gradient-brand)',
+                  borderColor: 'transparent',
+                  color: 'var(--on-primary)',
+                  boxShadow: '0 6px 18px var(--primary-glow)',
+                }
+              : { borderColor: 'var(--border-strong)', background: 'var(--card)', color: 'var(--text-2)' }
+          }
+        >
+          <span>All goals</span>
+          <span
+            className="rounded-full px-1.5 py-0.5 text-[10px] font-bold"
+            style={selectedId === null ? { background: 'var(--on-primary-soft)', color: 'var(--on-primary)' } : { background: 'var(--accent-soft)', color: 'var(--primary)' }}
+          >
+            {pct(allProgress)}
+          </span>
+          <span style={{ opacity: 0.75 }}>{inrShort(allTarget)}</span>
+        </button>
+      )}
       {goals.map((g) => {
         const active = g.id === selectedId
         return (

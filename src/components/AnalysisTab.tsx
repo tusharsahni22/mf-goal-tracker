@@ -4,11 +4,12 @@ import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { classifyHolding, fifoGains, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
-import { fetchLatestNav, fetchNavHistoryCached, type NavPoint } from '../lib/nav'
+import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats } from '../lib/goals'
-import { fmtDate, inr, inrShort, pct, uid } from '../lib/format'
+import { inr, inrShort, pct, uid } from '../lib/format'
 import { LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview } from '../lib/tax'
 import {
+  dailyChangeSeries,
   drawdownSeries,
   monthlyFlowSeries,
   normalizeTo100,
@@ -33,28 +34,81 @@ const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmar
 
 function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h2 className="text-base font-semibold text-slate-900">{title}</h2>
-      {sub && <p className="mt-1 text-xs leading-relaxed text-slate-500">{sub}</p>}
+    <div className="rounded-2xl border p-4 shadow-sm" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}>
+      <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</h2>
+      {sub && <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{sub}</p>}
       <div className="mt-4">{children}</div>
     </div>
   )
 }
 
+function Pill({ tone, children }: { tone: 'primary' | 'rose' | 'grey' | 'mint' | 'amber'; children: React.ReactNode }) {
+  const style: React.CSSProperties =
+    tone === 'primary'
+      ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' }
+      : tone === 'rose'
+        ? { background: 'color-mix(in srgb, var(--error) 12%, transparent)', color: 'var(--error)' }
+        : tone === 'mint'
+          ? { background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--success)' }
+          : tone === 'amber'
+            ? { background: 'color-mix(in srgb, var(--warning) 14%, transparent)', color: 'var(--warning)' }
+            : { background: 'var(--input-bg)', color: 'var(--text-secondary)' }
+  return (
+    <span className="inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold" style={style}>
+      {children}
+    </span>
+  )
+}
 
-/** One shared wording for the rebalance recommendation, used by both the
- * mobile cards and the desktop table so they can never drift apart. */
-function rebalanceText(r: { action: RebalanceAction; moveAmount: number }): string {
+function Rowline({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
+      <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
+      <span className="shrink-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</span>
+    </div>
+  )
+}
+
+/** One wording for a rebalance recommendation, used by the desktop table and
+ *  the mobile rowlines so they can never drift apart. The short label is the
+ *  mobile pill; the full label is the desktop pill. */
+function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
+  label: string
+  shortLabel: string
+  tone: 'amber' | 'mint' | 'grey'
+} {
   switch (r.action) {
     case 'no-holdings':
-      return 'No holdings yet'
+      return { label: '—', shortLabel: '—', tone: 'grey' }
     case 'on-track':
-      return 'On track — no move needed'
+      return { label: 'Keep', shortLabel: 'Keep', tone: 'mint' }
     case 'equity-to-safe':
-      return `Move ${inr(r.moveAmount)} from equity to safe`
+      return {
+        label: `Move ${inrShort(r.moveAmount)} equity → safe`,
+        shortLabel: `Move ${inrShort(r.moveAmount)} → safe`,
+        tone: 'amber',
+      }
     case 'safe-to-equity':
-      return `Move ${inr(r.moveAmount)} from safe to equity`
+      return {
+        label: `Move ${inrShort(r.moveAmount)} safe → equity`,
+        shortLabel: `Move ${inrShort(r.moveAmount)} → equity`,
+        tone: 'amber',
+      }
   }
+}
+
+function driftText(r: { action: RebalanceAction; drift: number }): string {
+  if (r.action === 'no-holdings') return 'No holdings'
+  if (r.action === 'on-track') return 'On target'
+  return r.drift > 0
+    ? `Equity +${pct(Math.abs(r.drift), 0)}% over`
+    : `Equity −${pct(Math.abs(r.drift), 0)}% under`
+}
+
+/** "Parag Parikh Flexi Cap Fund" from either "… — Direct Growth" (demo) or
+ *  "… - Direct Plan Growth" (CAS) names. */
+function shortFundName(name: string): string {
+  return name.split(' — ')[0].split(' - ')[0].trim()
 }
 
 export default function AnalysisTab({
@@ -97,6 +151,9 @@ export default function AnalysisTab({
   const [openGroup, setOpenGroup] = useState<'actions' | 'performance' | 'tax' | null>('actions')
   const toggleGroup = (g: 'actions' | 'performance' | 'tax') =>
     setOpenGroup((cur) => (cur === g ? null : g))
+  // Redeem preview: the summary rowline is always visible; the full editor
+  // (fund / slab / amount) opens only when the rowline is tapped.
+  const [showRedeem, setShowRedeem] = useState(false)
 
   useEffect(() => {
     if (!bucketDraft) return
@@ -140,6 +197,14 @@ export default function AnalysisTab({
   const preview = redeemHolding
     ? redeemPreview(redeemHolding, redeemUnits, { slabRate, exemptionRemaining })
     : null
+  // The summary rowline always shows the default preview: sell ₹50,000 from
+  // the first fund with transactions, at the 30% slab.
+  const defaultRedeemPreview = useMemo(() => {
+    if (!redeemHolding) return null
+    const price = priceOf(redeemHolding)
+    if (price <= 0) return null
+    return redeemPreview(redeemHolding, 50000 / price, { slabRate: 0.3, exemptionRemaining })
+  }, [redeemHolding, exemptionRemaining])
 
   // --- Charts from NAV history (portfolio value needs units; else "needs CAS") ---
   const valueSeries = useMemo(() => portfolioValueSeries(holdings, histories), [holdings, histories])
@@ -158,6 +223,7 @@ export default function AnalysisTab({
   const rolling = useMemo(() => rollingReturns(valuePoints), [valuePoints])
   const drawdown = useMemo(() => drawdownSeries(valuePoints), [valuePoints])
   const monthlyFlows = useMemo(() => monthlyFlowSeries(holdings, histories, 12), [holdings, histories])
+  const dayChanges = useMemo(() => dailyChangeSeries(holdings, histories, 30), [holdings, histories])
 
   const loadHistories = async () => {
     setLoading(true)
@@ -222,6 +288,10 @@ export default function AnalysisTab({
   // Holdings whose bucket %s add up to over 100% (legacy data only — the editor blocks it).
   const overCap = overCapHoldings(buckets)
   const unassigned = unassignedValue(holdings, buckets)
+  const bucketTotals = bucketPercentTotals(buckets)
+  const unassignedCount = holdings.filter((h) => (bucketTotals[h.id] ?? 0) < 100).length
+  const totalCurrent = holdings.reduce((s, h) => s + h.currentValue, 0)
+  const unassignedPct = totalCurrent > 0 ? (unassigned.current / totalCurrent) * 100 : 0
 
   // --- Capital gains (FIFO) ---
   const gains = holdings.map((h) => ({ holding: h, g: fifoGains(h) }))
@@ -260,33 +330,63 @@ export default function AnalysisTab({
     { label: '1y', days: 252 },
     { label: '3y', days: 756 },
   ]
+  // Summary-rowline numbers for Performance: portfolio-level volatility
+  // (value-weighted average of the per-holding volatilities) and the worst
+  // drawdown from the value series.
+  const portfolioVol = useMemo(() => {
+    if (totalCurrent <= 0) return null
+    let sum = 0
+    let covered = 0
+    for (const h of holdings) {
+      if (h.schemeCode == null) continue
+      const hist = histories[h.schemeCode]
+      if (!hist) continue
+      const r = riskFromNavHistory(hist)
+      if (r.volatilityPct == null) continue
+      sum += (h.currentValue / totalCurrent) * r.volatilityPct
+      covered += h.currentValue / totalCurrent
+    }
+    return covered > 0 ? sum / covered : null
+  }, [holdings, histories, totalCurrent])
+  const worstDrawdown = useMemo(
+    () => (drawdown.length > 0 ? Math.min(...drawdown.map((p) => p.y)) : null),
+    [drawdown],
+  )
+  const rolling1y = portfolioWindowReturn(252)
+  const rolling3y = portfolioWindowReturn(756)
+  const rolling5y = portfolioWindowReturn(1260)
+  const vs1mPortfolio = portfolioWindowReturn(21)
+  const vs1mNifty = windowReturn(nifty ?? undefined, 21)
+  const plannedSip = goals.reduce((s, g) => s + (g.monthlySip ?? 0), 0)
+  const growth12m = monthlyFlows.reduce((s, m) => s + m.growth, 0)
 
   // --- Group summary numbers (the one number that matters per group) ---
   const movesNeeded = rebalance.filter((r) => r.action === 'equity-to-safe' || r.action === 'safe-to-equity')
-  const totalMove = movesNeeded.reduce((s, r) => s + r.moveAmount, 0)
-  const vs1yPortfolio = portfolioWindowReturn(252)
-  const vs1yNifty = windowReturn(nifty ?? undefined, 252)
-  const vs1yDiff = vs1yPortfolio != null && vs1yNifty != null ? vs1yPortfolio - vs1yNifty : null
   // Single "Needs your CAS" banner: shown when holdings, transactions or
   // units are missing. The Upload button jumps to the Import tab.
   const needsCas = holdings.length === 0 || !anyTxns || !hasUnits
 
-  const groupSummary = (title: string, value: string, status: string) => (
-    <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-      <span className="text-base font-bold" style={{ color: 'var(--text)' }}>{title}</span>
-      <span className="text-sm font-semibold" style={{ color: 'var(--primary)' }}>{value}</span>
-      <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>{status}</span>
-    </span>
-  )
+  const groupCardStyle: React.CSSProperties = {
+    background: 'var(--card-bg)',
+    borderColor: 'var(--card-border)',
+  }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {needsCas && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3">
-          <p className="min-w-0 flex-1 text-sm leading-relaxed text-indigo-900">
+        <div
+          className="flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3"
+          style={{
+            background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
+            borderColor: 'color-mix(in srgb, var(--warning) 35%, transparent)',
+          }}
+        >
+          <p className="min-w-0 flex-1 text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+            <b style={{ color: 'var(--warning)' }}>Needs your CAS</b>
+            {' — '}
             {holdings.length === 0
-              ? 'No holdings yet — import a Detailed CAS or add a fund first. Rebalance, buckets, capital gains, risk and the Nifty comparison will fill in once holdings exist.'
-              : 'Needs your CAS — import a Detailed CAS on the Import tab. Capital gains, risk charts and the Nifty comparison fill in once your transactions and units are here.'}
+              ? 'one banner replaces the three empty panels. Rebalance, buckets, capital gains, risk and the Nifty comparison will fill in once holdings exist.'
+              : 'one banner replaces the three empty panels. Risk history and FIFO gains unlock after import.'}
           </p>
           {onImportCas && (
             <button type="button" onClick={onImportCas} className="btn-primary shrink-0 text-sm">
@@ -296,1176 +396,1329 @@ export default function AnalysisTab({
         </div>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-slate-600">
-          InvestApps-style analysis, in plain form. Risk and Nifty figures come from live NAV history
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+          Analysis, in plain form. Risk and Nifty figures come from live NAV history
           (mfapi.in) — simple, honest calculations, labelled where simplified.
         </p>
         <button
           onClick={() => void loadHistories()}
           disabled={loading}
-          className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 shadow-sm disabled:opacity-50"
+          className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50"
+          style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
         >
           {loading ? 'Loading NAV history…' : 'Refresh history'}
         </button>
       </div>
-      {error && <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Collapsible
-          open={openGroup === 'actions'}
-          onToggle={() => toggleGroup('actions')}
-          ariaLabel="Actions: rebalance and redeem preview"
-          className="lg:col-span-2"
-          summary={groupSummary(
-            'Actions',
-            movesNeeded.length > 0 ? `${inr(totalMove)} to move` : 'Nothing to move',
-            movesNeeded.length > 0
-              ? `${movesNeeded.length} goal${movesNeeded.length === 1 ? '' : 's'} off glide path`
-              : 'all goals on track',
-          )}
+      {error && (
+        <p
+          className="rounded-xl border px-4 py-3 text-sm"
+          style={{
+            background: 'color-mix(in srgb, var(--error) 8%, transparent)',
+            borderColor: 'color-mix(in srgb, var(--error) 30%, transparent)',
+            color: 'var(--error)',
+          }}
         >
-          <div className="space-y-6">
-      <Section
-        title="Rebalance — drift against the glide path"
-        sub="Target equity falls as the goal nears — drift shows what to move."
-      >
-        <Explain label="How does the glide path work?">
-          Target equity is 80% when over 5 years away, 65% at 3–5 years, 50% at 1–3 years,
-          30% in the final year and 10% at the target date. Safe goals (Emergency, Gold Reserve)
-          target 0% equity, so they are only ever moved equity → safe, never the other way.
-        </Explain>
-        <div className="space-y-2 md:hidden">
-          {rebalance.map((r) => (
-            <div key={r.goal.id} className="rounded-xl border border-slate-200 p-3">
-              <div className="flex items-baseline justify-between gap-2">
-                <p className="font-semibold text-slate-900">{r.goal.name}</p>
-                <p className={`text-sm font-bold ${Math.abs(r.drift) < 5 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                  Drift {r.drift >= 0 ? '+' : ''}{pct(r.drift)}
-                </p>
-              </div>
-              <p className="mt-1 text-xs text-slate-500">
-                Equity now {pct(r.currentEquityPct)} ({inr(r.current)}) · glide target {r.targetEquityPct}%
-              </p>
-              <p className="mt-1 text-sm text-slate-600">{rebalanceText(r)}</p>
-            </div>
-          ))}
-        </div>
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                <th className="py-2 pr-3 font-semibold">Goal</th>
-                <th className="py-2 pr-3 font-semibold">Equity now</th>
-                <th className="py-2 pr-3 font-semibold">Glide target</th>
-                <th className="py-2 pr-3 font-semibold">Drift</th>
-                <th className="py-2 font-semibold">What to move</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rebalance.map((r) => (
-                <tr key={r.goal.id} className="border-b border-slate-100 last:border-0">
-                  <td className="py-2 pr-3 font-medium">{r.goal.name}</td>
-                  <td className="py-2 pr-3">{pct(r.currentEquityPct)} ({inr(r.current)})</td>
-                  <td className="py-2 pr-3">{r.targetEquityPct}%</td>
-                  <td className={`py-2 pr-3 font-medium ${Math.abs(r.drift) < 5 ? 'text-emerald-600' : 'text-amber-600'}`}>
-                    {r.drift >= 0 ? '+' : ''}{pct(r.drift)}
-                  </td>
-                  <td className="py-2 text-slate-600">{rebalanceText(r)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-      <Section
-        title="Redeem preview — what tax will be cut?"
-        sub="See the tax before you sell — preview only, nothing is ever redeemed here."
-      >
-        {holdings.length === 0 ? (
-          <p className="text-sm text-slate-500">No holdings yet — see the &ldquo;Needs your CAS&rdquo; note at the top.</p>
-        ) : (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <SheetSelect
-                value={redeemHolding?.id ?? ''}
-                options={holdings.map((h) => ({ value: h.id, label: h.name.split(' — ')[0] }))}
-                onChange={(v) => setRedeemId(v)}
-                label="Fund"
-                ariaLabel="Fund to preview redeeming"
-              />
-              <div className="block text-sm font-medium text-slate-700">
-                <span className="mb-1 block">Your slab rate (for debt funds and gold short-term gains)</span>
-                <SegmentedSelect
-                  value={String(slabRate)}
-                  options={[
-                    { value: '0.05', label: '5% slab' },
-                    { value: '0.1', label: '10% slab' },
-                    { value: '0.2', label: '20% slab' },
-                    { value: '0.3', label: '30% slab' },
-                  ]}
-                  onChange={(v) => setSlabRate(Number(v))}
-                  ariaLabel="Your slab rate"
-                />
-              </div>
-            </div>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <div className="flex rounded-full border border-slate-300 p-1" role="group" aria-label="Redeem by amount or units">
-                {(['amount', 'units'] as const).map((m) => (
-                  <button
-                    key={m}
-                    onClick={() => setRedeemMode(m)}
-                    aria-pressed={redeemMode === m}
-                    className="rounded-full px-3 py-1.5 text-xs font-semibold"
-                    style={redeemMode === m ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' } : { color: 'var(--text-secondary)' }}
-                  >
-                    {m === 'amount' ? 'By amount (₹)' : 'By units'}
-                  </button>
-                ))}
-              </div>
-              <input
-                type="number"
-                min={0}
-                value={redeemInput}
-                onChange={(e) => setRedeemInput(e.target.value)}
-                className="w-40 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
-                placeholder={redeemMode === 'amount' ? '50000' : '100'}
-              />
-              {redeemHolding && redeemUnits > 0 && (
-                <span className="text-sm text-slate-500">
-                  ≈ {redeemUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units at ₹{priceOf(redeemHolding).toFixed(2)} each
-                </span>
-              )}
-            </div>
+          {error}
+        </p>
+      )}
 
-            {!redeemHolding || (redeemHolding.transactions ?? []).length === 0 ? (
-              <p className="mt-4 text-sm text-slate-500">
-                Upload your CAS to see your exact tax for this fund — without purchase dates we can&rsquo;t
-                work out which units are short-term and which are long-term.
-              </p>
-            ) : preview == null || preview.units <= 0 ? (
-              <p className="mt-4 text-sm text-slate-500">Enter an amount above ₹0 to see the preview.</p>
-            ) : (
-              <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                <p className="text-base leading-relaxed text-slate-700">
-                  If you sell {inr(preview.value)} of {redeemHolding.name.split(' — ')[0]} today, about{' '}
-                  <strong className="text-slate-900">{inr(preview.totalTax)} goes as tax</strong> (
-                  {inr(preview.stcgTax)} short-term + {inr(preview.ltcgTax)} long-term), you keep about{' '}
-                  <strong className="text-slate-900">{inr(preview.net)}</strong>.
-                </p>
-                <div className="mt-3 space-y-1.5 text-sm">
-                  <p className="flex justify-between"><span className="text-slate-500">Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units)</span><strong>{inr(preview.value)}</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Total gain on those units</span><strong>{inr(preview.totalGain)}</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Short-term gain · tax at {preview.stcgRateLabel}</span><strong>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
-                  <p className="flex justify-between"><span className="text-slate-500">Long-term gain · tax at {preview.ltcgRateLabel}</span><strong>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong></p>
-                  {preview.ltcgGain > 0 && exemptionRemaining > 0 && (
-                    <p className="flex justify-between"><span className="text-slate-500">LTCG exemption used by this redemption</span><strong>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
-                  )}
-                  <p className="flex justify-between border-t border-slate-200 pt-2"><span className="font-semibold">You keep after tax</span><strong>{inr(preview.net)}</strong></p>
-                </div>
-                <p className="mt-3 text-xs leading-relaxed text-slate-500">
-                  Oldest units are sold first (FIFO). Rates shown next to each line so you can see why.
-                  This is an estimate for planning — your actual tax depends on your full year&rsquo;s gains
-                  and your slab; consult a tax adviser for filing. Nothing is redeemed by this app.
-                </p>
-              </div>
-            )}
-          </>
-        )}
-      </Section>
-          </div>
-        </Collapsible>
-
-        <Collapsible
-          open={openGroup === 'performance'}
-          onToggle={() => toggleGroup('performance')}
-          ariaLabel="Performance: risk, Nifty comparison and monthly SIP versus growth"
-          summary={groupSummary(
-            'Performance',
-            vs1yDiff != null ? `${vs1yDiff >= 0 ? '+' : ''}${pct(vs1yDiff)} vs Nifty (1y)` : '1y vs Nifty —',
-            vs1yDiff != null ? (vs1yDiff >= 0 ? 'ahead of Nifty' : 'behind Nifty') : 'needs NAV history',
-          )}
-        >
-          <div className="space-y-6">
-      <Section
-        title="Risk — from NAV history"
-        sub="From daily NAV moves — volatility and worst fall, simplified."
-      >
-        <Explain label="What are volatility and drawdown?">
-          Volatility is how jumpy a fund&rsquo;s price is — a high number means bigger daily ups and downs.
-          Drawdown is the biggest fall from a peak: if a fund was ₹100, fell to ₹85, then recovered, its
-          worst drawdown was 15%. Both come from past NAVs; they don&rsquo;t predict the future.
-        </Explain>
-        {loading && <p className="text-sm text-slate-500">Loading NAV history…</p>}
-        {!loading && (
-          <>
-          <div className="space-y-2 md:hidden">
-            {holdings.map((h) => {
-              const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-              const r = hist ? riskFromNavHistory(hist) : null
-              return (
-                <div key={h.id} className="rounded-xl border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">{h.name.split(' — ')[0]}</p>
-                  <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-                    <p className="text-xs text-slate-500">Volatility (ann.)</p><p className="text-right font-medium">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</p>
-                    <p className="text-xs text-slate-500">Worst drawdown</p><p className="text-right font-medium text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</p>
-                    <p className="text-xs text-slate-500">1y return</p><p className="text-right font-medium">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</p>
-                    <p className="text-xs text-slate-500">3y return</p><p className="text-right font-medium">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</p>
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          <div className="hidden overflow-x-auto md:block">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                  <th className="py-2 pr-3 font-semibold">Fund</th>
-                  <th className="py-2 pr-3 font-semibold">Volatility (ann.)</th>
-                  <th className="py-2 pr-3 font-semibold">Worst drawdown</th>
-                  <th className="py-2 pr-3 font-semibold">1y return</th>
-                  <th className="py-2 font-semibold">3y return</th>
-                </tr>
-              </thead>
-              <tbody>
-                {holdings.map((h) => {
-                  const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-                  const r = hist ? riskFromNavHistory(hist) : null
-                  return (
-                    <tr key={h.id} className="border-b border-slate-100 last:border-0">
-                      <td className="py-2 pr-3 font-medium">{h.name.split(' — ')[0]}</td>
-                      <td className="py-2 pr-3">{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</td>
-                      <td className="py-2 pr-3 text-rose-600">{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</td>
-                      <td className="py-2 pr-3">{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</td>
-                      <td className="py-2">{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          </>
-        )}
-        {/* Rolling returns + worst drawdown charts — need units; otherwise "needs CAS". */}
-        {!hasUnits ? (
-          <p className="mt-4 text-sm text-slate-500">
-            Rolling returns and drawdown charts need your CAS — they are drawn from your units × NAV
-            history, and there are no units yet.
-          </p>
-        ) : valuePoints.length > 30 ? (
-          <div className="mt-5 space-y-5">
-            <div>
-              <p className="text-sm font-semibold text-slate-900">Rolling 1-year return</p>
-              <p className="text-xs text-slate-500">Your portfolio&rsquo;s return over each trailing 12-month window, from real NAVs.</p>
-              <div className="mt-2">
-                <LineChart
-                  height={180}
-                  yFmt={(n) => `${n.toFixed(1)}%`}
-                  xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-                  series={[{ label: 'Rolling 1y return', color: 'var(--primary)', points: rolling }]}
-                />
-              </div>
-            </div>
-            <div>
-              <p className="text-sm font-semibold text-slate-900">Worst drawdown</p>
-              <p className="text-xs text-slate-500">How far your portfolio fell from its peak at each point — the lowest point is your worst drawdown.</p>
-              <div className="mt-2">
-                <LineChart
-                  height={180}
-                  yFmt={(n) => `${n.toFixed(1)}%`}
-                  xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-                  series={[{ label: 'Drawdown', color: 'var(--error)', area: true, points: drawdown }]}
-                />
-              </div>
-            </div>
-          </div>
-        ) : (
-          <p className="mt-4 text-sm text-slate-500">Not enough NAV history yet to draw rolling returns — try again after a NAV refresh.</p>
-        )}
-      </Section>
-      <Section
-        title="Portfolio vs Nifty 50"
-        sub="Your value-weighted NAV return vs the UTI Nifty 50 fund over the same windows."
-      >
-        <Explain label="What is the Nifty 50?">
-          The Nifty 50 is India&rsquo;s 50 biggest companies, rolled into one index. The comparison fund
-          simply tracks it. If your line is above the Nifty line, your funds grew faster than the big-50
-          market over that period — and vice versa.
-        </Explain>
-        {!hasUnits ? (
-          <p className="text-sm text-slate-500">
-            The comparison chart needs your CAS — it is drawn from your units × NAV history.
-          </p>
-        ) : vsPortfolio.length > 1 && vsNifty.length > 1 ? (
-          <div className="mb-5">
-            <div className="mb-3 flex gap-2" role="group" aria-label="Comparison range">
-              {(['6M', '1Y', 'All'] as const).map((r) => (
-                <button
-                  key={r}
-                  onClick={() => setVsRange(r)}
-                  aria-pressed={vsRange === r}
-                  className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
-                  style={
-                    vsRange === r
-                      ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
-                      : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
-                  }
-                >
-                  {r}
-                </button>
-              ))}
-            </div>
-            <LineChart
-              height={220}
-              yFmt={(n) => `${n.toFixed(0)}`}
-              xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-              series={[
-                { label: 'Your portfolio', color: 'var(--primary)', points: vsPortfolio },
-                { label: 'Nifty 50 fund', color: '#9ca3af', dashed: true, points: vsNifty },
-              ]}
-            />
-            <p className="mt-1 text-xs text-slate-500">Both lines start at 100 — above 100 means growth since the start of the range.</p>
-          </div>
-        ) : (
-          <p className="mb-5 text-sm text-slate-500">Loading comparison chart… (needs NAV history for your funds and the Nifty 50 fund).</p>
-        )}
-        <div className="space-y-2 md:hidden">
-          {windows.map((w) => {
-            const p = portfolioWindowReturn(w.days)
-            const n = windowReturn(nifty ?? undefined, w.days)
-            return (
-              <div key={w.label} className="flex items-baseline justify-between gap-2 rounded-xl border border-slate-200 p-3">
-                <p className="font-semibold text-slate-900">{w.label}</p>
-                <p className="text-sm">
-                  You {p != null ? pct(p) : '—'} · Nifty {n != null ? pct(n) : '—'}{' '}
-                  <span className={`font-bold ${p != null && n != null ? (p - n >= 0 ? 'text-emerald-600' : 'text-rose-600') : ''}`}>
-                    {p != null && n != null ? `(${p - n >= 0 ? '+' : ''}${pct(p - n)})` : ''}
-                  </span>
-                </p>
-              </div>
-            )
-          })}
-        </div>
-        <div className="hidden overflow-x-auto md:block">
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                <th className="py-2 pr-3 font-semibold">Window</th>
-                <th className="py-2 pr-3 font-semibold">Your portfolio</th>
-                <th className="py-2 pr-3 font-semibold">Nifty 50 fund</th>
-                <th className="py-2 font-semibold">Difference</th>
-              </tr>
-            </thead>
-            <tbody>
-              {windows.map((w) => {
-                const p = portfolioWindowReturn(w.days)
-                const n = windowReturn(nifty ?? undefined, w.days)
-                return (
-                  <tr key={w.label} className="border-b border-slate-100 last:border-0">
-                    <td className="py-2 pr-3 font-medium">{w.label}</td>
-                    <td className="py-2 pr-3">{p != null ? pct(p) : '—'}</td>
-                    <td className="py-2 pr-3">{n != null ? pct(n) : '—'}</td>
-                    <td className={`py-2 font-medium ${p != null && n != null ? (p - n >= 0 ? 'text-emerald-600' : 'text-rose-600') : ''}`}>
-                      {p != null && n != null ? `${p - n >= 0 ? '+' : ''}${pct(p - n)}` : '—'}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      </Section>
-      <Section
-        title="Monthly SIP vs growth"
-        sub="What you put in each month vs growth from NAV moves."
-      >
-        {!anyTxns ? (
-          <p className="text-sm text-slate-500">
-            Needs your CAS — monthly invested vs growth is built from your CAS transactions.
-          </p>
-        ) : monthlyFlows.length === 0 ? (
-          <p className="text-sm text-slate-500">No monthly data to draw yet.</p>
-        ) : (
-          <GroupedBars
-            height={220}
-            yFmt={(n) => inrShort(n)}
-            groups={monthlyFlows.map((m) => ({
-              label: new Date(m.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short' }),
-              bars: [
-                { label: 'You put in', value: m.invested, color: 'var(--primary)' },
-                { label: 'Growth', value: m.growth, color: '#22c55e' },
-              ],
-            }))}
-          />
-        )}
-      </Section>
-          </div>
-        </Collapsible>
-
-        <Collapsible
-          open={openGroup === 'tax'}
-          onToggle={() => toggleGroup('tax')}
-          ariaLabel="Tax and buckets: capital gains and buckets"
-          summary={groupSummary(
-            'Tax & buckets',
-            `Taxable LTCG ${inr(totalTaxableLtcg)}`,
-            totalTaxableLtcg > 0 ? 'above the ₹1.25L exemption' : 'within the exemption',
-          )}
-        >
-          <div className="space-y-6">
-      <Section
-        title="Capital gains — FIFO lots"
-        sub="Oldest units sold first (FIFO). Equity over 12 months is LTCG, under is STCG — ₹1.25L yearly LTCG exemption."
-      >
-        <Explain label="What do LTCG, STCG and FIFO mean?">
-          When you sell, your profit is a &ldquo;capital gain&rdquo;. Long-term (LTCG) means you held the
-          units over 12 months — taxed at 12.5% after a ₹1.25L yearly exemption. Short-term (STCG) means
-          under 12 months — taxed at 20% for equity funds. FIFO means the oldest units you bought are
-          counted as sold first.
-        </Explain>
-        {!anyTxns ? (
-          <p className="text-sm text-slate-500">
-            No transactions yet — see the &ldquo;Needs your CAS&rdquo; note at the top. Unrealised gain on
-            the snapshot is {inr(holdings.reduce((s, h) => s + (h.currentValue - h.invested), 0))} in total,
-            but without purchase dates it cannot be split into LTCG / STCG.
-          </p>
-        ) : (
-          <>
-            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Unrealised LTCG</p><p className="font-bold">{inr(totalLtcg)}</p></div>
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Unrealised STCG</p><p className="font-bold">{inr(totalStcg)}</p></div>
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">LTCG exemption used</p><p className="font-bold">{inr(Math.min(totalLtcg, 125000))} / ₹1,25,000</p></div>
-              <div className="rounded-xl bg-slate-50 p-3"><p className="text-xs text-slate-500">Taxable LTCG (above exemption)</p><p className="font-bold text-rose-600">{inr(totalTaxableLtcg)}</p></div>
-            </div>
-
-            {/* LTCG vs STCG split + exemption progress + year-to-date realised */}
-            <div className="mt-4 rounded-xl border border-slate-200 p-4">
-              <p className="text-sm font-semibold text-slate-900">How your gain splits — and your exemption this year</p>
-              <div className="mt-3 space-y-2">
-                {[
-                  { label: 'Long-term gain (held over 12 months)', value: totalLtcg, color: 'var(--success)' },
-                  { label: 'Short-term gain (held under 12 months)', value: totalStcg, color: 'var(--warning)' },
-                ].map((row) => {
-                  const max = Math.max(totalLtcg, totalStcg, 1)
-                  return (
-                    <div key={row.label}>
-                      <p className="flex justify-between text-sm text-slate-500">
-                        <span>{row.label}</span>
-                        <span className="font-semibold text-slate-900">{inr(row.value)}</span>
-                      </p>
-                      <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                        <div className="animate-bar h-full rounded-full" style={{ width: `${Math.max(2, (row.value / max) * 100)}%`, background: row.color }} />
+      <div className="space-y-4">
+        <div className="rounded-3xl border p-4 shadow-sm" style={groupCardStyle}>
+          <Collapsible
+            open={openGroup === 'actions'}
+            onToggle={() => toggleGroup('actions')}
+            ariaLabel="Actions: rebalance and redeem preview"
+            summary={
+              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <b className="text-base" style={{ color: 'var(--text-primary)' }}>Actions</b>
+                {movesNeeded.length > 0 ? (
+                  <Pill tone="rose">{movesNeeded.length} suggestion{movesNeeded.length === 1 ? '' : 's'}</Pill>
+                ) : (
+                  <Pill tone="mint">All on track</Pill>
+                )}
+              </span>
+            }
+          >
+            <div className="space-y-4 pt-2">
+              <div>
+                <b className="text-sm" style={{ color: 'var(--text-primary)' }}>Rebalance — per goal</b>
+                {/* Mobile: one rowline per goal (as in the design). */}
+                <div className="mt-2 divide-y md:hidden" style={{ borderColor: 'var(--card-border)' }}>
+                  {rebalance.map((r) => {
+                    const a = rebalanceAction(r)
+                    return (
+                      <div key={r.goal.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
+                        <span style={{ color: 'var(--text-secondary)' }}>
+                          {r.goal.name} — {driftText(r).toLowerCase()}
+                        </span>
+                        <Pill tone={a.tone}>{a.shortLabel}</Pill>
                       </div>
-                    </div>
-                  )
-                })}
-              </div>
-              <p className="mt-3 flex justify-between text-sm text-slate-500">
-                <span>₹1.25L LTCG exemption used this year (from redemptions so far)</span>
-                <span className="font-semibold text-slate-900">{inr(exemptionUsed)} of ₹1,25,000</span>
-              </p>
-              <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                <div
-                  className="animate-bar h-full rounded-full"
-                  style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%`, background: 'var(--gradient-brand)' }}
-                />
-              </div>
-              <p className="mt-2 text-sm leading-relaxed text-slate-500">
-                Realised this financial year (from redemptions in your CAS): STCG {inr(ytd.stcg)} · LTCG {inr(ytd.ltcg)}.
-                {exemptionRemaining > 0
-                  ? ` You still have ${inr(exemptionRemaining)} of the ₹1.25L exemption left — long-term gains up to that amount are tax-free.`
-                  : ' Your ₹1.25L exemption is fully used this year — further long-term gains are taxed at 12.5%.'}
-              </p>
-            </div>
-            <div className="mt-4 space-y-2 md:hidden">
-              {gains.filter((x) => x.g.hasTransactions).map((x) => (
-                <div key={x.holding.id} className="rounded-xl border border-slate-200 p-3">
-                  <p className="font-semibold text-slate-900">{x.holding.name}</p>
-                  <p className="text-xs text-slate-500">{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</p>
-                  <p className="mt-1 text-sm">LTCG {inr(Math.max(0, x.g.ltcg))} · STCG {inr(Math.max(0, x.g.stcg))}</p>
+                    )
+                  })}
                 </div>
-              ))}
-            </div>
-            <div className="mt-4 hidden overflow-x-auto md:block">
-              <table className="w-full text-left text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                    <th className="py-2 pr-3 font-semibold">Holding</th>
-                    <th className="py-2 pr-3 font-semibold">Lots</th>
-                    <th className="py-2 pr-3 font-semibold">LTCG</th>
-                    <th className="py-2 font-semibold">STCG</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {gains.filter((x) => x.g.hasTransactions).map((x) => (
-                    <tr key={x.holding.id} className="border-b border-slate-100 last:border-0">
-                      <td className="py-2 pr-3 font-medium">{x.holding.name}</td>
-                      <td className="py-2 pr-3">{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</td>
-                      <td className="py-2 pr-3">{inr(Math.max(0, x.g.ltcg))}</td>
-                      <td className="py-2">{inr(Math.max(0, x.g.stcg))}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </>
-        )}
-      </Section>
-      <Section
-        title="Buckets"
-        sub="Each bucket holds % slices of funds and links to one goal. Slices per fund must total 100% or less — the rest stays Unassigned."
-      >
-        {overCap.length > 0 && (
-          <div className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-            <p className="font-semibold">Some funds are over-assigned — please fix:</p>
-            <ul className="mt-1 list-disc pl-5">
-              {overCap.map((o) => (
-                <li key={o.holdingId}>
-                  {holdings.find((h) => h.id === o.holdingId)?.name ?? 'Unknown fund'} — {o.total}% across buckets (max 100%). Reduce a slice below.
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        <p className="text-sm font-semibold text-slate-900">Auto views — never summed</p>
-        <div className="mt-2 grid gap-3 sm:grid-cols-3">
-          {autoBuckets.map((b) => {
-            const v = bucketValue(b, holdings)
-            return (
-              <div key={b.id} className="rounded-xl border border-slate-200 p-4">
-                <p className="font-semibold text-slate-900">
-                  {b.name}{' '}
-                  <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-500">view</span>{' '}
-                  <span className="text-xs font-normal text-slate-500">· {v.count} holdings</span>
-                </p>
-                <p className="mt-2 text-lg font-bold">{inr(v.current)}</p>
-                <p className="text-xs text-slate-500">Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
-                <p className={`mt-1 text-xs font-medium ${v.day >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                  1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
+                {/* Desktop: Goal / Drift / Action table. */}
+                <div className="mt-2 hidden overflow-x-auto md:block">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
+                        <th className="py-2 pr-3 font-semibold">Goal</th>
+                        <th className="py-2 pr-3 font-semibold">Drift</th>
+                        <th className="py-2 font-semibold">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rebalance.map((r) => {
+                        const a = rebalanceAction(r)
+                        return (
+                          <tr key={r.goal.id} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
+                            <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{r.goal.name}</td>
+                            <td className="py-2 pr-3" style={{ color: 'var(--text-secondary)' }}>{driftText(r)}</td>
+                            <td className="py-2"><Pill tone={a.tone}>{a.label}</Pill></td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Safe goals are never suggested equity moves.
                 </p>
               </div>
-            )
-          })}
-        </div>
 
-        <div className="mt-5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-slate-900">Your buckets</p>
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap()
-                setBucketDraft({ id: null, name: '', goalId: null, targetAmount: '', members: {} })
-              }}
-              className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
-            >
-              + New bucket
-            </button>
-          </div>
-          {buckets.length === 0 ? (
-            <p className="mt-1 text-xs text-slate-500">
-              No custom buckets yet — create one to split funds across goals. A goal can have many buckets.
-            </p>
-          ) : (
-            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {([
-                  ['all', 'All'],
-                  ['linked', 'Linked to goal'],
-                  ['unlinked', 'Unlinked'],
-                ] as const).map(([k, label]) => (
-                  <button
-                    key={k}
-                    type="button"
-                    onClick={() => setBucketListFilter(k)}
-                    className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-                    style={
-                      bucketListFilter === k
-                        ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
-                        : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-                    }
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-                <input
-                  type="search"
-                  value={bucketListSearch}
-                  onChange={(e) => setBucketListSearch(e.target.value)}
-                  placeholder="Search buckets, goals, funds…"
-                  className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
-                />
-                <SegmentedSelect
-                  value={bucketListSort}
-                  options={[
-                    { value: 'value', label: 'Value: High → Low' },
-                    { value: 'name', label: 'Name: A → Z' },
-                  ]}
-                  onChange={(v) => setBucketListSort(v as typeof bucketListSort)}
-                  ariaLabel="Sort buckets"
-                />
-              </div>
-            </div>
-          )}
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            {buckets
-              .filter((b) => {
-                if (bucketListFilter === 'linked' && !b.goalId) return false
-                if (bucketListFilter === 'unlinked' && b.goalId) return false
-                const q = bucketListSearch.trim().toLowerCase()
-                if (!q) return true
-                const goalName = goals.find((g) => g.id === b.goalId)?.name.toLowerCase() ?? ''
-                const memberNames = (b.members ?? [])
-                  .map((m) => holdings.find((h) => h.id === m.holdingId)?.name.toLowerCase() ?? '')
-                  .join(' ')
-                return b.name.toLowerCase().includes(q) || goalName.includes(q) || memberNames.includes(q)
-              })
-              .sort((a, b) =>
-                bucketListSort === 'name'
-                  ? a.name.localeCompare(b.name)
-                  : bucketValue(b, holdings).current - bucketValue(a, holdings).current,
-              )
-              .map((b) => {
-              const v = bucketValue(b, holdings)
-              const goal = goals.find((g) => g.id === b.goalId)
-              const target = b.targetAmount ?? goal?.targetAmount
-              const prog = target != null && target > 0 ? (v.current / target) * 100 : null
-              return (
-                <div key={b.id} className="rounded-xl border border-slate-200 p-4">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-semibold text-slate-900">{b.name}</p>
-                      <p className="text-xs text-slate-500">
-                        {goal ? `Feeds ${goal.name}` : 'No goal — just a group'}
-                        {target != null ? ` · target ${inr(target)}` : ''}
-                        {prog != null ? ` · ${pct(prog)} reached` : ''}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setBucketDraft({
-                            id: b.id,
-                            name: b.name,
-                            goalId: b.goalId ?? null,
-                            targetAmount: b.targetAmount != null ? String(b.targetAmount) : '',
-                            members: Object.fromEntries((b.members ?? []).map((m) => [m.holdingId, m.percent])),
-                          })
-                        }
-                        className="text-xs font-medium text-indigo-600"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDeleteBucketId(b.id)}
-                        className="text-xs font-medium text-rose-600"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                  <p className="mt-2 text-lg font-bold">{inr(v.current)}</p>
-                  <p className="text-xs text-slate-500">Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
-                  <p className={`mt-1 text-xs font-medium ${v.day >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                    1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
-                  </p>
-                  {v.pendingInvested > 0 && (
-                    <p className="mt-1 text-xs font-medium text-amber-700">
-                      {inr(v.pendingInvested)} pending NAV — not counted above yet.
-                    </p>
-                  )}
-                  {prog != null && (
-                    <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-200">
-                      <div className="h-full rounded-full bg-indigo-600" style={{ width: `${Math.min(100, Math.max(0, prog))}%` }} />
-                    </div>
-                  )}
-                  <ul className="mt-2 space-y-1 text-xs">
-                    {(b.members ?? []).filter((m) => m.percent > 0).map((m) => {
-                      const h = holdings.find((x) => x.id === m.holdingId)
-                      const broker = h ? brokerDisplayName(h.broker) : ''
-                      const meta = [h?.folio ? `Folio ${h.folio}` : '', broker || '']
-                        .filter(Boolean)
-                        .join(' · ')
-                      return (
-                        <li key={m.holdingId} className="flex items-start justify-between gap-2">
-                          <span className="min-w-0 flex-1 text-slate-700">
-                            <span className="block truncate">{h?.name ?? 'Removed fund'}</span>
-                            {meta && <span className="block text-[11px] text-slate-500">{meta}</span>}
-                          </span>
-                          <span className="shrink-0 font-semibold text-slate-900">
-                            {m.percent}% · {h ? inr((h.currentValue * m.percent) / 100) : '—'}
-                          </span>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                </div>
-              )
-            })}
-          </div>
-        </div>
-
-        <div className="mt-4 rounded-xl border border-slate-200 p-4">
-          <p className="font-semibold text-slate-900">
-            Unassigned{' '}
-            <span className="text-xs font-normal text-slate-500">· the remainder of every fund that isn&apos;t in a bucket yet</span>
-          </p>
-          <p className="mt-2 text-lg font-bold">{inr(unassigned.current)}</p>
-          <p className="text-xs text-slate-500">
-            Invested {inr(unassigned.invested)}
-            {unassigned.pendingInvested > 0 ? ` · ${inr(unassigned.pendingInvested)} pending NAV` : ''}
-          </p>
-        </div>
-
-        {bucketDraft && (() => {
-          const totals = bucketPercentTotals(buckets, bucketDraft.id ?? undefined)
-          const errors: string[] = []
-          for (const [hid, p] of Object.entries(bucketDraft.members)) {
-            if (p <= 0) continue
-            const total = (totals[hid] ?? 0) + p
-            if (total > 100) {
-              const h = holdings.find((x) => x.id === hid)
-              errors.push(`${h?.name ?? 'A fund'} totals ${total}% across buckets — max 100%.`)
-            }
-          }
-          const draftGoal = goals.find((g) => g.id === bucketDraft.goalId)
-          const draftMembers = bucketDraft.members
-          // Map each holding -> where its % is already used in OTHER buckets
-          const otherUsageByHolding: Record<string, { bucketName: string; goalName?: string; percent: number }[]> = {}
-          for (const ob of buckets) {
-            if (ob.id === bucketDraft.id) continue
-            const og = goals.find((g) => g.id === ob.goalId)
-            for (const m of Array.isArray(ob.members) ? ob.members : []) {
-              if (m.percent <= 0) continue
-              if (!otherUsageByHolding[m.holdingId]) otherUsageByHolding[m.holdingId] = []
-              otherUsageByHolding[m.holdingId].push({
-                bucketName: ob.name,
-                goalName: og?.name,
-                percent: m.percent,
-              })
-            }
-          }
-          const selectedCount = holdings.filter((h) => (draftMembers[h.id] ?? 0) > 0).length
-          const availableCount = holdings.filter(
-            (h) => freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined) > 0,
-          ).length
-          const fullyUsedCount = holdings.length - availableCount
-          const selectedTotalValue = holdings.reduce(
-            (s, h) => s + (h.currentValue * (draftMembers[h.id] ?? 0)) / 100,
-            0,
-          )
-          const q = bucketSearch.trim().toLowerCase()
-          const filteredHoldings = holdings
-            .filter((h) => {
-              if (bucketFilter === 'selected' && (draftMembers[h.id] ?? 0) <= 0) return false
-              if (!q) return true
-              const broker = (brokerDisplayName(h.broker) ?? '').toLowerCase()
-              return (
-                h.name.toLowerCase().includes(q) ||
-                (h.folio ?? '').toLowerCase().includes(q) ||
-                broker.includes(q)
-              )
-            })
-            // Show funds with remaining % first, fully assigned at the bottom
-            .sort((a, b) => {
-              const fa = freePercentForHolding(buckets, a.id, bucketDraft.id ?? undefined)
-              const fb = freePercentForHolding(buckets, b.id, bucketDraft.id ?? undefined)
-              if (fa > 0 && fb === 0) return -1
-              if (fa === 0 && fb > 0) return 1
-              return 0
-            })
-          const saveDraft = () => {
-            if (errors.length > 0 || !bucketDraft.name.trim()) return
-            const members = Object.entries(bucketDraft.members)
-              .filter(([, p]) => p > 0)
-              .map(([holdingId, percent]) => ({ holdingId, percent }))
-            const b: Bucket = {
-              id: bucketDraft.id ?? uid('bucket'),
-              name: bucketDraft.name.trim(),
-              goalId: bucketDraft.goalId,
-              targetAmount: bucketDraft.targetAmount ? Number(bucketDraft.targetAmount) : undefined,
-              members,
-            }
-            onUpdateBuckets(
-              bucketDraft.id ? buckets.map((x) => (x.id === bucketDraft.id ? b : x)) : [...buckets, b],
-            )
-            setBucketDraft(null)
-          }
-          return createPortal(
-            <div
-              className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
-              role="dialog"
-              aria-modal="true"
-              aria-label={bucketDraft.id ? 'Edit bucket' : 'New bucket'}
-            >
-              <button
-                type="button"
-                aria-label="Close bucket editor"
-                onClick={() => {
-                  haptics.tap()
-                  setBucketDraft(null)
-                }}
-                className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60 backdrop-blur-sm"
-              />
-              <div
-                className="relative z-10 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl"
-                style={{
-                  background: 'var(--bg-surface)',
-                  borderColor: 'var(--border-strong)',
-                  animation: 'sheetUp 0.25s var(--ease) both',
-                }}
-              >
-                {/* Pinned modal header */}
-                <div
-                  className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6"
-                  style={{ borderColor: 'var(--border)' }}
+              <div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap()
+                    setShowRedeem((v) => !v)
+                  }}
+                  aria-expanded={showRedeem}
+                  className="flex w-full items-baseline justify-between gap-3 py-1.5 text-left text-sm"
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-bold sm:text-lg" style={{ color: 'var(--text)' }}>
-                        {bucketDraft.id ? 'Edit bucket' : 'Create bucket'}
-                      </h3>
-                      <span
-                        className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
-                        style={{ background: 'var(--accent-soft)', color: 'var(--primary)' }}
-                      >
-                        {inr(selectedTotalValue)} · {selectedCount} fund{selectedCount === 1 ? '' : 's'}
-                      </span>
-                    </div>
-                    <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-                      {availableCount} fund{availableCount === 1 ? '' : 's'} with remaining %
-                      {fullyUsedCount > 0 ? ` · ${fullyUsedCount} fully assigned to other buckets` : ''}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      haptics.tap()
-                      setBucketDraft(null)
-                    }}
-                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm"
-                    style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
-                    aria-label="Close"
-                  >
-                    ✕
-                  </button>
-                </div>
-
-                {/* Scrollable body */}
-                <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Bucket name
-                      <input
-                        autoFocus
-                        value={bucketDraft.name}
-                        onChange={(e) => setBucketDraft({ ...bucketDraft, name: e.target.value })}
-                        placeholder="e.g. Core equity"
-                        className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-                      />
-                    </label>
-                    <div className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      <SheetSelect
-                        value={bucketDraft.goalId ?? ''}
-                        options={[
-                          { value: '', label: 'No goal — just a group' },
-                          ...goals.map((g) => ({ value: g.id, label: g.name })),
-                        ]}
-                        onChange={(v) => setBucketDraft({ ...bucketDraft, goalId: v || null })}
-                        label="Goal (optional)"
-                        ariaLabel="Goal for this bucket"
-                      />
-                    </div>
-                    <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                      Target (optional)
-                      <input
-                        type="number"
-                        min={0}
-                        value={bucketDraft.targetAmount}
-                        onChange={(e) => setBucketDraft({ ...bucketDraft, targetAmount: e.target.value })}
-                        placeholder={draftGoal ? `Goal: ${inr(draftGoal.targetAmount)}` : 'e.g. 500000'}
-                        className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-                      />
-                    </label>
-                  </div>
-
-                  {/* Search + filter */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                    <div className="flex rounded-full border p-0.5 text-xs" style={{ borderColor: 'var(--border)' }}>
-                      <button
-                        type="button"
-                        onClick={() => setBucketFilter('all')}
-                        className="rounded-full px-3 py-1 font-semibold transition"
-                        style={
-                          bucketFilter === 'all'
-                            ? { background: 'var(--primary)', color: 'var(--on-primary)' }
-                            : { color: 'var(--muted)' }
-                        }
-                      >
-                        All ({holdings.length})
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBucketFilter('selected')}
-                        className="rounded-full px-3 py-1 font-semibold transition"
-                        style={
-                          bucketFilter === 'selected'
-                            ? { background: 'var(--primary)', color: 'var(--on-primary)' }
-                            : { color: 'var(--muted)' }
-                        }
-                      >
-                        Selected ({selectedCount})
-                      </button>
-                    </div>
-                    <input
-                      type="search"
-                      value={bucketSearch}
-                      onChange={(e) => setBucketSearch(e.target.value)}
-                      placeholder="Search fund, folio, broker…"
-                      className="w-full rounded-full border px-3 py-1.5 text-xs sm:w-60"
-                    />
-                  </div>
-
-                  <div className="space-y-2.5">
-                    {filteredHoldings.length === 0 && (
-                      <p className="rounded-2xl border px-4 py-6 text-center text-xs" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-                        No holdings match your filter.
-                      </p>
-                    )}
-                    {filteredHoldings.map((h) => {
-                      const cur = bucketDraft.members[h.id] ?? 0
-                      const free = freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined)
-                      const usedElsewhere = 100 - free
-                      const otherUses = otherUsageByHolding[h.id] ?? []
-                      const broker = brokerDisplayName(h.broker)
-                      const isActive = cur > 0
-                      const isFullyLocked = free === 0
-                      return (
-                        <div
-                          key={h.id}
-                          className={`rounded-2xl border p-3.5 transition ${isFullyLocked ? 'opacity-70' : ''}`}
-                          style={{
-                            borderColor: isActive ? 'var(--accent-border)' : 'var(--border)',
-                            background: isActive ? 'var(--accent-soft)' : 'var(--card)',
-                          }}
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="min-w-0 flex-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="truncate text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                                  {h.name}
-                                </p>
-                                {isFullyLocked ? (
-                                  <span
-                                    className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                                    style={{ background: 'var(--input-bg)', color: 'var(--muted)' }}
-                                  >
-                                    Fully assigned (0% left)
-                                  </span>
-                                ) : (
-                                  <span
-                                    className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                                    style={{ background: 'rgba(16, 185, 129, 0.12)', color: 'var(--green)' }}
-                                  >
-                                    {free}% remaining
-                                  </span>
-                                )}
-                              </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                                {h.folio && (
-                                  <span
-                                    className="rounded-md border px-1.5 py-0.5 font-medium"
-                                    style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-                                  >
-                                    Folio {h.folio}
-                                  </span>
-                                )}
-                                {broker && (
-                                  <span
-                                    className="rounded-md border px-1.5 py-0.5 font-medium"
-                                    style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-                                  >
-                                    {broker}
-                                  </span>
-                                )}
-                                <span style={{ color: 'var(--muted)' }}>
-                                  Total {inr(h.currentValue)}
-                                </span>
-                              </div>
-                              {otherUses.length > 0 && (
-                                <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-                                  Used in:{' '}
-                                  {otherUses
-                                    .map((u) => `${u.bucketName}${u.goalName ? ` (${u.goalName})` : ''} ${u.percent}%`)
-                                    .join(', ')}
-                                </p>
-                              )}
-                            </div>
-                            <div className="shrink-0 text-right">
-                              <p className="text-sm font-bold" style={{ color: isActive ? 'var(--primary)' : 'var(--text)' }}>
-                                {isFullyLocked ? '—' : inr((h.currentValue * cur) / 100)}
-                              </p>
-                              <p className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-                                {isFullyLocked ? '100% used' : `${cur}% selected`}
-                              </p>
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    <b style={{ color: 'var(--text-primary)' }}>Redeem preview</b>
+                    {' — sell ₹50,000 from '}
+                    {redeemHolding ? shortFundName(redeemHolding.name) : '—'}
+                  </span>
+                  <span className="shrink-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {!redeemHolding
+                      ? 'No holdings yet'
+                      : (redeemHolding.transactions ?? []).length === 0
+                        ? 'Upload CAS to see exact tax'
+                        : defaultRedeemPreview
+                          ? `Tax ≈ ${inr(defaultRedeemPreview.totalTax)} · ${defaultRedeemPreview.ltcgGain <= exemptionRemaining ? 'inside exemption' : 'uses exemption'}`
+                          : '—'}
+                  </span>
+                </button>
+                {showRedeem && (
+                  <div className="pt-2">
+                    <Section
+                      title="Redeem preview — what tax will be cut?"
+                      sub="See the tax before you sell — preview only, nothing is ever redeemed here."
+                    >
+                      {holdings.length === 0 ? (
+                        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>No holdings yet — see the &ldquo;Needs your CAS&rdquo; note at the top.</p>
+                      ) : (
+                        <>
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            <SheetSelect
+                              value={redeemHolding?.id ?? ''}
+                              options={holdings.map((h) => ({ value: h.id, label: h.name.split(' — ')[0] }))}
+                              onChange={(v) => setRedeemId(v)}
+                              label="Fund"
+                              ariaLabel="Fund to preview redeeming"
+                            />
+                            <div className="block text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                              <span className="mb-1 block">Your slab rate (for debt funds and gold short-term gains)</span>
+                              <SegmentedSelect
+                                value={String(slabRate)}
+                                options={[
+                                  { value: '0.05', label: '5% slab' },
+                                  { value: '0.1', label: '10% slab' },
+                                  { value: '0.2', label: '20% slab' },
+                                  { value: '0.3', label: '30% slab' },
+                                ]}
+                                onChange={(v) => setSlabRate(Number(v))}
+                                ariaLabel="Your slab rate"
+                              />
                             </div>
                           </div>
-
-                          {/* Stacked allocation bar: other buckets (muted) + this bucket (brand red) + remaining */}
-                          <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                            {usedElsewhere > 0 && (
-                              <div
-                                style={{ width: `${Math.min(100, usedElsewhere)}%`, background: 'var(--border-strong)' }}
-                                title={`${usedElsewhere}% used in other buckets`}
-                              />
-                            )}
-                            {cur > 0 && (
-                              <div
-                                style={{ width: `${Math.min(free, cur)}%`, background: 'var(--primary)' }}
-                                title={`${cur}% in this bucket`}
-                              />
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            <div className="flex rounded-full border p-1" role="group" aria-label="Redeem by amount or units" style={{ borderColor: 'var(--card-border)' }}>
+                              {(['amount', 'units'] as const).map((m) => (
+                                <button
+                                  key={m}
+                                  onClick={() => setRedeemMode(m)}
+                                  aria-pressed={redeemMode === m}
+                                  className="rounded-full px-3 py-1.5 text-xs font-semibold"
+                                  style={redeemMode === m ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' } : { color: 'var(--text-secondary)' }}
+                                >
+                                  {m === 'amount' ? 'By amount (₹)' : 'By units'}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="number"
+                              min={0}
+                              value={redeemInput}
+                              onChange={(e) => setRedeemInput(e.target.value)}
+                              className="w-40 rounded-lg border px-3 py-2 text-sm"
+                              style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
+                              aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
+                              placeholder={redeemMode === 'amount' ? '50000' : '100'}
+                            />
+                            {redeemHolding && redeemUnits > 0 && (
+                              <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                                ≈ {redeemUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units at ₹{priceOf(redeemHolding).toFixed(2)} each
+                              </span>
                             )}
                           </div>
 
-                          {!isFullyLocked && (
-                            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {cur > 0 && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      haptics.selection()
-                                      setBucketDraft({
-                                        ...bucketDraft,
-                                        members: { ...bucketDraft.members, [h.id]: 0 },
-                                      })
-                                    }}
-                                    className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
-                                    style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
-                                  >
-                                    Clear
-                                  </button>
+                          {!redeemHolding || (redeemHolding.transactions ?? []).length === 0 ? (
+                            <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
+                              Upload your CAS to see your exact tax for this fund — without purchase dates we can&rsquo;t
+                              work out which units are short-term and which are long-term.
+                            </p>
+                          ) : preview == null || preview.units <= 0 ? (
+                            <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>Enter an amount above ₹0 to see the preview.</p>
+                          ) : (
+                            <div className="mt-4 rounded-2xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
+                              <p className="text-base leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                If you sell {inr(preview.value)} of {shortFundName(redeemHolding.name)} today, about{' '}
+                                <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.totalTax)} goes as tax</strong> (
+                                {inr(preview.stcgTax)} short-term + {inr(preview.ltcgTax)} long-term), you keep about{' '}
+                                <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong>.
+                              </p>
+                              <div className="mt-3 space-y-1.5 text-sm">
+                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units)</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
+                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Total gain on those units</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.totalGain)}</strong></p>
+                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Short-term gain · tax at {preview.stcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
+                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Long-term gain · tax at {preview.ltcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong></p>
+                                {preview.ltcgGain > 0 && exemptionRemaining > 0 && (
+                                  <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>LTCG exemption used by this redemption</span><strong style={{ color: 'var(--text-primary)' }}>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
                                 )}
-                                {[25, 50, 75, 100].map((preset) => {
-                                  const val = Math.min(free, preset)
-                                  if (val <= 0) return null
-                                  if (preset === 100 && free < 100 && [25, 50, 75].includes(free)) return null
-                                  const label = preset === 100 && free < 100 ? `All (${free}%)` : `${val}%`
-                                  const activePreset = cur === val
-                                  return (
-                                    <button
-                                      key={preset}
-                                      type="button"
-                                      onClick={() => {
-                                        haptics.selection()
-                                        setBucketDraft({
-                                          ...bucketDraft,
-                                          members: { ...bucketDraft.members, [h.id]: val },
-                                        })
-                                      }}
-                                      className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
-                                      style={
-                                        activePreset
-                                          ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
-                                          : { borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
-                                      }
-                                    >
-                                      {label}
-                                    </button>
-                                  )
-                                })}
+                                <p className="flex justify-between border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>You keep after tax</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
                               </div>
-                              <div className="flex items-center gap-1.5">
-                                <span className="text-[11px]" style={{ color: 'var(--muted)' }}>Custom</span>
-                                <input
-                                  type="number"
-                                  min={0}
-                                  max={free}
-                                  placeholder="0"
-                                  value={cur === 0 ? '' : String(cur)}
-                                  onFocus={(e) => e.currentTarget.select()}
-                                  onChange={(e) => {
-                                    const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
-                                    setBucketDraft({
-                                      ...bucketDraft,
-                                      members: { ...bucketDraft.members, [h.id]: Math.max(0, Math.min(free, Number(cleaned) || 0)) },
-                                    })
-                                  }}
-                                  className="w-16 rounded-lg border px-2 py-1 text-right text-sm font-semibold"
-                                  aria-label={`${h.name} percent in bucket`}
-                                />
-                                <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>%</span>
-                              </div>
+                              <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                Oldest units are sold first (FIFO). Rates shown next to each line so you can see why.
+                                This is an estimate for planning — your actual tax depends on your full year&rsquo;s gains
+                                and your slab; consult a tax adviser for filing. Nothing is redeemed by this app.
+                              </p>
                             </div>
                           )}
+                        </>
+                      )}
+                    </Section>
+                  </div>
+                )}
+              </div>
+            </div>
+          </Collapsible>
+        </div>
+
+        <div className="rounded-3xl border p-4 shadow-sm" style={groupCardStyle}>
+          <Collapsible
+            open={openGroup === 'performance'}
+            onToggle={() => toggleGroup('performance')}
+            ariaLabel="Performance: risk, Nifty comparison and monthly SIP versus growth"
+            summary={
+              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <b className="text-base" style={{ color: 'var(--text-primary)' }}>Performance</b>
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>Risk · vs Nifty · SIP vs growth</span>
+              </span>
+            }
+          >
+            <div className="space-y-4 pt-2">
+              <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
+                <Rowline
+                  label="Risk — volatility / max drawdown"
+                  value={portfolioVol != null && worstDrawdown != null ? `${pct(portfolioVol, 1)} / ${pct(worstDrawdown, 1)}` : '—'}
+                />
+                <Rowline
+                  label="Rolling returns — 1Y / 3Y / 5Y"
+                  value={`${rolling1y != null ? pct(rolling1y, 1) : '—'} / ${rolling3y != null ? pct(rolling3y, 1) : '—'} / ${rolling5y != null ? pct(rolling5y, 1) : '—'}`}
+                />
+                <Rowline
+                  label="Portfolio vs Nifty 50 (1 month)"
+                  value={
+                    vs1mPortfolio != null && vs1mNifty != null ? (
+                      <>
+                        Nifty {pct(vs1mNifty, 1)} · you{' '}
+                        <span style={{ color: vs1mPortfolio - vs1mNifty >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                          {pct(vs1mPortfolio, 1)}
+                        </span>
+                      </>
+                    ) : '—'
+                  }
+                />
+                <Rowline
+                  label="Monthly SIP vs growth"
+                  value={
+                    !anyTxns ? (
+                      'Needs CAS'
+                    ) : plannedSip <= 0 ? (
+                      'No SIP set'
+                    ) : (
+                      <>
+                        SIP{' '}
+                        <span style={{ color: 'var(--primary)' }}>{inr(plannedSip)}</span>
+                        {' planned · '}
+                        {growth12m >= 0 ? 'growth on track' : 'growth behind'}
+                      </>
+                    )
+                  }
+                />
+              </div>
+
+              <Section
+                title="Risk — from NAV history"
+                sub="From daily NAV moves — volatility and worst fall, simplified."
+              >
+                <Explain label="What are volatility and drawdown?">
+                  Volatility is how jumpy a fund&rsquo;s price is — a high number means bigger daily ups and downs.
+                  Drawdown is the biggest fall from a peak: if a fund was ₹100, fell to ₹85, then recovered, its
+                  worst drawdown was 15%. Both come from past NAVs; they don&rsquo;t predict the future.
+                </Explain>
+                {loading && <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Loading NAV history…</p>}
+                {!loading && (
+                  <>
+                    <div className="space-y-2 md:hidden">
+                      {holdings.map((h) => {
+                        const hist = h.schemeCode ? histories[h.schemeCode] : undefined
+                        const r = hist ? riskFromNavHistory(hist) : null
+                        return (
+                          <div key={h.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                            <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{h.name.split(' — ')[0]}</p>
+                            <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
+                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Volatility (ann.)</p><p className="text-right font-medium" style={{ color: 'var(--text-primary)' }}>{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</p>
+                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Worst drawdown</p><p className="text-right font-medium" style={{ color: 'var(--error)' }}>{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</p>
+                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>1y return</p><p className="text-right font-medium" style={{ color: 'var(--text-primary)' }}>{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</p>
+                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>3y return</p><p className="text-right font-medium" style={{ color: 'var(--text-primary)' }}>{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</p>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+                    <div className="hidden overflow-x-auto md:block">
+                      <table className="w-full text-left text-sm">
+                        <thead>
+                          <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
+                            <th className="py-2 pr-3 font-semibold">Fund</th>
+                            <th className="py-2 pr-3 font-semibold">Volatility (ann.)</th>
+                            <th className="py-2 pr-3 font-semibold">Worst drawdown</th>
+                            <th className="py-2 pr-3 font-semibold">1y return</th>
+                            <th className="py-2 font-semibold">3y return</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {holdings.map((h) => {
+                            const hist = h.schemeCode ? histories[h.schemeCode] : undefined
+                            const r = hist ? riskFromNavHistory(hist) : null
+                            return (
+                              <tr key={h.id} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
+                                <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{h.name.split(' — ')[0]}</td>
+                                <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</td>
+                                <td className="py-2 pr-3" style={{ color: 'var(--error)' }}>{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</td>
+                                <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</td>
+                                <td className="py-2" style={{ color: 'var(--text-primary)' }}>{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</td>
+                              </tr>
+                            )
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+                {/* Rolling returns + worst drawdown charts — need units; otherwise "needs CAS". */}
+                {!hasUnits ? (
+                  <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    Rolling returns and drawdown charts need your CAS — they are drawn from your units × NAV
+                    history, and there are no units yet.
+                  </p>
+                ) : valuePoints.length > 30 ? (
+                  <div className="mt-5 space-y-5">
+                    <div>
+                      <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Rolling 1-year return</p>
+                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Your portfolio&rsquo;s return over each trailing 12-month window, from real NAVs.</p>
+                      <div className="mt-2">
+                        <LineChart
+                          height={180}
+                          yFmt={(n) => `${n.toFixed(1)}%`}
+                          xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+                          series={[{ label: 'Rolling 1y return', color: 'var(--primary)', points: rolling }]}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Worst drawdown</p>
+                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>How far your portfolio fell from its peak at each point — the lowest point is your worst drawdown.</p>
+                      <div className="mt-2">
+                        <LineChart
+                          height={180}
+                          yFmt={(n) => `${n.toFixed(1)}%`}
+                          xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+                          series={[{ label: 'Drawdown', color: 'var(--error)', area: true, points: drawdown }]}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>Not enough NAV history yet to draw rolling returns — try again after a NAV refresh.</p>
+                )}
+              </Section>
+
+              <Section
+                title="Portfolio vs Nifty 50"
+                sub="Your value-weighted NAV return vs the UTI Nifty 50 fund over the same windows."
+              >
+                <Explain label="What is the Nifty 50?">
+                  The Nifty 50 is India&rsquo;s 50 biggest companies, rolled into one index. The comparison fund
+                  simply tracks it. If your line is above the Nifty line, your funds grew faster than the big-50
+                  market over that period — and vice versa.
+                </Explain>
+                {!hasUnits ? (
+                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    The comparison chart needs your CAS — it is drawn from your units × NAV history.
+                  </p>
+                ) : vsPortfolio.length > 1 && vsNifty.length > 1 ? (
+                  <div className="mb-5">
+                    <div className="mb-3 flex gap-2" role="group" aria-label="Comparison range">
+                      {(['6M', '1Y', 'All'] as const).map((r) => (
+                        <button
+                          key={r}
+                          onClick={() => setVsRange(r)}
+                          aria-pressed={vsRange === r}
+                          className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
+                          style={
+                            vsRange === r
+                              ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
+                              : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                          }
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                    <LineChart
+                      height={220}
+                      yFmt={(n) => `${n.toFixed(0)}`}
+                      xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+                      series={[
+                        { label: 'Your portfolio', color: 'var(--primary)', points: vsPortfolio },
+                        { label: 'Nifty 50 fund', color: '#9ca3af', dashed: true, points: vsNifty },
+                      ]}
+                    />
+                    <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>Both lines start at 100 — above 100 means growth since the start of the range.</p>
+                  </div>
+                ) : (
+                  <p className="mb-5 text-sm" style={{ color: 'var(--text-secondary)' }}>Loading comparison chart… (needs NAV history for your funds and the Nifty 50 fund).</p>
+                )}
+                <div className="space-y-2 md:hidden">
+                  {windows.map((w) => {
+                    const p = portfolioWindowReturn(w.days)
+                    const n = windowReturn(nifty ?? undefined, w.days)
+                    return (
+                      <div key={w.label} className="flex items-baseline justify-between gap-2 rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                        <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{w.label}</p>
+                        <p className="text-sm" style={{ color: 'var(--text-primary)' }}>
+                          You {p != null ? pct(p) : '—'} · Nifty {n != null ? pct(n) : '—'}{' '}
+                          <span className="font-bold" style={{ color: p != null && n != null ? (p - n >= 0 ? 'var(--success)' : 'var(--error)') : 'var(--text-primary)' }}>
+                            {p != null && n != null ? `(${p - n >= 0 ? '+' : ''}${pct(p - n)})` : ''}
+                          </span>
+                        </p>
+                      </div>
+                    )
+                  })}
+                </div>
+                <div className="hidden overflow-x-auto md:block">
+                  <table className="w-full text-left text-sm">
+                    <thead>
+                      <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
+                        <th className="py-2 pr-3 font-semibold">Window</th>
+                        <th className="py-2 pr-3 font-semibold">Your portfolio</th>
+                        <th className="py-2 pr-3 font-semibold">Nifty 50 fund</th>
+                        <th className="py-2 font-semibold">Difference</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {windows.map((w) => {
+                        const p = portfolioWindowReturn(w.days)
+                        const n = windowReturn(nifty ?? undefined, w.days)
+                        return (
+                          <tr key={w.label} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
+                            <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{w.label}</td>
+                            <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{p != null ? pct(p) : '—'}</td>
+                            <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{n != null ? pct(n) : '—'}</td>
+                            <td className="py-2 font-medium" style={{ color: p != null && n != null ? (p - n >= 0 ? 'var(--success)' : 'var(--error)') : 'var(--text-primary)' }}>
+                              {p != null && n != null ? `${p - n >= 0 ? '+' : ''}${pct(p - n)}` : '—'}
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              </Section>
+
+              <Section
+                title="Monthly SIP vs growth"
+                sub="What you put in each month vs growth from NAV moves."
+              >
+                {!anyTxns ? (
+                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    Needs your CAS — monthly invested vs growth is built from your CAS transactions.
+                  </p>
+                ) : monthlyFlows.length === 0 ? (
+                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>No monthly data to draw yet.</p>
+                ) : (
+                  <GroupedBars
+                    height={220}
+                    yFmt={(n) => inrShort(n)}
+                    groups={monthlyFlows.map((m) => ({
+                      label: new Date(m.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short' }),
+                      bars: [
+                        { label: 'You put in', value: m.invested, color: 'var(--primary)' },
+                        { label: 'Growth', value: m.growth, color: '#22c55e' },
+                      ],
+                    }))}
+                  />
+                )}
+              </Section>
+
+              <Section
+                title="Daily change — last 30 days"
+                sub="How much your portfolio moved each day, from NAV changes. Green is up, red is down."
+              >
+                {dayChanges.length === 0 ? (
+                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    {hasUnits
+                      ? 'No daily moves to draw yet — tap Refresh NAV to fetch two days of NAVs.'
+                      : 'Import your Detailed CAS (with units) and your daily moves will show up here.'}
+                  </p>
+                ) : (
+                  <GroupedBars
+                    height={180}
+                    yFmt={(n) => inrShort(n)}
+                    groups={dayChanges.map((d) => ({
+                      label: new Date(toMs(d.date)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
+                      bars: [{ label: 'Change', value: d.change, color: d.change >= 0 ? 'var(--success)' : 'var(--error)' }],
+                    }))}
+                  />
+                )}
+              </Section>
+            </div>
+          </Collapsible>
+        </div>
+
+        <div className="rounded-3xl border p-4 shadow-sm" style={groupCardStyle}>
+          <Collapsible
+            open={openGroup === 'tax'}
+            onToggle={() => toggleGroup('tax')}
+            ariaLabel="Tax and buckets: capital gains and buckets"
+            summary={
+              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <b className="text-base" style={{ color: 'var(--text-primary)' }}>Tax &amp; buckets</b>
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  FIFO gains · ₹1.25L exemption · {buckets.length} bucket{buckets.length === 1 ? '' : 's'}
+                </span>
+              </span>
+            }
+          >
+            <div className="space-y-4 pt-2">
+              <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
+                <Rowline
+                  label="Capital gains (FIFO) — LTCG harvested"
+                  value={!anyTxns ? 'Needs CAS' : `${inr(ytd.ltcg)} of ₹1.25L exemption`}
+                />
+                <Rowline
+                  label="Auto views — Equity / Debt / Gold"
+                  value={<Pill tone="grey">Read-only views, never summed</Pill>}
+                />
+                <Rowline
+                  label="Custom buckets"
+                  value={
+                    buckets.length === 0
+                      ? 'No buckets yet'
+                      : buckets.map((b) => b.name).slice(0, 4).join(' · ') + (buckets.length > 4 ? ` · +${buckets.length - 4} more` : '')
+                  }
+                />
+                <Rowline
+                  label="Unassigned"
+                  value={
+                    unassignedCount === 0 ? (
+                      <Pill tone="grey">Fully assigned</Pill>
+                    ) : (
+                      <Pill tone="grey">{unassignedCount} fund{unassignedCount === 1 ? '' : 's'} · {pct(unassignedPct)}</Pill>
+                    )
+                  }
+                />
+              </div>
+
+              <Section
+                title="Capital gains — FIFO lots"
+                sub="Oldest units sold first (FIFO). Equity over 12 months is LTCG, under is STCG — ₹1.25L yearly LTCG exemption."
+              >
+                <Explain label="What do LTCG, STCG and FIFO mean?">
+                  When you sell, your profit is a &ldquo;capital gain&rdquo;. Long-term (LTCG) means you held the
+                  units over 12 months — taxed at 12.5% after a ₹1.25L yearly exemption. Short-term (STCG) means
+                  under 12 months — taxed at 20% for equity funds. FIFO means the oldest units you bought are
+                  counted as sold first.
+                </Explain>
+                {!anyTxns ? (
+                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    No transactions yet — see the &ldquo;Needs your CAS&rdquo; note at the top. Unrealised gain on
+                    the snapshot is {inr(holdings.reduce((s, h) => s + (h.currentValue - h.invested), 0))} in total,
+                    but without purchase dates it cannot be split into LTCG / STCG.
+                  </p>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised LTCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalLtcg)}</p></div>
+                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised STCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalStcg)}</p></div>
+                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>LTCG exemption used</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(Math.min(totalLtcg, 125000))} / ₹1,25,000</p></div>
+                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Taxable LTCG (above exemption)</p><p className="font-bold" style={{ color: 'var(--error)' }}>{inr(totalTaxableLtcg)}</p></div>
+                    </div>
+
+                    {/* LTCG vs STCG split + exemption progress + year-to-date realised */}
+                    <div className="mt-4 rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                      <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>How your gain splits — and your exemption this year</p>
+                      <div className="mt-3 space-y-2">
+                        {[
+                          { label: 'Long-term gain (held over 12 months)', value: totalLtcg, color: 'var(--success)' },
+                          { label: 'Short-term gain (held under 12 months)', value: totalStcg, color: 'var(--warning)' },
+                        ].map((row) => {
+                          const max = Math.max(totalLtcg, totalStcg, 1)
+                          return (
+                            <div key={row.label}>
+                              <p className="flex justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
+                                <span>{row.label}</span>
+                                <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(row.value)}</span>
+                              </p>
+                              <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                                <div className="animate-bar h-full rounded-full" style={{ width: `${Math.max(2, (row.value / max) * 100)}%`, background: row.color }} />
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                      <p className="mt-3 flex justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
+                        <span>₹1.25L LTCG exemption used this year (from redemptions so far)</span>
+                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(exemptionUsed)} of ₹1,25,000</span>
+                      </p>
+                      <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                        <div
+                          className="animate-bar h-full rounded-full"
+                          style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%`, background: 'var(--gradient-brand)' }}
+                        />
+                      </div>
+                      <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        Realised this financial year (from redemptions in your CAS): STCG {inr(ytd.stcg)} · LTCG {inr(ytd.ltcg)}.
+                        {exemptionRemaining > 0
+                          ? ` You still have ${inr(exemptionRemaining)} of the ₹1.25L exemption left — long-term gains up to that amount are tax-free.`
+                          : ' Your ₹1.25L exemption is fully used this year — further long-term gains are taxed at 12.5%.'}
+                      </p>
+                    </div>
+                    <div className="mt-4 space-y-2 md:hidden">
+                      {gains.filter((x) => x.g.hasTransactions).map((x) => (
+                        <div key={x.holding.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                          <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{x.holding.name}</p>
+                          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</p>
+                          <p className="mt-1 text-sm" style={{ color: 'var(--text-primary)' }}>LTCG {inr(Math.max(0, x.g.ltcg))} · STCG {inr(Math.max(0, x.g.stcg))}</p>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="mt-4 hidden overflow-x-auto md:block">
+                      <table className="w-full text-left text-sm">
+                        <thead>
+                          <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
+                            <th className="py-2 pr-3 font-semibold">Holding</th>
+                            <th className="py-2 pr-3 font-semibold">Lots</th>
+                            <th className="py-2 pr-3 font-semibold">LTCG</th>
+                            <th className="py-2 font-semibold">STCG</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {gains.filter((x) => x.g.hasTransactions).map((x) => (
+                            <tr key={x.holding.id} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
+                              <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{x.holding.name}</td>
+                              <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</td>
+                              <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{inr(Math.max(0, x.g.ltcg))}</td>
+                              <td className="py-2" style={{ color: 'var(--text-primary)' }}>{inr(Math.max(0, x.g.stcg))}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </>
+                )}
+              </Section>
+
+              <Section
+                title="Buckets"
+                sub="Each bucket holds % slices of funds and links to one goal. Slices per fund must total 100% or less — the rest stays Unassigned."
+              >
+                {overCap.length > 0 && (
+                  <div
+                    className="mb-3 rounded-xl border px-4 py-3 text-sm"
+                    style={{
+                      background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
+                      borderColor: 'color-mix(in srgb, var(--warning) 35%, transparent)',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <p className="font-semibold" style={{ color: 'var(--warning)' }}>Some funds are over-assigned — please fix:</p>
+                    <ul className="mt-1 list-disc pl-5">
+                      {overCap.map((o) => (
+                        <li key={o.holdingId}>
+                          {holdings.find((h) => h.id === o.holdingId)?.name ?? 'Unknown fund'} — {o.total}% across buckets (max 100%). Reduce a slice below.
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Auto views — never summed</p>
+                <div className="mt-2 grid gap-3 sm:grid-cols-3">
+                  {autoBuckets.map((b) => {
+                    const v = bucketValue(b, holdings)
+                    return (
+                      <div key={b.id} className="rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                        <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {b.name}{' '}
+                          <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: 'var(--input-bg)', color: 'var(--text-secondary)' }}>view</span>{' '}
+                          <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>· {v.count} holdings</span>
+                        </p>
+                        <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(v.current)}</p>
+                        <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
+                        <p className="mt-1 text-xs font-medium" style={{ color: v.day >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                          1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
+                        </p>
+                      </div>
+                    )
+                  })}
+                </div>
+
+                <div className="mt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Your buckets</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptics.tap()
+                        setBucketDraft({ id: null, name: '', goalId: null, targetAmount: '', members: {} })
+                      }}
+                      className="rounded-lg px-3 py-1.5 text-xs font-semibold"
+                      style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+                    >
+                      + New bucket
+                    </button>
+                  </div>
+                  {buckets.length === 0 ? (
+                    <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      No custom buckets yet — create one to split funds across goals. A goal can have many buckets.
+                    </p>
+                  ) : (
+                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {([
+                          ['all', 'All'],
+                          ['linked', 'Linked to goal'],
+                          ['unlinked', 'Unlinked'],
+                        ] as const).map(([k, label]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            onClick={() => setBucketListFilter(k)}
+                            className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                            style={
+                              bucketListFilter === k
+                                ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
+                                : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }
+                            }
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
+                      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                        <input
+                          type="search"
+                          value={bucketListSearch}
+                          onChange={(e) => setBucketListSearch(e.target.value)}
+                          placeholder="Search buckets, goals, funds…"
+                          className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
+                          style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
+                        />
+                        <SegmentedSelect
+                          value={bucketListSort}
+                          options={[
+                            { value: 'value', label: 'Value: High → Low' },
+                            { value: 'name', label: 'Name: A → Z' },
+                          ]}
+                          onChange={(v) => setBucketListSort(v as typeof bucketListSort)}
+                          ariaLabel="Sort buckets"
+                        />
+                      </div>
+                    </div>
+                  )}
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                    {buckets
+                      .filter((b) => {
+                        if (bucketListFilter === 'linked' && !b.goalId) return false
+                        if (bucketListFilter === 'unlinked' && b.goalId) return false
+                        const q = bucketListSearch.trim().toLowerCase()
+                        if (!q) return true
+                        const goalName = goals.find((g) => g.id === b.goalId)?.name.toLowerCase() ?? ''
+                        const memberNames = (b.members ?? [])
+                          .map((m) => holdings.find((h) => h.id === m.holdingId)?.name.toLowerCase() ?? '')
+                          .join(' ')
+                        return b.name.toLowerCase().includes(q) || goalName.includes(q) || memberNames.includes(q)
+                      })
+                      .sort((a, b) =>
+                        bucketListSort === 'name'
+                          ? a.name.localeCompare(b.name)
+                          : bucketValue(b, holdings).current - bucketValue(a, holdings).current,
+                      )
+                      .map((b) => {
+                      const v = bucketValue(b, holdings)
+                      const goal = goals.find((g) => g.id === b.goalId)
+                      const target = b.targetAmount ?? goal?.targetAmount
+                      const prog = target != null && target > 0 ? (v.current / target) * 100 : null
+                      return (
+                        <div key={b.id} className="rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{b.name}</p>
+                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                {goal ? `Feeds ${goal.name}` : 'No goal — just a group'}
+                                {target != null ? ` · target ${inr(target)}` : ''}
+                                {prog != null ? ` · ${pct(prog)} reached` : ''}
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 gap-2">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setBucketDraft({
+                                    id: b.id,
+                                    name: b.name,
+                                    goalId: b.goalId ?? null,
+                                    targetAmount: b.targetAmount != null ? String(b.targetAmount) : '',
+                                    members: Object.fromEntries((b.members ?? []).map((m) => [m.holdingId, m.percent])),
+                                  })
+                                }
+                                className="text-xs font-medium"
+                                style={{ color: 'var(--primary)' }}
+                              >
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setDeleteBucketId(b.id)}
+                                className="text-xs font-medium"
+                                style={{ color: 'var(--error)' }}
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          </div>
+                          <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(v.current)}</p>
+                          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
+                          <p className="mt-1 text-xs font-medium" style={{ color: v.day >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                            1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
+                          </p>
+                          {v.pendingInvested > 0 && (
+                            <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warning)' }}>
+                              {inr(v.pendingInvested)} pending NAV — not counted above yet.
+                            </p>
+                          )}
+                          {prog != null && (
+                            <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                              <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }} />
+                            </div>
+                          )}
+                          <ul className="mt-2 space-y-1 text-xs">
+                            {(b.members ?? []).filter((m) => m.percent > 0).map((m) => {
+                              const h = holdings.find((x) => x.id === m.holdingId)
+                              const broker = h ? brokerDisplayName(h.broker) : ''
+                              const meta = [h?.folio ? `Folio ${h.folio}` : '', broker || '']
+                                .filter(Boolean)
+                                .join(' · ')
+                              return (
+                                <li key={m.holdingId} className="flex items-start justify-between gap-2">
+                                  <span className="min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
+                                    <span className="block truncate">{h?.name ?? 'Removed fund'}</span>
+                                    {meta && <span className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>{meta}</span>}
+                                  </span>
+                                  <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                    {m.percent}% · {h ? inr((h.currentValue * m.percent) / 100) : '—'}
+                                  </span>
+                                </li>
+                              )
+                            })}
+                          </ul>
                         </div>
                       )
                     })}
                   </div>
                 </div>
 
-                {/* Pinned footer */}
-                <div
-                  className="shrink-0 border-t px-4 py-3 sm:px-6"
-                  style={{ borderColor: 'var(--border)' }}
-                >
-                  {errors.length > 0 && (
-                    <ul className="mb-2 space-y-1 text-xs font-medium text-rose-600">
-                      {errors.map((e) => <li key={e}>{e}</li>)}
-                    </ul>
-                  )}
-                  <div className="flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.tap()
-                        setBucketDraft(null)
-                      }}
-                      className="rounded-full border px-4 py-2 text-xs font-semibold sm:text-sm"
-                      style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={saveDraft}
-                      disabled={errors.length > 0 || !bucketDraft.name.trim()}
-                      className="btn-primary disabled:opacity-50"
-                    >
-                      {bucketDraft.id ? 'Save changes' : 'Create bucket'}
-                    </button>
-                  </div>
+                <div className="mt-4 rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                  <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Unassigned{' '}
+                    <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>· the remainder of every fund that isn&apos;t in a bucket yet</span>
+                  </p>
+                  <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(unassigned.current)}</p>
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Invested {inr(unassigned.invested)}
+                    {unassigned.pendingInvested > 0 ? ` · ${inr(unassigned.pendingInvested)} pending NAV` : ''}
+                  </p>
                 </div>
-              </div>
-            </div>,
-            document.body,
-          )
-        })()}
 
-        {deleteBucketId && (
-          <ConfirmSheet
-            open
-            title={`Delete bucket "${buckets.find((b) => b.id === deleteBucketId)?.name ?? ''}"?`}
-            body="Its funds return to Unassigned — no money is deleted, just the grouping."
-            confirmLabel="Delete bucket"
-            danger
-            onConfirm={() => {
-              onUpdateBuckets(buckets.filter((b) => b.id !== deleteBucketId))
-              setDeleteBucketId(null)
-            }}
-            onCancel={() => setDeleteBucketId(null)}
-          />
-        )}
-      </Section>
-          </div>
-        </Collapsible>
+                {bucketDraft && (() => {
+                  const totals = bucketPercentTotals(buckets, bucketDraft.id ?? undefined)
+                  const errors: string[] = []
+                  for (const [hid, p] of Object.entries(bucketDraft.members)) {
+                    if (p <= 0) continue
+                    const total = (totals[hid] ?? 0) + p
+                    if (total > 100) {
+                      const h = holdings.find((x) => x.id === hid)
+                      errors.push(`${h?.name ?? 'A fund'} totals ${total}% across buckets — max 100%.`)
+                    }
+                  }
+                  const draftGoal = goals.find((g) => g.id === bucketDraft.goalId)
+                  const draftMembers = bucketDraft.members
+                  // Map each holding -> where its % is already used in OTHER buckets
+                  const otherUsageByHolding: Record<string, { bucketName: string; goalName?: string; percent: number }[]> = {}
+                  for (const ob of buckets) {
+                    if (ob.id === bucketDraft.id) continue
+                    const og = goals.find((g) => g.id === ob.goalId)
+                    for (const m of Array.isArray(ob.members) ? ob.members : []) {
+                      if (m.percent <= 0) continue
+                      if (!otherUsageByHolding[m.holdingId]) otherUsageByHolding[m.holdingId] = []
+                      otherUsageByHolding[m.holdingId].push({
+                        bucketName: ob.name,
+                        goalName: og?.name,
+                        percent: m.percent,
+                      })
+                    }
+                  }
+                  const selectedCount = holdings.filter((h) => (draftMembers[h.id] ?? 0) > 0).length
+                  const availableCount = holdings.filter(
+                    (h) => freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined) > 0,
+                  ).length
+                  const fullyUsedCount = holdings.length - availableCount
+                  const selectedTotalValue = holdings.reduce(
+                    (s, h) => s + (h.currentValue * (draftMembers[h.id] ?? 0)) / 100,
+                    0,
+                  )
+                  const q = bucketSearch.trim().toLowerCase()
+                  const filteredHoldings = holdings
+                    .filter((h) => {
+                      if (bucketFilter === 'selected' && (draftMembers[h.id] ?? 0) <= 0) return false
+                      if (!q) return true
+                      const broker = (brokerDisplayName(h.broker) ?? '').toLowerCase()
+                      return (
+                        h.name.toLowerCase().includes(q) ||
+                        (h.folio ?? '').toLowerCase().includes(q) ||
+                        broker.includes(q)
+                      )
+                    })
+                    // Show funds with remaining % first, fully assigned at the bottom
+                    .sort((a, b) => {
+                      const fa = freePercentForHolding(buckets, a.id, bucketDraft.id ?? undefined)
+                      const fb = freePercentForHolding(buckets, b.id, bucketDraft.id ?? undefined)
+                      if (fa > 0 && fb === 0) return -1
+                      if (fa === 0 && fb > 0) return 1
+                      return 0
+                    })
+                  const saveDraft = () => {
+                    if (errors.length > 0 || !bucketDraft.name.trim()) return
+                    const members = Object.entries(bucketDraft.members)
+                      .filter(([, p]) => p > 0)
+                      .map(([holdingId, percent]) => ({ holdingId, percent }))
+                    const b: Bucket = {
+                      id: bucketDraft.id ?? uid('bucket'),
+                      name: bucketDraft.name.trim(),
+                      goalId: bucketDraft.goalId,
+                      targetAmount: bucketDraft.targetAmount ? Number(bucketDraft.targetAmount) : undefined,
+                      members,
+                    }
+                    onUpdateBuckets(
+                      bucketDraft.id ? buckets.map((x) => (x.id === bucketDraft.id ? b : x)) : [...buckets, b],
+                    )
+                    setBucketDraft(null)
+                  }
+                  return createPortal(
+                    <div
+                      className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
+                      role="dialog"
+                      aria-modal="true"
+                      aria-label={bucketDraft.id ? 'Edit bucket' : 'New bucket'}
+                    >
+                      <button
+                        type="button"
+                        aria-label="Close bucket editor"
+                        onClick={() => {
+                          haptics.tap()
+                          setBucketDraft(null)
+                        }}
+                        className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60 backdrop-blur-sm"
+                      />
+                      <div
+                        className="relative z-10 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl"
+                        style={{
+                          background: 'var(--bg-surface)',
+                          borderColor: 'var(--border-strong)',
+                          animation: 'sheetUp 0.25s var(--ease) both',
+                        }}
+                      >
+                        {/* Pinned modal header */}
+                        <div
+                          className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6"
+                          style={{ borderColor: 'var(--border)' }}
+                        >
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h3 className="text-base font-bold sm:text-lg" style={{ color: 'var(--text)' }}>
+                                {bucketDraft.id ? 'Edit bucket' : 'Create bucket'}
+                              </h3>
+                              <span
+                                className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
+                                style={{ background: 'var(--accent-soft)', color: 'var(--primary)' }}
+                              >
+                                {inr(selectedTotalValue)} · {selectedCount} fund{selectedCount === 1 ? '' : 's'}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                              {availableCount} fund{availableCount === 1 ? '' : 's'} with remaining %
+                              {fullyUsedCount > 0 ? ` · ${fullyUsedCount} fully assigned to other buckets` : ''}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tap()
+                              setBucketDraft(null)
+                            }}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm"
+                            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
+                            aria-label="Close"
+                          >
+                            ✕
+                          </button>
+                        </div>
+
+                        {/* Scrollable body */}
+                        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                              Bucket name
+                              <input
+                                autoFocus
+                                value={bucketDraft.name}
+                                onChange={(e) => setBucketDraft({ ...bucketDraft, name: e.target.value })}
+                                placeholder="e.g. Core equity"
+                                className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
+                              />
+                            </label>
+                            <div className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                              <SheetSelect
+                                value={bucketDraft.goalId ?? ''}
+                                options={[
+                                  { value: '', label: 'No goal — just a group' },
+                                  ...goals.map((g) => ({ value: g.id, label: g.name })),
+                                ]}
+                                onChange={(v) => setBucketDraft({ ...bucketDraft, goalId: v || null })}
+                                label="Goal (optional)"
+                                ariaLabel="Goal for this bucket"
+                              />
+                            </div>
+                            <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                              Target (optional)
+                              <input
+                                type="number"
+                                min={0}
+                                value={bucketDraft.targetAmount}
+                                onChange={(e) => setBucketDraft({ ...bucketDraft, targetAmount: e.target.value })}
+                                placeholder={draftGoal ? `Goal: ${inr(draftGoal.targetAmount)}` : 'e.g. 500000'}
+                                className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
+                              />
+                            </label>
+                          </div>
+
+                          {/* Search + filter */}
+                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                            <div className="flex rounded-full border p-0.5 text-xs" style={{ borderColor: 'var(--border)' }}>
+                              <button
+                                type="button"
+                                onClick={() => setBucketFilter('all')}
+                                className="rounded-full px-3 py-1 font-semibold transition"
+                                style={
+                                  bucketFilter === 'all'
+                                    ? { background: 'var(--primary)', color: 'var(--on-primary)' }
+                                    : { color: 'var(--muted)' }
+                                }
+                              >
+                                All ({holdings.length})
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setBucketFilter('selected')}
+                                className="rounded-full px-3 py-1 font-semibold transition"
+                                style={
+                                  bucketFilter === 'selected'
+                                    ? { background: 'var(--primary)', color: 'var(--on-primary)' }
+                                    : { color: 'var(--muted)' }
+                                }
+                              >
+                                Selected ({selectedCount})
+                              </button>
+                            </div>
+                            <input
+                              type="search"
+                              value={bucketSearch}
+                              onChange={(e) => setBucketSearch(e.target.value)}
+                              placeholder="Search fund, folio, broker…"
+                              className="w-full rounded-full border px-3 py-1.5 text-xs sm:w-60"
+                            />
+                          </div>
+
+                          <div className="space-y-2.5">
+                            {filteredHoldings.length === 0 && (
+                              <p className="rounded-2xl border px-4 py-6 text-center text-xs" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
+                                No holdings match your filter.
+                              </p>
+                            )}
+                            {filteredHoldings.map((h) => {
+                              const cur = bucketDraft.members[h.id] ?? 0
+                              const free = freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined)
+                              const usedElsewhere = 100 - free
+                              const otherUses = otherUsageByHolding[h.id] ?? []
+                              const broker = brokerDisplayName(h.broker)
+                              const isActive = cur > 0
+                              const isFullyLocked = free === 0
+                              return (
+                                <div
+                                  key={h.id}
+                                  className={`rounded-2xl border p-3.5 transition ${isFullyLocked ? 'opacity-70' : ''}`}
+                                  style={{
+                                    borderColor: isActive ? 'var(--accent-border)' : 'var(--border)',
+                                    background: isActive ? 'var(--accent-soft)' : 'var(--card)',
+                                  }}
+                                >
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <p className="truncate text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                                          {h.name}
+                                        </p>
+                                        {isFullyLocked ? (
+                                          <span
+                                            className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                            style={{ background: 'var(--input-bg)', color: 'var(--muted)' }}
+                                          >
+                                            Fully assigned (0% left)
+                                          </span>
+                                        ) : (
+                                          <span
+                                            className="rounded-full px-2 py-0.5 text-[10px] font-bold"
+                                            style={{ background: 'rgba(16, 185, 129, 0.12)', color: 'var(--green)' }}
+                                          >
+                                            {free}% remaining
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
+                                        {h.folio && (
+                                          <span
+                                            className="rounded-md border px-1.5 py-0.5 font-medium"
+                                            style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                                          >
+                                            Folio {h.folio}
+                                          </span>
+                                        )}
+                                        {broker && (
+                                          <span
+                                            className="rounded-md border px-1.5 py-0.5 font-medium"
+                                            style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
+                                          >
+                                            {broker}
+                                          </span>
+                                        )}
+                                        <span style={{ color: 'var(--muted)' }}>
+                                          Total {inr(h.currentValue)}
+                                        </span>
+                                      </div>
+                                      {otherUses.length > 0 && (
+                                        <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
+                                          Used in:{' '}
+                                          {otherUses
+                                            .map((u) => `${u.bucketName}${u.goalName ? ` (${u.goalName})` : ''} ${u.percent}%`)
+                                            .join(', ')}
+                                        </p>
+                                      )}
+                                    </div>
+                                    <div className="shrink-0 text-right">
+                                      <p className="text-sm font-bold" style={{ color: isActive ? 'var(--primary)' : 'var(--text)' }}>
+                                        {isFullyLocked ? '—' : inr((h.currentValue * cur) / 100)}
+                                      </p>
+                                      <p className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
+                                        {isFullyLocked ? '100% used' : `${cur}% selected`}
+                                      </p>
+                                    </div>
+                                  </div>
+
+                                  {/* Stacked allocation bar: other buckets (muted) + this bucket (brand red) + remaining */}
+                                  <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                                    {usedElsewhere > 0 && (
+                                      <div
+                                        style={{ width: `${Math.min(100, usedElsewhere)}%`, background: 'var(--border-strong)' }}
+                                        title={`${usedElsewhere}% used in other buckets`}
+                                      />
+                                    )}
+                                    {cur > 0 && (
+                                      <div
+                                        style={{ width: `${Math.min(free, cur)}%`, background: 'var(--primary)' }}
+                                        title={`${cur}% in this bucket`}
+                                      />
+                                    )}
+                                  </div>
+
+                                  {!isFullyLocked && (
+                                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        {cur > 0 && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              haptics.selection()
+                                              setBucketDraft({
+                                                ...bucketDraft,
+                                                members: { ...bucketDraft.members, [h.id]: 0 },
+                                              })
+                                            }}
+                                            className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+                                            style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
+                                          >
+                                            Clear
+                                          </button>
+                                        )}
+                                        {[25, 50, 75, 100].map((preset) => {
+                                          const val = Math.min(free, preset)
+                                          if (val <= 0) return null
+                                          if (preset === 100 && free < 100 && [25, 50, 75].includes(free)) return null
+                                          const label = preset === 100 && free < 100 ? `All (${free}%)` : `${val}%`
+                                          const activePreset = cur === val
+                                          return (
+                                            <button
+                                              key={preset}
+                                              type="button"
+                                              onClick={() => {
+                                                haptics.selection()
+                                                setBucketDraft({
+                                                  ...bucketDraft,
+                                                  members: { ...bucketDraft.members, [h.id]: val },
+                                                })
+                                              }}
+                                              className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+                                              style={
+                                                activePreset
+                                                  ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
+                                                  : { borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
+                                              }
+                                            >
+                                              {label}
+                                            </button>
+                                          )
+                                        })}
+                                      </div>
+                                      <div className="flex items-center gap-1.5">
+                                        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>Custom</span>
+                                        <input
+                                          type="number"
+                                          min={0}
+                                          max={free}
+                                          placeholder="0"
+                                          value={cur === 0 ? '' : String(cur)}
+                                          onFocus={(e) => e.currentTarget.select()}
+                                          onChange={(e) => {
+                                            const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
+                                            setBucketDraft({
+                                              ...bucketDraft,
+                                              members: { ...bucketDraft.members, [h.id]: Math.max(0, Math.min(free, Number(cleaned) || 0)) },
+                                            })
+                                          }}
+                                          className="w-16 rounded-lg border px-2 py-1 text-right text-sm font-semibold"
+                                          aria-label={`${h.name} percent in bucket`}
+                                        />
+                                        <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>%</span>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Pinned footer */}
+                        <div
+                          className="shrink-0 border-t px-4 py-3 sm:px-6"
+                          style={{ borderColor: 'var(--border)' }}
+                        >
+                          {errors.length > 0 && (
+                            <ul className="mb-2 space-y-1 text-xs font-medium" style={{ color: 'var(--error)' }}>
+                              {errors.map((e) => <li key={e}>{e}</li>)}
+                            </ul>
+                          )}
+                          <div className="flex items-center justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tap()
+                                setBucketDraft(null)
+                              }}
+                              className="rounded-full border px-4 py-2 text-xs font-semibold sm:text-sm"
+                              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              onClick={saveDraft}
+                              disabled={errors.length > 0 || !bucketDraft.name.trim()}
+                              className="btn-primary disabled:opacity-50"
+                            >
+                              {bucketDraft.id ? 'Save changes' : 'Create bucket'}
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </div>,
+                    document.body,
+                  )
+                })()}
+
+                {deleteBucketId && (
+                  <ConfirmSheet
+                    open
+                    title={`Delete bucket "${buckets.find((b) => b.id === deleteBucketId)?.name ?? ''}"?`}
+                    body="Its funds return to Unassigned — no money is deleted, just the grouping."
+                    confirmLabel="Delete bucket"
+                    danger
+                    onConfirm={() => {
+                      onUpdateBuckets(buckets.filter((b) => b.id !== deleteBucketId))
+                      setDeleteBucketId(null)
+                    }}
+                    onCancel={() => setDeleteBucketId(null)}
+                  />
+                )}
+              </Section>
+            </div>
+          </Collapsible>
+        </div>
       </div>
-
     </div>
   )
 }

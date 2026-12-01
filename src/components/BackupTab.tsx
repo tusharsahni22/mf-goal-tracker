@@ -250,7 +250,7 @@ export default function BackupTab({
             aria-label="Light theme"
             onClick={toggleTheme}
             className="relative h-8 w-14 shrink-0 rounded-full transition-colors"
-            style={{ background: shownTheme === 'light' ? 'var(--gradient-brand)' : '#cbd5e1' }}
+            style={{ background: shownTheme === 'light' ? 'var(--gradient-brand)' : 'var(--border-strong)' }}
           >
             <span
               className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"
@@ -281,7 +281,7 @@ export default function BackupTab({
               if (next) haptics.tap()
             }}
             className="relative h-8 w-14 shrink-0 rounded-full transition-colors"
-            style={{ background: vibration ? 'var(--gradient-brand)' : '#cbd5e1' }}
+            style={{ background: vibration ? 'var(--gradient-brand)' : 'var(--border-strong)' }}
           >
             <span
               className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"

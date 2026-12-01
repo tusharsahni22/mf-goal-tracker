@@ -246,9 +246,20 @@ export function riskFromNavHistory(history: { date: string; nav: number }[]): Ri
   const navs = history.map((p) => p.nav)
   const daily: number[] = []
   for (let i = 1; i < navs.length; i++) daily.push(navs[i] / navs[i - 1] - 1)
-  const mean = daily.reduce((s, v) => s + v, 0) / daily.length
-  const variance = daily.reduce((s, v) => s + (v - mean) ** 2, 0) / Math.max(1, daily.length - 1)
-  const volatilityPct = Math.sqrt(variance) * Math.sqrt(252) * 100
+  // Data-glitch guard (found 2 Dec 2026: mfapi.in's HDFC Liquid 119091 history
+  // has one day, 2015-08-30, where the NAV jumps 28.56 -> 2857.24 — a 100x
+  // face-value restatement, not a market move. A single such day inflates the
+  // annualised vol to ~2400% and poisons the portfolio vol to ~850%). A real
+  // mutual fund never moves more than ~25% in a day (worst crash days are
+  // ~-13%), so daily moves beyond +/-50% are data errors, not returns — drop
+  // them from the vol calc. Too many dropped days means unreliable data.
+  const clean = daily.filter((r) => Math.abs(r) <= 0.5)
+  const mean = clean.length > 0 ? clean.reduce((s, v) => s + v, 0) / clean.length : 0
+  const variance =
+    clean.length > 1
+      ? clean.reduce((s, v) => s + (v - mean) ** 2, 0) / (clean.length - 1)
+      : 0
+  const volatilityPct = clean.length >= 30 ? Math.sqrt(variance) * Math.sqrt(252) * 100 : null
 
   let peak = navs[0]
   let maxDd = 0

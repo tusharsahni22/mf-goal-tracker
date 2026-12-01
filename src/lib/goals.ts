@@ -1,6 +1,36 @@
 import type { Allocations, Goal, Holding, Tx } from './types'
 import { localDateString, monthsUntil, sipNeeded } from './format'
+import { monthsToReach } from './analysis'
 import { xirr } from './xirr'
+
+/** A goal is "on track" when it is already funded, or when its planned SIP
+ *  at an 11% expected return reaches the target on or before the target date. */
+export function goalOnTrack(s: GoalStats): boolean {
+  if (s.gap <= 0) return true
+  if (s.monthsLeft <= 0) return false
+  const sip = s.goal.monthlySip ?? 0
+  if (sip <= 0) return false
+  const months = monthsToReach(s.current, s.goal.targetAmount, sip, 0.11)
+  return Number.isFinite(months) && months <= s.monthsLeft
+}
+
+const MONTH_RE = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+20(\d\d)\b/
+/** "Mar '27" from a goal note like "…from Mar 2027…", else null. */
+export function startsFromNote(note?: string | null): string | null {
+  if (!note) return null
+  const m = note.match(MONTH_RE)
+  return m ? `${m[1]} '${m[2]}` : null
+}
+
+export type GoalStatusTone = 'primary' | 'rose' | 'grey' | 'mint' | 'amber'
+/** Status pill for a goal row: On track / Building / Starts {Mon 'yy} / Not started. */
+export function goalStatusPill(s: GoalStats): { label: string; tone: GoalStatusTone } {
+  if (goalOnTrack(s)) return { label: 'On track', tone: 'primary' }
+  if (s.current > 0) return { label: 'Building', tone: 'grey' }
+  const starts = startsFromNote(s.goal.note)
+  if (starts) return { label: `Starts ${starts}`, tone: 'rose' }
+  return { label: 'Not started', tone: 'rose' }
+}
 
 export interface GoalStats {
   goal: Goal

@@ -312,19 +312,19 @@ export default function HoldingsTab({
   return (
     <div className="space-y-6">
       {holdings.length === 0 && (
-        <p className="rounded-xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm leading-relaxed text-indigo-900">
+        <p className="rounded-xl border px-4 py-3 text-sm leading-relaxed" style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}>
           No holdings yet. Add your first fund below, or import a Detailed CAS on the Upload tab —
           your holdings will appear here, ready to link to goals.
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-slate-900">Holdings &amp; goal linking</h2>
+        <h2 className="text-base font-semibold text-[var(--text)]">Holdings &amp; goal linking</h2>
         <div className="flex flex-wrap items-center gap-2">
           {countDuplicateGroups(holdings) > 0 ? (
             <button
               type="button"
               onClick={() => setConfirmCombine(true)}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-[var(--border-strong)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
             >
               Combine same funds ({countDuplicateGroups(holdings)})
             </button>
@@ -349,14 +349,14 @@ export default function HoldingsTab({
                   // ignore
                 }
               }}
-              className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              className="rounded-lg border border-[var(--border-strong)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
             >
               Separate combined funds (Undo)
             </button>
           ) : null}
           <button
             onClick={() => setShowAdd((v) => !v)}
-            className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 sm:w-auto"
+            className="w-full rounded-lg px-4 py-2 text-sm font-semibold shadow-sm sm:w-auto" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
           >
             + Add holding manually
           </button>
@@ -407,18 +407,21 @@ export default function HoldingsTab({
           <div className="min-w-0">
             <p className="text-[11px]" style={{ color: 'var(--text-2)' }}>Gain / loss</p>
             <p className="truncate text-sm font-bold" style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-              {gainTotal >= 0 ? '+' : ''}{inr(gainTotal)} ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
+              {gainTotal >= 0 ? '+' : ''}{inr(gainTotal)}
+            </p>
+            <p className="text-xs font-semibold" style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--rose)' }}>
+              ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
             </p>
           </div>
         </div>
       )}
 
       {showAdd && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="font-semibold text-slate-900">Add a holding or non-MF asset</h3>
-              <p className="mt-1 text-xs text-slate-500">
+              <h3 className="font-semibold text-[var(--text)]">Add a holding or non-MF asset</h3>
+              <p className="mt-1 text-xs text-[var(--muted)]">
                 Track Mutual Funds, EPF, PPF, NPS, Fixed Deposits, Recurring Deposits, Stocks, or Bonds/SGBs in one portfolio.
               </p>
             </div>
@@ -446,84 +449,84 @@ export default function HoldingsTab({
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder="e.g. HDFC Flexi Cap"
-                  className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="flex-1 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                 />
                 <button
                   onClick={() => doSearch(query, null)}
                   disabled={searching}
-                  className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  className="rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                 >
                   {searching ? 'Searching…' : 'Search'}
                 </button>
               </div>
-              {searchError && <p className="mt-2 text-xs text-rose-600">{searchError}</p>}
+              {searchError && <p className="mt-2 text-xs text-[var(--error)]">{searchError}</p>}
             </>
           ) : (
             <div className="mt-4 space-y-3">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <label className="text-xs font-medium text-slate-500">
+                <label className="text-xs font-medium text-[var(--muted)]">
                   Name / Bank / Ticker
                   <input
                     value={assetName}
                     onChange={(e) => setAssetName(e.target.value)}
                     placeholder={`e.g. ${ASSET_TYPE_LABELS[assetType]}`}
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                   />
                 </label>
-                <label className="text-xs font-medium text-slate-500">
+                <label className="text-xs font-medium text-[var(--muted)]">
                   Invested / Principal (₹)
                   <input
                     type="number"
                     value={invested}
                     onChange={(e) => setInvested(e.target.value)}
                     placeholder="100000"
-                    className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                   />
                 </label>
                 {assetType === 'stock' ? (
                   <>
-                    <label className="text-xs font-medium text-slate-500">
+                    <label className="text-xs font-medium text-[var(--muted)]">
                       Shares / Units
                       <input
                         type="number"
                         step="any"
                         value={units}
                         onChange={(e) => setUnits(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                       />
                     </label>
-                    <label className="text-xs font-medium text-slate-500">
+                    <label className="text-xs font-medium text-[var(--muted)]">
                       Current price (₹)
                       <input
                         type="number"
                         step="any"
                         value={assetStockPrice}
                         onChange={(e) => setAssetStockPrice(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                       />
                     </label>
                   </>
                 ) : (
-                  <label className="text-xs font-medium text-slate-500">
+                  <label className="text-xs font-medium text-[var(--muted)]">
                     Current balance / value (₹)
                     <input
                       type="number"
                       value={assetCurrentVal}
                       onChange={(e) => setAssetCurrentVal(e.target.value)}
                       placeholder="Same as principal if new"
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                     />
                   </label>
                 )}
                 {(assetType === 'epf' || assetType === 'ppf' || assetType === 'fd' || assetType === 'rd' || assetType === 'bond') && (
-                  <label className="text-xs font-medium text-slate-500">
+                  <label className="text-xs font-medium text-[var(--muted)]">
                     Interest rate (% p.a.)
                     <input
                       type="number"
                       step="0.05"
                       value={assetRate}
                       onChange={(e) => setAssetRate(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                     />
                   </label>
                 )}
@@ -531,27 +534,27 @@ export default function HoldingsTab({
 
               {(assetType === 'fd' || assetType === 'rd') && (
                 <div className="grid gap-3 sm:grid-cols-3">
-                  <label className="text-xs font-medium text-slate-500">
+                  <label className="text-xs font-medium text-[var(--muted)]">
                     Tenure (months)
                     <input
                       type="number"
                       value={assetTenureMonths}
                       onChange={(e) => setAssetTenureMonths(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                     />
                   </label>
                   {assetType === 'rd' && (
-                    <label className="text-xs font-medium text-slate-500">
+                    <label className="text-xs font-medium text-[var(--muted)]">
                       Monthly instalment (₹)
                       <input
                         type="number"
                         value={assetMonthly}
                         onChange={(e) => setAssetMonthly(e.target.value)}
-                        className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                       />
                     </label>
                   )}
-                  <label className="text-xs font-medium text-slate-500">
+                  <label className="text-xs font-medium text-[var(--muted)]">
                     Compounding / year
                     <div className="mt-1">
                       <SegmentedSelect
@@ -566,20 +569,20 @@ export default function HoldingsTab({
                       />
                     </div>
                   </label>
-                  <label className="text-xs font-medium text-slate-500">
+                  <label className="text-xs font-medium text-[var(--muted)]">
                     Maturity date
                     <input
                       type="date"
                       value={assetMaturityDate}
                       onChange={(e) => setAssetMaturityDate(e.target.value)}
-                      className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                     />
                   </label>
                 </div>
               )}
 
               {(assetType === 'epf' || assetType === 'ppf') && (
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-[var(--muted)]">
                   {assetType === 'epf'
                     ? `Default EPF rate ${STATUTORY_RATES.epf.ratePct}% (verified ${STATUTORY_RATES.epf.verifiedAsOf}; subject to yearly EPFO notification).`
                     : `Default PPF rate ${STATUTORY_RATES.ppf.ratePct}% (verified ${STATUTORY_RATES.ppf.verifiedAsOf}; subject to quarterly Govt revision).`}
@@ -587,7 +590,7 @@ export default function HoldingsTab({
               )}
 
               {assetType === 'fd' && Number(invested) > 0 && (
-                <p className="text-xs font-medium text-slate-700">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">
                   Projected maturity value:{' '}
                   {inr(
                     fdMaturityValue(
@@ -600,7 +603,7 @@ export default function HoldingsTab({
                 </p>
               )}
               {assetType === 'rd' && Number(assetMonthly) > 0 && (
-                <p className="text-xs font-medium text-slate-700">
+                <p className="text-xs font-medium text-[var(--text-secondary)]">
                   Projected RD maturity:{' '}
                   {inr(
                     rdMaturityValue(
@@ -625,7 +628,7 @@ export default function HoldingsTab({
                 </div>
                 <button
                   onClick={submitNonMf}
-                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+                  className="rounded-lg px-4 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                 >
                   Add {ASSET_TYPE_LABELS[assetType]}
                 </button>
@@ -633,16 +636,16 @@ export default function HoldingsTab({
             </div>
           )}
           {results.length > 0 && (
-            <ul className="mt-3 divide-y divide-slate-100 rounded-lg border border-slate-200">
+            <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
               {results.map((r) => (
                 <li key={r.schemeCode}>
                   <button
                     onClick={() => setPicked(r)}
-                    className={`block w-full px-3 py-2 text-left text-sm hover:bg-indigo-50 ${
-                      picked?.schemeCode === r.schemeCode ? 'bg-indigo-50 font-semibold text-indigo-700' : ''
+                    className={`block w-full px-3 py-2 text-left text-sm hover:bg-[var(--accent-soft)] ${
+                      picked?.schemeCode === r.schemeCode ? 'bg-[var(--accent-soft)] font-semibold text-[var(--primary)]' : ''
                     }`}
                   >
-                    {r.schemeName} <span className="text-xs text-slate-500">· AMFI {r.schemeCode}</span>
+                    {r.schemeName} <span className="text-xs text-[var(--muted)]">· AMFI {r.schemeCode}</span>
                   </button>
                 </li>
               ))}
@@ -663,30 +666,30 @@ export default function HoldingsTab({
           )}
           {picked && (
             <div className="mt-4 grid gap-3 sm:grid-cols-3">
-              <label className="text-xs font-medium text-slate-500">
+              <label className="text-xs font-medium text-[var(--muted)]">
                 Units
                 <input
                   type="number"
                   step="any"
                   value={units}
                   onChange={(e) => setUnits(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                 />
               </label>
-              <label className="text-xs font-medium text-slate-500">
+              <label className="text-xs font-medium text-[var(--muted)]">
                 Invested (₹)
                 <input
                   type="number"
                   value={invested}
                   onChange={(e) => setInvested(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                 />
               </label>
               <div className="flex items-end">
                 <button
                   onClick={submitAdd}
                   disabled={!units || !invested}
-                  className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                  className="w-full rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                 >
                   Add holding
                 </button>
@@ -697,7 +700,7 @@ export default function HoldingsTab({
       )}
 
       {holdings.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
           <div className="flex flex-wrap items-center gap-1.5">
             {([
               ['all', 'All'],
@@ -719,7 +722,7 @@ export default function HoldingsTab({
                 {label}
               </button>
             ))}
-            <span className="mx-1 hidden h-4 w-px bg-slate-200 sm:inline-block" aria-hidden />
+            <span className="mx-1 hidden h-4 w-px bg-[var(--border)] sm:inline-block" aria-hidden />
             {([
               ['all', 'All links'],
               ['linked', 'Linked'],
@@ -760,7 +763,7 @@ export default function HoldingsTab({
               onChange={(v) => setListSort(v as typeof listSort)}
               ariaLabel="Sort holdings"
             />
-            <span className="text-[11px] text-slate-500">
+            <span className="text-[11px] text-[var(--muted)]">
               {filteredSortedHoldings.length}/{holdings.length}
             </span>
           </div>
@@ -768,7 +771,7 @@ export default function HoldingsTab({
       )}
 
       {holdings.length > 0 && filteredSortedHoldings.length === 0 && (
-        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+        <p className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-8 text-center text-sm text-[var(--muted)]">
           No holdings match your search or filter.
         </p>
       )}
@@ -793,11 +796,11 @@ export default function HoldingsTab({
                 open={expandedId === h.id}
                 onToggle={() => toggleHolding(h.id)}
                 ariaLabel={`${shortName(h.name)} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}`}
-                className="rounded-2xl border border-slate-200 bg-white px-5 py-3 shadow-sm"
+                className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-5 py-3 shadow-sm"
                 summary={
                   <span className="block min-w-0">
                     <span className="flex items-baseline justify-between gap-2">
-                      <span className="min-w-0 truncate font-semibold text-slate-900">{shortName(h.name)}</span>
+                      <span className="min-w-0 truncate font-semibold text-[var(--text)]">{shortName(h.name)}</span>
                       <span
                         className="shrink-0 whitespace-nowrap text-sm font-semibold"
                         style={{ color: pending ? 'var(--amber)' : 'var(--text)' }}
@@ -827,7 +830,7 @@ export default function HoldingsTab({
                 }
               >
                 {pending && (
-                  <p className="mt-1 text-xs leading-relaxed text-amber-700">
+                  <p className="mt-1 text-xs leading-relaxed text-[var(--amber)]">
                     Current value not known yet — the NAV has not loaded. It is not counted in
                     totals until then.{' '}
                     <button
@@ -898,14 +901,14 @@ export default function HoldingsTab({
                   const via = brokerDisplayName(h.broker)
                   const bits = [via ? `via ${via}` : null, h.folio ? `Folio ${h.folio}` : null].filter(Boolean)
                   return bits.length > 0 ? (
-                    <p className="mt-2 text-xs font-medium text-slate-500">{bits.join(' · ')}</p>
+                    <p className="mt-2 text-xs font-medium text-[var(--muted)]">{bits.join(' · ')}</p>
                   ) : null
                 })()}
                 <div className="mt-3 flex flex-wrap gap-2">
                   {h.schemeCode && (
                     <button
                       onClick={() => setExpandedChart(expandedChart === h.id ? null : h.id)}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
                       aria-expanded={expandedChart === h.id}
                     >
                       {expandedChart === h.id ? 'Hide P&L / NAV chart' : 'Growth & P/L chart'}
@@ -913,7 +916,7 @@ export default function HoldingsTab({
                   )}
                   <button
                     onClick={() => setExpandedOrders(expandedOrders === h.id ? null : h.id)}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
                     aria-expanded={expandedOrders === h.id}
                   >
                     {expandedOrders === h.id
@@ -934,66 +937,66 @@ export default function HoldingsTab({
                         })
                       }
                     }}
-                    className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                    className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
                   >
                     {editingHoldingId === h.id ? 'Cancel edit' : 'Edit asset'}
                   </button>
                   {!h.schemeCode && (
                     <button
                       onClick={() => { setLinkingId(isLinking ? null : h.id); setLinkResults([]); setLinkQuery('') }}
-                      className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                      className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
                     >
                       Link NAV scheme
                     </button>
                   )}
                   <button
                     onClick={() => setConfirmRemoveId(h.id)}
-                    className="rounded-lg border border-rose-200 px-3 py-1.5 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                    className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--rose-soft)]" style={{ borderColor: 'color-mix(in srgb, var(--error) 45%, transparent)', color: 'var(--error)' }}
                   >
                     Remove
                   </button>
                 </div>
 
               {editingHoldingId === h.id && (
-                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
                     Manage asset details
                   </p>
                   <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    <label className="text-xs text-slate-500">
+                    <label className="text-xs text-[var(--muted)]">
                       Name
                       <input
                         value={editDraft.name}
                         onChange={(e) => setEditDraft((d) => ({ ...d, name: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
                       />
                     </label>
-                    <label className="text-xs text-slate-500">
+                    <label className="text-xs text-[var(--muted)]">
                       Invested (₹)
                       <input
                         type="number"
                         value={editDraft.invested}
                         onChange={(e) => setEditDraft((d) => ({ ...d, invested: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
                       />
                     </label>
-                    <label className="text-xs text-slate-500">
+                    <label className="text-xs text-[var(--muted)]">
                       Current Value (₹)
                       <input
                         type="number"
                         value={editDraft.currentValue}
                         onChange={(e) => setEditDraft((d) => ({ ...d, currentValue: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
                       />
                     </label>
-                    <label className="text-xs text-slate-500">
+                    <label className="text-xs text-[var(--muted)]">
                       Units (optional)
                       <input
                         type="number"
                         step="any"
                         value={editDraft.units}
                         onChange={(e) => setEditDraft((d) => ({ ...d, units: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-sm"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
                       />
                     </label>
                   </div>
@@ -1019,8 +1022,8 @@ export default function HoldingsTab({
                         setEditingHoldingId(null)
                         haptics.success()
                       }}
-                      className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
-                      style={{ minHeight: 0 }}
+                      className="rounded-lg px-3 py-1.5 text-xs font-semibold"
+                      style={{ minHeight: 0, background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                     >
                       Save asset
                     </button>
@@ -1123,24 +1126,24 @@ export default function HoldingsTab({
                 }
 
                 return (
-                  <div className="mt-3 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
+                  <div className="mt-3 space-y-4 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
                         Monthly Investment Breakdown &amp; All Orders (Latest → Oldest)
                       </p>
-                      <span className="text-xs text-slate-600">
-                        Total Invested: <strong className="text-slate-900">{inr(h.invested)}</strong> · Current:{' '}
-                        <strong className="text-slate-900">{inr(h.currentValue)}</strong>
+                      <span className="text-xs text-[var(--muted)]">
+                        Total Invested: <strong className="text-[var(--text)]">{inr(h.invested)}</strong> · Current:{' '}
+                        <strong className="text-[var(--text)]">{inr(h.currentValue)}</strong>
                       </span>
                     </div>
 
                     {monthlyRows.length > 0 ? (
                       <div>
-                        <p className="mb-1.5 text-xs font-semibold text-slate-700">Month-by-month additions</p>
-                        <div className="max-h-52 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                        <p className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">Month-by-month additions</p>
+                        <div className="max-h-52 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
                           <table className="w-full text-left text-xs">
                             <thead>
-                              <tr className="border-b border-slate-200 text-slate-500">
+                              <tr className="border-b border-[var(--border)] text-[var(--muted)]">
                                 <th className="px-3 py-1.5 font-medium">Month</th>
                                 <th className="px-3 py-1.5 font-medium">Orders</th>
                                 <th className="px-3 py-1.5 font-medium">Added in month</th>
@@ -1149,13 +1152,13 @@ export default function HoldingsTab({
                             </thead>
                             <tbody>
                               {monthlyRows.map((r) => (
-                                <tr key={r.ym} className="border-b border-slate-100 last:border-0">
-                                  <td className="px-3 py-1.5 font-medium text-slate-900">{r.label}</td>
-                                  <td className="px-3 py-1.5 text-slate-600">{r.orders}</td>
-                                  <td className={`px-3 py-1.5 font-semibold ${r.added >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                <tr key={r.ym} className="border-b border-[var(--border)] last:border-0">
+                                  <td className="px-3 py-1.5 font-medium text-[var(--text)]">{r.label}</td>
+                                  <td className="px-3 py-1.5 text-[var(--muted)]">{r.orders}</td>
+                                  <td className={`px-3 py-1.5 font-semibold ${r.added >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}`}>
                                     {r.added >= 0 ? '+' : ''}{inr(r.added)}
                                   </td>
-                                  <td className="px-3 py-1.5 font-medium text-slate-900">{inr(r.cumulative)}</td>
+                                  <td className="px-3 py-1.5 font-medium text-[var(--text)]">{inr(r.cumulative)}</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -1163,18 +1166,18 @@ export default function HoldingsTab({
                         </div>
                       </div>
                     ) : (
-                      <p className="text-xs text-slate-500">
+                      <p className="text-xs text-[var(--muted)]">
                         No individual orders recorded yet — add an order below.
                       </p>
                     )}
 
                     {txns.length > 0 && (
                       <div>
-                        <p className="mb-1.5 text-xs font-semibold text-slate-700">All orders ({txns.length})</p>
-                        <div className="max-h-60 overflow-y-auto rounded-lg border border-slate-200 bg-white">
+                        <p className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">All orders ({txns.length})</p>
+                        <div className="max-h-60 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
                           <table className="w-full text-left text-xs">
                             <thead>
-                              <tr className="border-b border-slate-200 text-slate-500">
+                              <tr className="border-b border-[var(--border)] text-[var(--muted)]">
                                 <th className="px-3 py-1.5 font-medium">Date</th>
                                 <th className="px-3 py-1.5 font-medium">Order / Description</th>
                                 <th className="px-3 py-1.5 font-medium">Units</th>
@@ -1185,21 +1188,21 @@ export default function HoldingsTab({
                             </thead>
                             <tbody>
                               {txns.map((t, idx) => (
-                                <tr key={`${t.date}-${idx}`} className="border-b border-slate-100 last:border-0">
-                                  <td className="px-3 py-1.5 whitespace-nowrap text-slate-700">{fmtDate(t.date)}</td>
-                                  <td className="px-3 py-1.5 text-slate-800">{t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}</td>
-                                  <td className="px-3 py-1.5 text-slate-600">
+                                <tr key={`${t.date}-${idx}`} className="border-b border-[var(--border)] last:border-0">
+                                  <td className="px-3 py-1.5 whitespace-nowrap text-[var(--text-secondary)]">{fmtDate(t.date)}</td>
+                                  <td className="px-3 py-1.5 text-[var(--text-secondary)]">{t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}</td>
+                                  <td className="px-3 py-1.5 text-[var(--muted)]">
                                     {t.units != null ? t.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
                                   </td>
-                                  <td className="px-3 py-1.5 text-slate-600">{t.nav != null ? `₹${t.nav.toFixed(2)}` : '—'}</td>
-                                  <td className={`px-3 py-1.5 font-semibold whitespace-nowrap ${t.amount >= 0 ? 'text-slate-900' : 'text-rose-600'}`}>
+                                  <td className="px-3 py-1.5 text-[var(--muted)]">{t.nav != null ? `₹${t.nav.toFixed(2)}` : '—'}</td>
+                                  <td className={`px-3 py-1.5 font-semibold whitespace-nowrap ${t.amount >= 0 ? 'text-[var(--text)]' : 'text-[var(--error)]'}`}>
                                     {t.amount >= 0 ? '+' : ''}{inr(t.amount)}
                                   </td>
                                   <td className="px-2 py-1.5 text-right">
                                     <button
                                       type="button"
                                       onClick={() => deleteOrderFromHolding(idx)}
-                                      className="text-rose-600 hover:underline"
+                                      className="text-[var(--error)] hover:underline"
                                       title="Delete order"
                                     >
                                       ✕
@@ -1214,14 +1217,14 @@ export default function HoldingsTab({
                     )}
 
                     {/* Add Buy / Sell / SIP order */}
-                    <div className="border-t border-slate-200 pt-3">
-                      <p className="mb-2 text-xs font-semibold text-slate-700">+ Add Buy / Sell / SIP order</p>
+                    <div className="border-t border-[var(--border)] pt-3">
+                      <p className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">+ Add Buy / Sell / SIP order</p>
                       <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
                         <input
                           type="date"
                           value={newOrder.date}
                           onChange={(e) => setNewOrder((o) => ({ ...o, date: e.target.value }))}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
                         />
                         <SegmentedSelect
                           value={newOrder.kind}
@@ -1237,7 +1240,7 @@ export default function HoldingsTab({
                           placeholder="Amount (₹)"
                           value={newOrder.amount}
                           onChange={(e) => setNewOrder((o) => ({ ...o, amount: e.target.value }))}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
                         />
                         <input
                           type="number"
@@ -1245,20 +1248,20 @@ export default function HoldingsTab({
                           placeholder="Units (optional)"
                           value={newOrder.units}
                           onChange={(e) => setNewOrder((o) => ({ ...o, units: e.target.value }))}
-                          className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
                         />
                         <div className="flex gap-2">
                           <input
                             placeholder="Note (e.g. Monthly SIP)"
                             value={newOrder.note}
                             onChange={(e) => setNewOrder((o) => ({ ...o, note: e.target.value }))}
-                            className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
+                            className="min-w-0 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
                           />
                           <button
                             type="button"
                             onClick={addOrderToHolding}
-                            className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
-                            style={{ minHeight: 0 }}
+                            className="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold"
+                            style={{ minHeight: 0, background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                           >
                             Add
                           </button>
@@ -1274,16 +1277,16 @@ export default function HoldingsTab({
                 const tax = holdingTaxSplit(h)
                 if (!tax.hasTransactions) {
                   return (
-                    <p className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-500">
+                    <p className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--muted)]">
                       Tax if you sell: without purchase dates we can&rsquo;t split your gain into
                       short-term and long-term.
                     </p>
                   )
                 }
                 return (
-                  <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
+                  <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
                     <p>
-                      <strong className="text-slate-900">Tax if you sell all {tax.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units today</strong>
+                      <strong className="text-[var(--text)]">Tax if you sell all {tax.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units today</strong>
                       {' '}({inr(tax.currentValue)}): gain {inr(tax.totalGain)} —{' '}
                       {tax.type === 'debt' ? (
                         <>all taxed at your slab rate (debt funds have no long-term benefit for units bought after Apr 2023). Set your slab in Redeem preview to see the amount.</>
@@ -1291,18 +1294,18 @@ export default function HoldingsTab({
                         <>
                           {inr(Math.max(0, tax.stcgGain))} short-term (held under 12 months, taxed at 20%) +{' '}
                           {inr(Math.max(0, tax.ltcgGain))} long-term (held over 12 months, taxed at 12.5% after the ₹1.25L yearly exemption).{' '}
-                          Estimated tax about <strong className="text-slate-900">{inr(tax.totalTax)}</strong> — you keep about{' '}
-                          <strong className="text-slate-900">{inr(tax.netAfterTax)}</strong>.
+                          Estimated tax about <strong className="text-[var(--text)]">{inr(tax.totalTax)}</strong> — you keep about{' '}
+                          <strong className="text-[var(--text)]">{inr(tax.netAfterTax)}</strong>.
                         </>
                       )}
                       {tax.oldestLotDate && (
-                        <span className="text-slate-500"> Oldest units bought {fmtDate(tax.oldestLotDate)}.</span>
+                        <span className="text-[var(--muted)]"> Oldest units bought {fmtDate(tax.oldestLotDate)}.</span>
                       )}
                     </p>
                     {onPreviewTax && (
                       <button
                         onClick={() => onPreviewTax(h.id)}
-                        className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                        className="mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                       >
                         Preview a redemption
                       </button>
@@ -1312,23 +1315,23 @@ export default function HoldingsTab({
               })()}
 
               {isLinking && (
-                <div className="mt-3 rounded-xl bg-slate-50 p-3">
+                <div className="mt-3 rounded-xl bg-[var(--input-bg)] p-3">
                   <div className="flex gap-2">
                     <input
                       value={linkQuery}
                       onChange={(e) => setLinkQuery(e.target.value)}
                       placeholder="Search scheme name, e.g. SBI Gold Fund"
-                      className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      className="flex-1 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                     />
                     <button
                       onClick={() => doSearch(linkQuery, h.id)}
-                      className="rounded-lg bg-slate-900 px-3 py-2 text-sm font-semibold text-white"
+                      className="rounded-lg px-3 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                     >
                       Search
                     </button>
                   </div>
                   {linkResults.length > 0 && (
-                    <ul className="mt-2 divide-y divide-slate-200 rounded-lg border border-slate-200 bg-white">
+                    <ul className="mt-2 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
                       {linkResults.map((r) => (
                         <li key={r.schemeCode}>
                           <button
@@ -1338,9 +1341,9 @@ export default function HoldingsTab({
                               // Fetch the NAV right away so the linked fund gets a real value.
                               onRefreshHoldingNav?.(h.id)
                             }}
-                            className="block w-full px-3 py-2 text-left text-sm hover:bg-indigo-50"
+                            className="block w-full px-3 py-2 text-left text-sm hover:bg-[var(--accent-soft)]"
                           >
-                            {r.schemeName} <span className="text-xs text-slate-500">· AMFI {r.schemeCode}</span>
+                            {r.schemeName} <span className="text-xs text-[var(--muted)]">· AMFI {r.schemeCode}</span>
                           </button>
                         </li>
                       ))}
@@ -1349,16 +1352,16 @@ export default function HoldingsTab({
                 </div>
               )}
 
-              <div className="mt-4 rounded-xl bg-slate-50 p-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <div className="mt-4 rounded-xl bg-[var(--input-bg)] p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
                   Which buckets hold this fund?
                 </p>
                 {slices.length === 0 ? (
-                  <p className="mt-1 text-sm leading-relaxed text-slate-700">
+                  <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]">
                     Not in any bucket yet — its value sits in Unassigned.
                   </p>
                 ) : (
-                  <ul className="mt-1 space-y-1 text-sm leading-relaxed text-slate-700">
+                  <ul className="mt-1 space-y-1 text-sm leading-relaxed text-[var(--text-secondary)]">
                     {slices.map(({ bucket, percent }) => {
                       const goal = goals.find((g) => g.id === bucket.goalId)
                       return (
@@ -1370,7 +1373,7 @@ export default function HoldingsTab({
                     })}
                   </ul>
                 )}
-                <p className="mt-1 text-xs leading-relaxed text-slate-500">
+                <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
                   Funds reach goals through buckets now — one place to split a fund across
                   goals, so the split can never disagree with the goal totals.
                 </p>
@@ -1378,7 +1381,7 @@ export default function HoldingsTab({
                   <button
                     type="button"
                     onClick={onManageBuckets}
-                    className="mt-2 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    className="mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                   >
                     Manage buckets →
                   </button>

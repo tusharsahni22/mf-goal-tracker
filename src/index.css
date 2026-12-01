@@ -1030,32 +1030,10 @@ nav.bottom-nav,
   z-index: -1;
   border-radius: 9999px;
   pointer-events: none;
-  -webkit-mask-image: radial-gradient(circle 32px at 50% 4px, transparent 31.5px, black 32.5px);
-  mask-image: radial-gradient(circle 32px at 50% 4px, transparent 31.5px, black 32.5px);
 }
-.bottom-nav-bg::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 9999px;
-  pointer-events: none;
-  background: radial-gradient(
-    circle 33px at 50% 4px,
-    transparent 31.5px,
-    rgba(255, 255, 255, 0.24) 32px,
-    rgba(255, 255, 255, 0.24) 33px,
-    transparent 33.5px
-  );
-}
-:root[data-theme='light'] .bottom-nav-bg::after {
-  background: radial-gradient(
-    circle 33px at 50% 4px,
-    transparent 31.5px,
-    rgba(25, 25, 25, 0.16) 32px,
-    rgba(25, 25, 25, 0.16) 33px,
-    transparent 33.5px
-  );
-}
+/* The old FAB notch (a circular cutout + ring at the top centre of the bar)
+   is gone with the FAB — the dock is five equal slots now, so the background
+   layer stays a plain pill. */
 :root[data-theme='dark'] .bottom-nav {
   background:
     linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 40%, rgba(255, 255, 255, 0.09) 100%),

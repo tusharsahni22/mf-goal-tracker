@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#0c0d11" />
+    <meta name="theme-color" content="#0B1526" />
     <meta
       name="description"
       content="Personal mutual-fund goal tracker — CAS upload parsed in your browser, goal linking, daily NAV refresh. Your data never leaves your device."
@@ -16,13 +16,13 @@
       rel="stylesheet"
     />
     <script>
-      // Apply the saved theme before first paint (light by default) to avoid a flash.
+      // Apply the saved theme before first paint (dark by default) to avoid a flash.
       try {
         var savedTheme = localStorage.getItem('mf-goal-tracker-theme')
         document.documentElement.dataset.theme =
-          savedTheme === 'dark' ? 'dark' : 'light'
+          savedTheme === 'light' ? 'light' : 'dark'
       } catch (e) {
-        document.documentElement.dataset.theme = 'light'
+        document.documentElement.dataset.theme = 'dark'
       }
     </script>
   </head>

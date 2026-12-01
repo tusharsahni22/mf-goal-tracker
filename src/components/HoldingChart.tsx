@@ -40,22 +40,22 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
 
   if (holding.schemeCode == null) {
     return (
-      <p className="mt-2 text-sm leading-relaxed text-slate-500">
+      <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
         Link this fund to a scheme (Holdings → Link NAV scheme) to see its Growth, Profit/Loss, and NAV chart.
       </p>
     )
   }
-  if (loading) return <p className="mt-2 text-sm text-slate-500">Loading NAV &amp; growth history…</p>
+  if (loading) return <p className="mt-2 text-sm text-[var(--muted)]">Loading NAV &amp; growth history…</p>
   if (hist.length < 2) {
     return (
-      <p className="mt-2 text-sm leading-relaxed text-slate-500">
+      <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
         NAV history didn&rsquo;t load for this fund — check your connection and tap Refresh NAV.
       </p>
     )
   }
 
   return (
-    <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 p-3">
+    <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-3">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
           {mode === 'growth' ? (
@@ -84,9 +84,13 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
             type="button"
             onClick={() => setMode('growth')}
             className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              mode === 'growth' ? 'bg-indigo-600 text-white' : 'border border-slate-300 bg-white text-slate-700'
+              mode === 'growth' ? '' : 'border border-[var(--border-strong)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
             }`}
-            style={{ minHeight: 0 }}
+            style={
+              mode === 'growth'
+                ? { minHeight: 0, background: 'var(--primary)', color: 'var(--on-primary)' }
+                : { minHeight: 0 }
+            }
           >
             Growth &amp; P/L
           </button>
@@ -94,9 +98,13 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
             type="button"
             onClick={() => setMode('nav')}
             className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              mode === 'nav' ? 'bg-indigo-600 text-white' : 'border border-slate-300 bg-white text-slate-700'
+              mode === 'nav' ? '' : 'border border-[var(--border-strong)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
             }`}
-            style={{ minHeight: 0 }}
+            style={
+              mode === 'nav'
+                ? { minHeight: 0, background: 'var(--primary)', color: 'var(--on-primary)' }
+                : { minHeight: 0 }
+            }
           >
             NAV (12M)
           </button>
@@ -121,7 +129,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
               ? [
                   {
                     label: 'Invested',
-                    color: '#9ca3af',
+                    color: 'var(--muted)',
                     dashed: true,
                     points: growthSeries
                       .filter((p) => p.invested != null)
@@ -148,7 +156,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
         />
       )}
 
-      <p className="mt-1 text-xs text-slate-500">
+      <p className="mt-1 text-xs text-[var(--muted)]">
         Latest NAV ₹{hist[hist.length - 1]?.nav.toFixed(2) ?? '—'} as on{' '}
         {hist[hist.length - 1]?.date ?? '—'} · Invested {inr(holding.invested)} · Value {inrShort(holding.currentValue)}.
       </p>

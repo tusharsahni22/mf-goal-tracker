@@ -4,6 +4,62 @@ import {
   riskFromNavHistory,
   survivalPctLabel,
 } from '../analysis'
+import { goalOnTrack, goalStatusPill, startsFromNote, type GoalStats } from '../goals'
+
+function stat(over: Partial<GoalStats> & { goal: GoalStats['goal'] }): GoalStats {
+  return {
+    invested: 0,
+    current: 0,
+    gain: 0,
+    gainPct: 0,
+    progressPct: 0,
+    gap: over.goal.targetAmount,
+    monthsLeft: 36,
+    sipAt10: 0,
+    sipPlain: 0,
+    holdingCount: 0,
+    pendingInvested: 0,
+    ...over,
+  }
+}
+
+describe('pixel rebuild — shared goal status helpers', () => {
+  it('funded goal is on track', () => {
+    const s = stat({ goal: { id: 'g', name: 'X', targetAmount: 100000, targetDate: '2029-01-31' }, current: 100000, gap: 0 })
+    expect(goalOnTrack(s)).toBe(true)
+    expect(goalStatusPill(s)).toEqual({ label: 'On track', tone: 'primary' })
+  })
+
+  it('SIP at 11% reaching the target in time is on track', () => {
+    // ₹0 now, ₹10,000/mo for 36 months at 11% ≈ ₹4.4L — covers a ₹4L target.
+    const s = stat({ goal: { id: 'g', name: 'X', targetAmount: 400000, targetDate: '2029-01-31', monthlySip: 10000 }, current: 0, gap: 400000, monthsLeft: 36 })
+    expect(goalOnTrack(s)).toBe(true)
+  })
+
+  it('no SIP and unfunded is not on track', () => {
+    const s = stat({ goal: { id: 'g', name: 'X', targetAmount: 400000, targetDate: '2029-01-31' }, current: 0, gap: 400000 })
+    expect(goalOnTrack(s)).toBe(false)
+    expect(goalStatusPill(s)).toEqual({ label: 'Not started', tone: 'rose' })
+  })
+
+  it('funded-but-in-progress shows Building, not On track, when the SIP cannot close the gap', () => {
+    const s = stat({ goal: { id: 'g', name: 'X', targetAmount: 1000000, targetDate: '2029-01-31' }, current: 50000, gap: 950000, monthsLeft: 12 })
+    expect(goalOnTrack(s)).toBe(false)
+    expect(goalStatusPill(s)).toEqual({ label: 'Building', tone: 'grey' })
+  })
+
+  it('startsFromNote pulls "Mar \'27" from a note, null otherwise', () => {
+    expect(startsFromNote('Marriage fund from Mar 2027')).toBe("Mar '27")
+    expect(startsFromNote('no date here')).toBeNull()
+    expect(startsFromNote(undefined)).toBeNull()
+  })
+
+  it('unfunded goal with a start month in its note shows Starts {Mon \'yy}', () => {
+    const s = stat({ goal: { id: 'g', name: 'X', targetAmount: 1500000, targetDate: '2030-03-31', note: 'from Mar 2027' }, current: 0, gap: 1500000 })
+    expect(goalStatusPill(s)).toEqual({ label: "Starts Mar '27", tone: 'rose' })
+  })
+})
+
 
 describe('redesign — rebalance safe-goal rule', () => {
   it('safe goal at 0% equity is on track with no move', () => {
@@ -64,5 +120,21 @@ describe('redesign — risk table inclusion (null scheme code)', () => {
     expect(stats.return3y).toBeNull()
     expect(stats.return1m).toBeNull()
     expect(stats.maxDrawdownPct).toBeNull()
+  })
+
+  it('one 100x data-glitch day does not poison volatility (HDFC Liquid 119091, 2015-08-30)', () => {
+    // Smooth liquid-fund series (~0.02%/day) with a single 28.56 -> 2857.24
+    // restatement jump. Unfiltered, that one day gives ~2400% annualised vol.
+    const history: { date: string; nav: number }[] = []
+    let nav = 3500
+    for (let i = 0; i < 200; i++) {
+      history.push({ date: `2025-01-${String((i % 28) + 1).padStart(2, '0')}`, nav })
+      nav *= 1.0002
+      if (i === 99) nav = 28.56 // glitch day: next point jumps back 100x
+      if (i === 100) nav = 2857.24
+    }
+    const stats = riskFromNavHistory(history)
+    expect(stats.volatilityPct).not.toBeNull()
+    expect(stats.volatilityPct!).toBeLessThan(5)
   })
 })

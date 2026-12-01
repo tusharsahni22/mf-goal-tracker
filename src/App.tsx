@@ -55,15 +55,15 @@ const TABS: { id: Tab; label: string; short: string }[] = [
   { id: 'backup', label: 'Backup & Settings', short: 'Backup' },
 ]
 
-// Mobile More panel: the tabs that are NOT in the bottom dock (Funds lives
-// here on mobile because the dock's centre slot is the Upload FAB).
-const MORE_TABS: Tab[] = ['holdings', 'expenses', 'retirement', 'backup']
-// Desktop top nav primaries + the tabs its More dropdown holds (Upload CAS is
-// a primary on mobile via the FAB, so it lives in the desktop More menu).
+// Mobile More panel: the tabs that are NOT in the bottom dock (Upload CAS
+// lives here on mobile — the dock matches the design draft: Home | Goals |
+// Funds | Analysis | More, identical on phone and desktop).
+const MORE_TABS: Tab[] = ['cas', 'expenses', 'retirement', 'backup']
+// Desktop top nav primaries + the tabs its More dropdown holds.
 const DESKTOP_TABS: Tab[] = ['dashboard', 'goals', 'holdings', 'analysis']
 const DESKTOP_MORE_TABS: Tab[] = ['cas', 'expenses', 'retirement', 'backup']
-// 5-slot bottom nav: Home | Goals | Upload FAB (true centre) | Analysis | More.
-const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis']
+// 5-slot bottom nav: Home | Goals | Funds | Analysis | More (design draft).
+const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'holdings', 'analysis']
 
 type Theme = 'light' | 'dark'
 
@@ -696,13 +696,13 @@ export default function App() {
   }
 
   const moreIcon = (t: Tab): string =>
-    t === 'holdings' ? '▤' : t === 'expenses' ? '₹' : t === 'retirement' ? '◐' : '⤓'
+    t === 'cas' ? '↑' : t === 'holdings' ? '▤' : t === 'expenses' ? '₹' : t === 'retirement' ? '◐' : '⤓'
 
   const navIcon = (t: Tab): string =>
     t === 'dashboard' ? '⌂' : t === 'goals' ? '◎' : t === 'holdings' ? '▤' : t === 'cas' ? '+' : t === 'analysis' ? '▦' : t === 'expenses' ? '₹' : '⋯'
 
   return (
-    <div className="w-full px-4 pb-[calc(108px+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-10 xl:px-12 md:pb-16">
+    <div className="w-full px-4 pb-[calc(84px+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-10 xl:px-12 md:pb-16">
       {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, auth/avatar right.
           No value/amount anywhere in the header — the selected goal's amount lives on the
           Goal card on the Dashboard/Goals tab. */}
@@ -815,7 +815,7 @@ export default function App() {
                 handleRefreshNav()
               }}
               disabled={refreshing}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold md:hidden"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)' }}
               aria-label={refreshing ? 'Refreshing NAV' : 'Refresh NAV'}
               title={refreshing ? 'Refreshing NAV…' : 'Refresh NAV'}
@@ -1001,7 +1001,7 @@ export default function App() {
                   haptics.tap()
                   setAuthModalOpen(true)
                 }}
-                className="flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-semibold sm:h-10"
+                className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold sm:h-10"
                 style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }}
               >
                 Sign in
@@ -1012,31 +1012,10 @@ export default function App() {
       </header>
 
       <div className="pt-4 pb-2 md:py-5">
-        {/* Desktop: Refresh NAV row only — the hero card and sign-in paragraph
-            were removed (redesign): the header already shows sign-in status,
-            and the sign-in pitch is one small "Why sign in?" link below. */}
-        <div className="hidden md:flex md:flex-wrap md:items-start md:justify-end md:gap-3">
-          <div className="flex w-full flex-col items-stretch gap-2 sm:w-auto sm:items-end">
-            <button
-              onClick={handleRefreshNav}
-              disabled={refreshing}
-              className="btn-primary w-full sm:w-auto"
-            >
-              <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
-              {refreshing ? ' Refreshing NAV…' : ' Refresh NAV'}
-            </button>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>
-              {state.lastNavRefresh
-                ? `Last NAV refresh: ${fmtLocalDate(state.lastNavRefresh)}`
-                : 'NAV refresh pending…'}
-              {dayChange != null && (
-                <span className="ml-2 font-semibold" style={{ color: dayChange >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-                  1-day: {dayChange >= 0 ? '+' : ''}{inr(dayChange)}
-                </span>
-              )}
-            </p>
-          </div>
-        </div>
+        {/* No Refresh NAV row here — the design has no such button above the
+            nav. Refresh lives in the header as the circular ↻ button next to
+            the day chip (all sizes); the day chip itself shows the change and
+            the NAV date, and its sheet shows the last-refresh time. */}
         {!user && (
           <div className="mt-1">
             <button
@@ -1172,31 +1151,31 @@ export default function App() {
       <main>
         <div key={tab} className="tab-panel">
         {tab === 'dashboard' && (
-          <>
-            <GoalSelector goals={state.goals} selectedId={effectiveGoalId} progressById={progressById} onSelect={setSelectedGoalId} />
-            <Dashboard
-              holdings={state.holdings}
-              goals={state.goals}
-              allocations={state.allocations}
-              selectedGoalId={effectiveGoalId}
-              goalEvents={state.goalEvents ?? []}
-              checkIns={state.checkIns ?? []}
-              snapshotXirr={state.snapshotXirr}
-              liveXirr={liveXirr}
-              lastNavRefresh={state.lastNavRefresh}
-              navFailedFunds={state.navFailedFunds}
-              onImportCas={() => goTab('cas', 'primary')}
-              onGoGoals={() => goTab('goals', 'primary')}
-              onGoFunds={() => goTab('holdings', 'primary')}
-              onAddFund={() => {
-                setHoldingsForceAdd(true)
-                goTab('holdings', 'primary')
-              }}
-              onCreateGoal={() => goTab('goals', 'primary')}
-              onRefreshNav={handleRefreshNav}
-              refreshing={refreshing}
-            />
-          </>
+          <Dashboard
+            holdings={state.holdings}
+            goals={state.goals}
+            allocations={state.allocations}
+            selectedGoalId={selectedGoalId}
+            goalEvents={state.goalEvents ?? []}
+            checkIns={state.checkIns ?? []}
+            snapshotXirr={state.snapshotXirr}
+            liveXirr={liveXirr}
+            lastNavRefresh={state.lastNavRefresh}
+            navFailedFunds={state.navFailedFunds}
+            dayChange={dayChange}
+            onSelectGoal={setSelectedGoalId}
+            onOpenDaySheet={() => setChipSheetOpen(true)}
+            onImportCas={() => goTab('cas', 'primary')}
+            onGoGoals={() => goTab('goals', 'primary')}
+            onGoFunds={() => goTab('holdings', 'primary')}
+            onAddFund={() => {
+              setHoldingsForceAdd(true)
+              goTab('holdings', 'primary')
+            }}
+            onCreateGoal={() => goTab('goals', 'primary')}
+            onRefreshNav={handleRefreshNav}
+            refreshing={refreshing}
+          />
         )}
         {tab === 'goals' && (
           <>
@@ -1363,19 +1342,11 @@ export default function App() {
         returns. For personalised advice, consult a SEBI-registered investment adviser.
       </footer>
 
-      {/* Mobile bottom nav — PDFTool 5-slot layout: Home | Goals | Upload FAB (centre) | Analysis | More */}
+      {/* Mobile bottom nav — 5 equal slots, design draft: Home | Goals | Funds | Analysis | More */}
       <nav className="bottom-nav" aria-label="Main navigation">
         <div className="bottom-nav-bg" aria-hidden />
         {BOTTOM_TABS.map((t) => {
           const meta = TABS.find((x) => x.id === t)!
-          if (t === 'cas') {
-            return (
-              <button key={t} onClick={() => goTab('cas', 'primary')} aria-label="Upload CAS" className={`fab-item ${tab === 'cas' ? 'active' : ''}`}>
-                <span className="nav-fab" aria-hidden>+</span>
-                <span className="fab-label">Upload</span>
-              </button>
-            )
-          }
           return (
             <button key={t} onClick={() => goTab(t)} className={tab === t ? 'active' : ''} aria-current={tab === t ? 'page' : undefined} aria-label={meta.label} title={meta.label}>
               <span className="nav-icon" aria-hidden>{navIcon(t)}</span>

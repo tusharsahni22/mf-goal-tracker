@@ -60,11 +60,11 @@ export default function ActivityFeed({
   const snapshotDate = holdings.length > 0 ? holdings.map((h) => h.snapshotDate).sort().pop() : null
 
   return (
-    <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm" aria-label="What's happening">
+    <section className="rounded-3xl border border-[var(--border)] bg-[var(--card-bg)] p-5 shadow-sm" aria-label="What's happening">
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-slate-900">What&rsquo;s happening</h2>
-          <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+          <h2 className="text-base font-bold text-[var(--text)]">What&rsquo;s happening</h2>
+          <p className="mt-0.5 text-xs leading-relaxed text-[var(--muted)]">
             Your money, in plain words — what you put in, what it&rsquo;s worth, and what changed it.
           </p>
         </div>
@@ -72,7 +72,7 @@ export default function ActivityFeed({
           <button
             onClick={onRefreshNav}
             disabled={refreshing}
-            className="shrink-0 rounded-full border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 disabled:opacity-50"
+            className="shrink-0 rounded-full border border-[var(--border-strong)] px-3 py-1.5 text-xs font-semibold text-[var(--text-secondary)] disabled:opacity-50"
           >
             {refreshing ? 'Refreshing…' : '↻ Refresh NAV'}
           </button>
@@ -88,8 +88,8 @@ export default function ActivityFeed({
           !hasHoldings
             ? { borderColor: 'var(--border)', background: 'var(--bg-2)', color: 'var(--text-2)' }
             : failed.length > 0
-              ? { borderColor: '#f59e0b55', background: '#fef3c733', color: 'var(--text)' }
-              : { borderColor: '#22c55e55', background: '#dcfce733', color: 'var(--text)' }
+              ? { borderColor: 'color-mix(in srgb, var(--warning) 40%, transparent)', background: 'var(--amber-soft)', color: 'var(--text)' }
+              : { borderColor: 'color-mix(in srgb, var(--success) 40%, transparent)', background: 'var(--green-soft)', color: 'var(--text)' }
         }
       >
         {!hasHoldings ? (
@@ -122,9 +122,9 @@ export default function ActivityFeed({
 
       {/* Invested vs worth, in plain words */}
       {hasHoldings && (
-        <p className="mt-4 text-sm leading-relaxed text-slate-700">
-          You put in <strong className="text-slate-900">{inr(invested)}</strong>, it is worth{' '}
-          <strong className="text-slate-900">{inr(current)}</strong> today, so you are{' '}
+        <p className="mt-4 text-sm leading-relaxed text-[var(--text-secondary)]">
+          You put in <strong className="text-[var(--text)]">{inr(invested)}</strong>, it is worth{' '}
+          <strong className="text-[var(--text)]">{inr(current)}</strong> today, so you are{' '}
           {gain >= 0 ? 'up' : 'down'}{' '}
           <strong style={{ color: gain >= 0 ? 'var(--green)' : 'var(--rose)' }}>
             {inr(Math.abs(gain))} ({pct(Math.abs(gainPct))})
@@ -132,7 +132,7 @@ export default function ActivityFeed({
           .{' '}
           {liveXirr != null ? (
             <>
-              That works out to about <strong className="text-slate-900">{pct(liveXirr * 100)} a year (XIRR)</strong>,
+              That works out to about <strong className="text-[var(--text)]">{pct(liveXirr * 100)} a year (XIRR)</strong>,
               worked out from your actual investment dates.
             </>
           ) : (
@@ -144,23 +144,23 @@ export default function ActivityFeed({
       {/* Today's change, per holding, with the NAV move that caused it */}
       {hasHoldings && (
         <div className="mt-5">
-          <h3 className="text-sm font-bold text-slate-900">Today&rsquo;s change</h3>
+          <h3 className="text-sm font-bold text-[var(--text)]">Today&rsquo;s change</h3>
           {dayRows.length === 0 ? (
-            <p className="mt-1 text-sm leading-relaxed text-slate-500">
+            <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">
               No 1-day change to show yet — tap Refresh NAV to fetch today&rsquo;s NAVs. (Needs units + two
               days of NAV per fund.)
             </p>
           ) : (
             <>
-              <p className="mt-1 text-sm text-slate-700">
+              <p className="mt-1 text-sm text-[var(--text-secondary)]">
                 Altogether {totalDay >= 0 ? '▲ up' : '▼ down'}{' '}
                 <strong style={{ color: totalDay >= 0 ? 'var(--green)' : 'var(--rose)' }}>{inr(Math.abs(totalDay))}</strong>{' '}
                 today.
               </p>
               <ul className="mt-2 space-y-2">
                 {dayRows.map(({ h, dc }) => (
-                  <li key={h.id} className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
-                    <span className="font-semibold text-slate-900">{shortHoldingName(h.name)}</span> — NAV{' '}
+                  <li key={h.id} className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                    <span className="font-semibold text-[var(--text)]">{shortHoldingName(h.name)}</span> — NAV{' '}
                     {inrPrecise(h.prevNav ?? 0)} → {inrPrecise(h.nav ?? 0)} ({dc.pct >= 0 ? '+' : ''}
                     {pct(dc.pct)}), so {dc.amount >= 0 ? '▲ +' : '▼ −'}
                     {inr(Math.abs(dc.amount))} today on your {h.units?.toLocaleString('en-IN')} units.
@@ -174,14 +174,14 @@ export default function ActivityFeed({
 
       {/* Recent activity from CAS transactions */}
       <div className="mt-5">
-        <h3 className="text-sm font-bold text-slate-900">Recent activity</h3>
+        <h3 className="text-sm font-bold text-[var(--text)]">Recent activity</h3>
         {!hasTxns ? (
           <div className="mt-1">
-            <p className="text-sm leading-relaxed text-slate-500">
+            <p className="text-sm leading-relaxed text-[var(--muted)]">
               No activity from a CAS yet — import your Detailed CAS and your SIPs, redemptions and switches
               will show up here, newest first.
             </p>
-            <button onClick={onImportCas} className="mt-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white">
+            <button onClick={onImportCas} className="mt-2 rounded-lg px-4 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}>
               Import CAS
             </button>
           </div>
@@ -191,10 +191,10 @@ export default function ActivityFeed({
             {visibleActivity.map((a, i) => {
               const via = brokerDisplayName(a.broker)
               return (
-              <li key={`${a.date}-${i}`} className="flex items-start justify-between gap-3 rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm leading-relaxed">
-                <span className="text-slate-700">
-                  <span className="font-semibold text-slate-900">{fmtDate(a.date)}</span> — {a.text}
-                  {via && <span className="text-slate-500"> · via {via}</span>}
+              <li key={`${a.date}-${i}`} className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed">
+                <span className="text-[var(--text-secondary)]">
+                  <span className="font-semibold text-[var(--text)]">{fmtDate(a.date)}</span> — {a.text}
+                  {via && <span className="text-[var(--muted)]"> · via {via}</span>}
                 </span>
                 <span
                   className="shrink-0 font-semibold"
@@ -223,21 +223,21 @@ export default function ActivityFeed({
 
       {/* What moved your goals */}
       <div className="mt-5">
-        <h3 className="text-sm font-bold text-slate-900">What moved your goals</h3>
+        <h3 className="text-sm font-bold text-[var(--text)]">What moved your goals</h3>
         {goals.length === 0 ? (
-          <p className="mt-1 text-sm leading-relaxed text-slate-500">
+          <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">
             No goals yet — create a goal and its progress will be explained here.
           </p>
         ) : (
           <ul className="mt-2 space-y-2">
             {goalEvents.slice(0, 4).map((e) => (
-              <li key={e.id} className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
-                <span className="font-semibold text-slate-900">{fmtDate(e.date)}</span> — {e.text}
+              <li key={e.id} className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                <span className="font-semibold text-[var(--text)]">{fmtDate(e.date)}</span> — {e.text}
               </li>
             ))}
             {moves.map(({ goal, dayChange, inflow30d }) => (
-              <li key={goal.id} className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-700">
-                <span className="font-semibold text-slate-900">{goal.name}</span> —{' '}
+              <li key={goal.id} className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                <span className="font-semibold text-[var(--text)]">{goal.name}</span> —{' '}
                 {dayChange != null ? (
                   <>
                     {dayChange >= 0 ? 'up' : 'down'} {inr(Math.abs(dayChange))} today from NAV moves
@@ -254,7 +254,7 @@ export default function ActivityFeed({
               </li>
             ))}
             {goalEvents.length === 0 && moves.every((m) => m.dayChange == null && m.inflow30d === 0) && (
-              <li className="rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 text-sm leading-relaxed text-slate-500">
+              <li className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--muted)]">
                 Nothing to explain yet — import a CAS and refresh NAV and each goal&rsquo;s moves will show up
                 here.
               </li>

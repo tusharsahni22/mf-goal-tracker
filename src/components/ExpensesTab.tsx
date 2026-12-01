@@ -40,8 +40,8 @@ export default function ExpensesTab({
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-base font-semibold text-slate-900">Monthly expenses</h2>
-        <p className="mt-1 text-sm text-slate-600">
+        <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Monthly expenses</h2>
+        <p className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>
           What you spend in a typical month today. The Retirement plan uses this
           number to work out the monthly withdrawal you will need — change it here
           and the verdict updates.
@@ -49,11 +49,11 @@ export default function ExpensesTab({
       </div>
 
       <div className="card p-4 sm:p-5">
-        <label htmlFor="monthly-expense" className="block text-sm font-semibold text-slate-900">
+        <label htmlFor="monthly-expense" className="block text-sm font-semibold" style={{ color: 'var(--text)' }}>
           Monthly expenses today
         </label>
         <div className="mt-2 flex items-center gap-2">
-          <span className="text-lg font-bold text-slate-500" aria-hidden>₹</span>
+          <span className="text-lg font-bold" style={{ color: 'var(--muted)' }} aria-hidden>₹</span>
           <input
             id="monthly-expense"
             type="number"
@@ -66,21 +66,21 @@ export default function ExpensesTab({
             style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
             aria-describedby="monthly-expense-help"
           />
-          <span className="text-sm text-slate-500">/ month</span>
+          <span className="text-sm" style={{ color: 'var(--muted)' }}>/ month</span>
         </div>
-        <p id="monthly-expense-help" className="mt-2 text-xs leading-relaxed text-slate-500">
+        <p id="monthly-expense-help" className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
           Include everything — rent, food, transport, bills, fun. If you are not
           sure, start with your best guess; you can refine it any time.
         </p>
       </div>
 
       <div className="card p-4 sm:p-5">
-        <p className="text-sm font-semibold text-slate-900">What that becomes by retirement</p>
+        <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>What that becomes by retirement</p>
         <p className="mt-2 text-2xl font-bold" style={{ color: 'var(--text)' }}>
           {inr(adjusted)}
-          <span className="text-sm font-medium text-slate-500"> / month at age {retireAge}</span>
+          <span className="text-sm font-medium" style={{ color: 'var(--muted)' }}> / month at age {retireAge}</span>
         </p>
-        <p className="mt-1 text-xs leading-relaxed text-slate-500">
+        <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
           {inr(monthlyExpenseToday)}/mo today, grown at {inflationPct}% inflation a year
           until age {retireAge}. Prices rise — the same lifestyle costs more later.
           This is the withdrawal the Retirement plan tests your corpus against.

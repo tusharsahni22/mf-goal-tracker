@@ -1,136 +1,252 @@
+import { useMemo, useState } from 'react'
 import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
 import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
-import { computeGoalStats } from '../lib/goals'
+import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats, type GoalStatusTone } from '../lib/goals'
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
 import { extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
-import { finishDateISO, monthsToReach } from '../lib/analysis'
+import {
+  classifyHolding,
+  dayChangeForHolding,
+} from '../lib/analysis'
+import { CHART_COLORS, portfolioValueSeries, toMs } from '../lib/charts'
+import { milestones, streak, todayInsight } from '../lib/insights'
+import { shortHoldingName } from '../lib/activity'
+import { useNavHistories } from '../lib/useNavHistory'
 import ActivityFeed from './ActivityFeed'
 import Explain from './Explain'
-import PortfolioCharts, { EngagementCards } from './PortfolioCharts'
-import { useNavHistories } from '../lib/useNavHistory'
-import { portfolioValueSeries } from '../lib/charts'
-import { useMemo } from 'react'
+import GoalSelector from './GoalSelector'
+import { LineChart } from './charts'
 
-/**
- * Selected-goal card — the ONLY place the selected goal's amount lives
- * (the header shows no value). Picked with the goal-selector chips above.
- */
-function SelectedGoalCard({
-  goals,
-  holdings,
-  allocations,
-  selectedGoalId,
-}: {
-  goals: Goal[]
-  holdings: Holding[]
-  allocations: Allocations
-  selectedGoalId: string | null
-}) {
-  const stats = computeGoalStats(goals, holdings, allocations)
-  const sel = stats.find((s) => s.goal.id === selectedGoalId) ?? stats[0]
-  if (!sel) return null
-  const g = sel.goal
-  const finishMonths = sel.gap <= 0 ? 0 : monthsToReach(sel.current, g.targetAmount, g.monthlySip ?? 0)
-  const finish = sel.gap <= 0 ? null : finishDateISO(finishMonths)
+type PillTone = GoalStatusTone
+function pillStyle(tone: PillTone): React.CSSProperties {
+  switch (tone) {
+    case 'primary':
+      return { background: 'var(--gradient-brand)', color: 'var(--on-primary)' }
+    case 'rose':
+      return { background: 'color-mix(in srgb, var(--error) 12%, transparent)', color: 'var(--error)' }
+    case 'mint':
+      return { background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--success)' }
+    case 'amber':
+      return { background: 'color-mix(in srgb, var(--amber) 14%, transparent)', color: 'var(--amber)' }
+    default:
+      return { background: 'var(--input-bg)', color: 'var(--text-secondary)' }
+  }
+}
+function Pill({ tone, children }: { tone: PillTone; children: React.ReactNode }) {
   return (
-    <div
-      className="rounded-3xl border p-5 shadow-sm"
-      style={{ background: 'var(--gradient-surface)', borderColor: 'var(--card-border)', boxShadow: 'var(--shadow-md)' }}
+    <span
+      className="inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold"
+      style={pillStyle(tone)}
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
-            Selected goal
-          </p>
-          <p className="mt-1 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{g.name}</p>
-        </div>
-        <p className="text-right text-sm" style={{ color: 'var(--text-secondary)' }}>
-          <span className="block text-xl font-bold" style={{ color: 'var(--text-primary)' }}>
-            {inr(sel.current)}
-          </span>
-          of {inrShort(g.targetAmount)} · {pct(sel.progressPct)} done
-        </p>
-      </div>
-      <div className="mt-3 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-        <div
-          className="animate-bar h-full rounded-full"
-          style={{ width: `${Math.min(100, sel.progressPct)}%`, background: 'var(--gradient-brand)' }}
-        />
-      </div>
-      <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-        {sel.gap <= 0 ? (
-          <>Goal reached — well done.</>
-        ) : (
-          <>
-            {inr(sel.gap)} to go. At {inr(g.monthlySip ?? 0)}/month you finish around{' '}
-            <strong style={{ color: 'var(--text-primary)' }}>{finish ? fmtDate(finish) : '—'}</strong>
-            {sel.sipAt10 > (g.monthlySip ?? 0) && (
-              <> — or put in {inr(Math.ceil(sel.sipAt10))}/month to get there on time.</>
-            )}
-          </>
-        )}
-      </p>
+      {children}
+    </span>
+  )
+}
+
+const THRESHOLDS: { v: number; label: string }[] = [
+  { v: 100000, label: '₹1L' },
+  { v: 500000, label: '₹5L' },
+  { v: 1000000, label: '₹10L' },
+  { v: 2500000, label: '₹25L' },
+  { v: 5000000, label: '₹50L' },
+  { v: 10000000, label: '₹1 Cr' },
+]
+function largestCrossed(current: number): { v: number; label: string } | null {
+  let hit: { v: number; label: string } | null = null
+  for (const t of THRESHOLDS) if (current >= t.v) hit = t
+  return hit
+}
+
+function greeting(): string {
+  const h = new Date().getHours()
+  if (h < 12) return 'Good morning'
+  if (h < 17) return 'Good afternoon'
+  return 'Good evening'
+}
+
+function shortDate(ms: number): string {
+  return new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+}
+
+function Card({
+  children,
+  className = '',
+}: {
+  children: React.ReactNode
+  className?: string
+}) {
+  return (
+    <section
+      className={`rounded-3xl border p-5 shadow-sm ${className}`}
+      style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+    >
+      {children}
+    </section>
+  )
+}
+
+function CardHead({
+  title,
+  right,
+}: {
+  title: string
+  right?: React.ReactNode
+}) {
+  return (
+    <div className="flex items-start justify-between gap-3">
+      <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>{title}</h3>
+      {right}
     </div>
   )
 }
 
-// Colour rule for values (30 Nov 2026 — a +20.77% XIRR was showing in red and
-// reading as a loss): neutral amounts use the default text colour; signed
-// performance (gain, XIRR, 1-day change) is green when >= 0 and red when < 0;
-// red is never used for a plain amount. Brand red is for buttons/links only —
-// note text-indigo-600 renders as brand red via the index.css override, so it
-// must never be used on a number.
-function StatCard({
+function KpiCard({
   label,
   value,
+  sub,
   accent,
 }: {
   label: string
   value: string
-  accent?: 'green' | 'red' | 'neutral'
+  sub: string
+  accent?: 'green' | 'red'
 }) {
-  const color =
-    accent === 'green'
-      ? 'text-emerald-600'
-      : accent === 'red'
-        ? 'text-rose-600'
-        : 'text-slate-900'
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm sm:p-5">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 sm:text-xs">{label}</p>
-      <p className={`mt-1.5 break-words text-lg font-bold sm:mt-2 sm:text-2xl ${color}`}>{value}</p>
+    <div
+      className="rounded-2xl border p-4 shadow-sm"
+      style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+    >
+      <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+        {label}
+      </p>
+      <p
+        className="mt-1.5 break-words text-xl font-bold sm:text-2xl"
+        style={{ color: accent === 'green' ? 'var(--success)' : accent === 'red' ? 'var(--error)' : 'var(--text-primary)' }}
+      >
+        {value}
+      </p>
+      <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>{sub}</p>
     </div>
   )
 }
 
-/** Compact row that jumps to another tab — replaces the full goal-rings row and holdings table. */
-function NavLinkRow({
-  title,
-  summary,
-  onGo,
-  ariaLabel,
+/** Allocation donut BY TYPE — Equity / Liquid-Debt / Gold — as in the design. */
+function TypeDonut({
+  equity,
+  debt,
+  gold,
 }: {
-  title: string
-  summary: string
-  onGo?: () => void
-  ariaLabel: string
+  equity: number
+  debt: number
+  gold: number
 }) {
+  const total = equity + debt + gold
+  const segs = [
+    { label: 'Equity', value: equity, color: 'var(--primary)' },
+    { label: 'Liquid / Debt', value: debt, color: 'var(--amber)' },
+    { label: 'Gold', value: gold, color: 'var(--success)' },
+  ].filter((s) => s.value > 0)
+  const biggest = [...segs].sort((a, b) => b.value - a.value)[0]
+  const R = 46
+  const C = 2 * Math.PI * R
+  let offset = 0
   return (
-    <button
-      type="button"
-      onClick={() => onGo?.()}
-      aria-label={ariaLabel}
-      className="flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 text-left shadow-sm"
-      style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
-    >
-      <span className="min-w-0">
-        <span className="block text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{title}</span>
-        <span className="mt-0.5 block truncate text-xs" style={{ color: 'var(--text-secondary)' }}>{summary}</span>
-      </span>
-      <span aria-hidden className="shrink-0 text-lg font-bold" style={{ color: 'var(--primary)' }}>→</span>
-    </button>
+    <div>
+      <div className="flex items-center gap-4">
+        <svg width="130" height="130" viewBox="0 0 120 120" role="img" aria-label="Allocation donut by type" className="shrink-0">
+          <circle cx="60" cy="60" r={R} fill="none" stroke="var(--input-bg)" strokeWidth="16" />
+          {segs.map((s) => {
+            const frac = total > 0 ? s.value / total : 0
+            const len = Math.max(0, frac * C - (frac > 0 ? 2 : 0))
+            const el = (
+              <circle
+                key={s.label}
+                cx="60"
+                cy="60"
+                r={R}
+                fill="none"
+                stroke={s.color}
+                strokeWidth="16"
+                strokeDasharray={`${len} ${C - len}`}
+                strokeDashoffset={-offset}
+                transform="rotate(-90 60 60)"
+              />
+            )
+            offset += frac * C
+            return el
+          })}
+          <text x="60" y="58" textAnchor="middle" fontSize="15" fontWeight="700" fill="var(--text-primary)">
+            {biggest ? pct((biggest.value / total) * 100, 0) : '—'}
+          </text>
+          <text x="60" y="74" textAnchor="middle" fontSize="10" fill="var(--text-secondary)">
+            {biggest ? biggest.label : ''}
+          </text>
+        </svg>
+        <ul className="min-w-0 flex-1 space-y-2">
+          {segs.map((s) => (
+            <li key={s.label} className="flex items-center justify-between gap-2 text-sm">
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
+                <span className="truncate" style={{ color: 'var(--text-primary)' }}>{s.label}</span>
+              </span>
+              <b style={{ color: 'var(--text-primary)' }}>{pct((s.value / total) * 100, 0)}</b>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   )
 }
+
+function ringName(name: string): string {
+  return name.replace(' (age 50)', '').replace(' — Marriage', '').replace(' / Short-Term', '')
+}
+
+function GoalRing({ name, progressPct, color }: { name: string; progressPct: number; color: string }) {
+  const C = 2 * Math.PI * 15.5
+  const p = Math.min(100, Math.max(0, progressPct))
+  return (
+    <span className="w-[68px] text-center text-xs">
+      <svg width="52" height="52" viewBox="0 0 36 36" className="mx-auto">
+        <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--input-bg)" strokeWidth="4" />
+        <circle
+          cx="18"
+          cy="18"
+          r="15.5"
+          fill="none"
+          stroke={color}
+          strokeWidth="4"
+          strokeLinecap="round"
+          strokeDasharray={`${C}`}
+          strokeDashoffset={C * (1 - p / 100)}
+          transform="rotate(-90 18 18)"
+        />
+        <text x="18" y="21" textAnchor="middle" fontSize="8" fontWeight="700" fill="var(--text-primary)">
+          {pct(p, 0)}
+        </text>
+      </svg>
+      <span className="mt-1 block truncate" style={{ color: 'var(--text-secondary)' }}>{name}</span>
+    </span>
+  )
+}
+
+interface FeedItem {
+  date: string
+  text: React.ReactNode
+  dot: 'primary' | 'mint' | 'amber' | 'rose'
+}
+function dotColor(dot: FeedItem['dot']): string {
+  return dot === 'primary'
+    ? 'var(--primary)'
+    : dot === 'mint'
+      ? 'var(--success)'
+      : dot === 'amber'
+        ? 'var(--amber)'
+        : 'var(--error)'
+}
+
+type Range = '1M' | '6M' | '1Y' | 'All'
+const RANGE_DAYS: Record<Range, number> = { '1M': 30, '6M': 182, '1Y': 365, All: 36500 }
 
 export default function Dashboard({
   holdings,
@@ -143,6 +259,7 @@ export default function Dashboard({
   liveXirr,
   lastNavRefresh,
   navFailedFunds,
+  dayChange,
   onImportCas,
   onAddFund,
   onCreateGoal,
@@ -150,6 +267,8 @@ export default function Dashboard({
   refreshing,
   onGoGoals,
   onGoFunds,
+  onSelectGoal,
+  onOpenDaySheet,
 }: {
   holdings: Holding[]
   goals: Goal[]
@@ -161,6 +280,8 @@ export default function Dashboard({
   liveXirr: number | null
   lastNavRefresh?: string | null
   navFailedFunds?: string[]
+  /** Total 1-day change across holdings (null when unknown). */
+  dayChange: number | null
   onRefreshNav: () => void
   refreshing: boolean
   onImportCas: () => void
@@ -168,6 +289,8 @@ export default function Dashboard({
   onCreateGoal: () => void
   onGoGoals?: () => void
   onGoFunds?: () => void
+  onSelectGoal: (id: string | null) => void
+  onOpenDaySheet: () => void
 }) {
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
   const pendingInvested = holdings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
@@ -176,41 +299,829 @@ export default function Dashboard({
   const gain = current - knownInvested
   const gainPct = knownInvested > 0 ? (gain / knownInvested) * 100 : 0
   const isEmpty = holdings.length === 0
-  // All-time high for the milestones card — from the same cached NAV histories
-  // the charts use (no extra network cost).
+  const folioCount = useMemo(
+    () => new Set(holdings.map((h) => h.folio).filter((f): f is string => !!f)).size,
+    [holdings],
+  )
+
   const codes = useMemo(
     () => holdings.filter((h) => h.units != null && h.units > 0 && h.schemeCode != null).map((h) => h.schemeCode as number),
     [holdings],
   )
-  const { data: hist } = useNavHistories(codes)
-  const allTimeHigh = useMemo(() => {
-    const series = portfolioValueSeries(holdings, hist)
-    return series.length > 0 ? Math.max(...series.map((p) => p.value)) : null
-  }, [holdings, hist])
-  // Goal totals for the compact "Goals →" link row (rings live on the Goals tab now).
-  const goalTotals = useMemo(() => {
-    const stats = computeGoalStats(goals, holdings, allocations)
-    return {
-      count: stats.length,
-      current: stats.reduce((s, x) => s + x.current, 0),
-      target: stats.reduce((s, x) => s + x.goal.targetAmount, 0),
+  const { data: hist, loading: histLoading, failed: histFailed } = useNavHistories(codes)
+  const hasUnits = codes.length > 0
+
+  const stats = useMemo(() => computeGoalStats(goals, holdings, allocations), [goals, holdings, allocations])
+  const totalTarget = stats.reduce((s, x) => s + x.goal.targetAmount, 0)
+  const totalCurrent = stats.reduce((s, x) => s + x.current, 0)
+  const allProgress = totalTarget > 0 ? (totalCurrent / totalTarget) * 100 : 0
+  const selectedStat = selectedGoalId ? stats.find((s) => s.goal.id === selectedGoalId) ?? null : null
+  const onTrackCount = stats.filter(goalOnTrack).length
+
+  // Value series — the whole portfolio for "All goals", the goal's own slice
+  // (each holding's units/transactions scaled by its allocation %) otherwise.
+  const chartHoldings = useMemo(() => {
+    if (!selectedStat) return holdings
+    const gid = selectedStat.goal.id
+    return holdings
+      .filter((h) => (allocations[h.id]?.[gid] ?? 0) > 0)
+      .map((h) => {
+        const p = (allocations[h.id]?.[gid] ?? 0) / 100
+        return {
+          ...h,
+          units: (h.units ?? 0) * p,
+          invested: h.invested * p,
+          currentValue: h.currentValue * p,
+          transactions: (h.transactions ?? []).map((t) => ({
+            ...t,
+            amount: t.amount * p,
+            units: t.units != null ? t.units * p : undefined,
+          })),
+        }
+      })
+  }, [holdings, allocations, selectedStat])
+  const valueSeries = useMemo(() => portfolioValueSeries(chartHoldings, hist), [chartHoldings, hist])
+  const hasHistory = valueSeries.length > 1
+  const hasTxns = holdings.some((h) => (h.transactions ?? []).length > 0)
+  const [range, setRange] = useState<Range>('All')
+  const [showInvested, setShowInvested] = useState(false)
+  const ranged = useMemo(() => {
+    const cutoff = Date.now() - RANGE_DAYS[range] * 24 * 3600 * 1000
+    return valueSeries.filter((p) => toMs(p.date) >= cutoff || range === 'All')
+  }, [valueSeries, range])
+  const allTimeHigh = useMemo(
+    () => (valueSeries.length > 0 ? Math.max(...valueSeries.map((p) => p.value)) : null),
+    [valueSeries],
+  )
+
+  const st = streak(checkIns)
+  const threshold = largestCrossed(current)
+  const typeSums = useMemo(() => {
+    const sums = { equity: 0, debt: 0, gold: 0 }
+    for (const h of holdings) if (!h.valuePending) sums[classifyHolding(h)] += h.currentValue
+    return sums
+  }, [holdings])
+
+  const holdingsByValue = useMemo(
+    () => [...holdings].sort((a, b) => b.currentValue - a.currentValue),
+    [holdings],
+  )
+  const [showAllHoldings, setShowAllHoldings] = useState(false)
+  const visibleHoldings = showAllHoldings ? holdingsByValue : holdingsByValue.slice(0, 3)
+
+  const goalsByValue = useMemo(() => [...stats].sort((a, b) => b.current - a.current), [stats])
+  const first3Goals = goalsByValue.slice(0, 3)
+
+  // Compact "What's happening" feed — newest first: NAV refresh, portfolio
+  // milestones (first date the value crossed a round threshold, from real NAV
+  // history), goal events, and the CAS import. Full detail lives in the
+  // ActivityFeed shown when the feed is expanded.
+  const feedItems = useMemo((): FeedItem[] => {
+    const items: FeedItem[] = []
+    if (lastNavRefresh) {
+      items.push({
+        date: lastNavRefresh.slice(0, 10),
+        text: (
+          <>
+            NAV refreshed — {dayChange != null ? (dayChange >= 0 ? 'up ' : 'down ') : ''}
+            {dayChange != null && (
+              <b>
+                {dayChange >= 0 ? '+' : '−'}
+                {inr(Math.abs(dayChange))}
+              </b>
+            )}{' '}
+            today. Streak: Day {st.days}.
+          </>
+        ),
+        dot: 'primary',
+      })
     }
-  }, [goals, holdings, allocations])
+    if (threshold) {
+      const first = valueSeries.find((p) => p.value >= threshold.v)
+      if (first) {
+        items.push({
+          date: first.date,
+          text: (
+            <>
+              <b>Milestone:</b> portfolio crossed {threshold.label} for the first time.
+            </>
+          ),
+          dot: 'mint',
+        })
+      }
+    }
+    if (allTimeHigh != null && current > 0 && current >= allTimeHigh && allTimeHigh > 0) {
+      items.push({
+        date: localDateString(),
+        text: (
+          <>
+            <b>All-time high</b> — your portfolio is worth {inr(current)}, the most it has ever been.
+          </>
+        ),
+        dot: 'amber',
+      })
+    }
+    const totalTxns = holdings.reduce((s, h) => s + (h.transactions ?? []).length, 0)
+    if (totalTxns > 0) {
+      const snap = holdings.map((h) => h.snapshotDate).sort().pop()
+      items.push({
+        date: snap ?? localDateString(),
+        text: (
+          <>
+            CAS imported — {holdings.length} schemes, {totalTxns} transactions merged.
+          </>
+        ),
+        dot: 'amber',
+      })
+    }
+    for (const e of goalEvents) items.push({ date: e.date, text: e.text, dot: 'primary' })
+    return items.sort((a, b) => b.date.localeCompare(a.date))
+  }, [lastNavRefresh, dayChange, st.days, threshold, valueSeries, allTimeHigh, current, holdings, goalEvents])
+  const [feedExpanded, setFeedExpanded] = useState(false)
+  const visibleFeed = feedExpanded ? feedItems : feedItems.slice(0, 3)
+
+  const insight = todayInsight(holdings, goals, allocations)
+  const miles = milestones(holdings, goals, allocations, current, allTimeHigh)
+
+  const chipLabel = selectedStat ? selectedStat.goal.name : 'All goals'
+  const caption = selectedStat
+    ? goalOnTrack(selectedStat)
+      ? `${selectedStat.goal.name} is on its projected path · SIP needed ${inr(selectedStat.sipAt10)}/mo · tap a chip to switch the whole dashboard.`
+      : `${selectedStat.goal.name} needs ${inr(selectedStat.sipAt10)}/mo to reach ${inrShort(selectedStat.goal.targetAmount)} by ${fmtDate(selectedStat.goal.targetDate)} · tap a chip to switch the whole dashboard.`
+    : `All ${stats.length} goals · ${inr(totalCurrent)} of ${inrShort(totalTarget)} · tap a chip to switch the whole dashboard.`
+
+  const lastNavTime = lastNavRefresh
+    ? new Date(lastNavRefresh).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })
+    : null
+  const todayStr = new Date().toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'short' })
+
+  const progressById = useMemo(
+    () => Object.fromEntries(stats.map((s) => [s.goal.id, s.progressPct])),
+    [stats],
+  )
+
+  const kpiSub = {
+    invested: folioCount > 0 ? `${holdings.length} funds · ${folioCount} folios` : `${holdings.length} funds`,
+    current:
+      dayChange != null
+        ? `${dayChange >= 0 ? '▲' : '▼'} ${inr(Math.abs(dayChange))} today`
+        : 'No 1-day change yet',
+    gain: `${gainPct >= 0 ? '+' : ''}${pct(gainPct, 1)} overall`,
+    xirr: 'Per year',
+  }
+
+  // KPIs follow the selected chip: "All goals" shows the portfolio totals,
+  // a goal chip shows that goal's own slice (its invested / current / gain /
+  // per-goal XIRR / 1-day change). The whole dashboard switches, not just the chart.
+  const kpi = useMemo(() => {
+    if (!selectedStat) {
+      return {
+        invested,
+        current,
+        gain,
+        gainPct,
+        xirr: liveXirr != null ? liveXirr * 100 : snapshotXirr > 0 ? snapshotXirr : null,
+        xirrStar: liveXirr == null && snapshotXirr > 0,
+        investedSub: kpiSub.invested,
+        currentSub: kpiSub.current,
+        gainSub: kpiSub.gain,
+        xirrSub: 'Per year',
+      }
+    }
+    const s = selectedStat
+    const gx = goalXirr(s.goal, holdings, allocations)
+    let gDay = 0
+    let gDayKnown = false
+    for (const h of holdings) {
+      const p = allocations[h.id]?.[s.goal.id] ?? 0
+      const dc = dayChangeForHolding(h)
+      if (p > 0 && dc) {
+        gDay += (dc.amount * p) / 100
+        gDayKnown = true
+      }
+    }
+    return {
+      invested: s.invested,
+      current: s.current,
+      gain: s.gain,
+      gainPct: s.gainPct,
+      xirr: gx != null ? gx * 100 : null,
+      xirrStar: false,
+      investedSub: `${s.holdingCount} fund${s.holdingCount === 1 ? '' : 's'} · ${pct(s.progressPct, 0)} of ${inrShort(s.goal.targetAmount)}`,
+      currentSub: gDayKnown
+        ? `${gDay >= 0 ? '▲' : '▼'} ${inr(Math.abs(gDay))} today`
+        : 'No 1-day change yet',
+      gainSub: `${s.gainPct >= 0 ? '+' : ''}${pct(s.gainPct, 1)} overall`,
+      xirrSub: gx != null ? 'Per year' : 'Needs CAS',
+    }
+  }, [selectedStat, invested, current, gain, gainPct, liveXirr, snapshotXirr, holdings, allocations, kpiSub])
+
+  // ---- shared cards (rendered once per flow: mobile stack + desktop columns) ----
+  const chartCard = (
+    <Card>
+      <CardHead title="Portfolio value" right={<Pill tone="primary">{chipLabel}</Pill>} />
+      {isEmpty ? (
+        <p className="mt-4 rounded-2xl border px-4 py-3 text-sm leading-relaxed" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)', color: 'var(--text-secondary)' }}>
+          No chart yet — import your Detailed CAS so we can draw your portfolio&rsquo;s history from real
+          NAVs. We never draw made-up numbers.
+        </p>
+      ) : histLoading ? (
+        <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>Loading NAV history…</p>
+      ) : !hasHistory ? (
+        <p className="mt-4 rounded-2xl border px-4 py-3 text-sm leading-relaxed" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)', color: 'var(--text-secondary)' }}>
+          {histFailed.length > 0
+            ? `NAV history failed to load for ${histFailed.length} fund${histFailed.length === 1 ? '' : 's'} — check your connection and tap Refresh NAV.`
+            : 'Not enough NAV history yet to draw a line — try again after a NAV refresh.'}
+        </p>
+      ) : (
+        <>
+          <div className="mt-4">
+            <LineChart
+              height={220}
+              yFmt={(n) => inrShort(n)}
+              tooltipYFmt={(n) => inr(n)}
+              xFmt={shortDate}
+              showDiff={showInvested && hasTxns}
+              series={[
+                {
+                  label: 'Value',
+                  color: 'var(--primary)',
+                  area: true,
+                  points: ranged.map((p) => ({ x: toMs(p.date), y: p.value })),
+                },
+                ...(showInvested && hasTxns
+                  ? [
+                      {
+                        label: 'You put in',
+                        color: '#9ca3af',
+                        dashed: true,
+                        points: ranged
+                          .filter((p) => p.invested != null)
+                          .map((p) => ({ x: toMs(p.date), y: p.invested as number })),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </div>
+          <p className="mt-2 text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{caption}</p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {(['1M', '6M', '1Y', 'All'] as Range[]).map((r) => (
+              <button
+                key={r}
+                onClick={() => setRange(r)}
+                aria-pressed={range === r}
+                className="rounded-full px-3 py-1 text-xs font-semibold"
+                style={
+                  range === r
+                    ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' }
+                    : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                }
+              >
+                {r}
+              </button>
+            ))}
+            {hasTxns && (
+              <button
+                onClick={() => setShowInvested((v) => !v)}
+                aria-pressed={showInvested}
+                className="rounded-full border px-3 py-1 text-xs font-semibold"
+                style={
+                  showInvested
+                    ? { borderColor: 'var(--primary)', background: 'var(--accent-soft)', color: 'var(--primary)' }
+                    : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                }
+              >
+                {showInvested ? '✓ You put in' : 'Show what I put in'}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
+  )
+
+  const holdingsCard = (
+    <Card>
+      <CardHead
+        title="Holdings"
+        right={
+          holdings.length > 3 ? (
+            <button
+              type="button"
+              onClick={() => setShowAllHoldings((v) => !v)}
+              className="text-sm font-semibold underline"
+              style={{ color: 'var(--primary)' }}
+            >
+              {showAllHoldings ? 'Show less' : `Show all ${holdings.length}`}
+            </button>
+          ) : undefined
+        }
+      />
+      {holdings.length === 0 ? (
+        <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          No funds yet — import a CAS or add a fund manually.
+        </p>
+      ) : (
+        <>
+          {/* Desktop table */}
+          <table className="mt-4 hidden w-full text-sm md:table" style={{ color: 'var(--text-primary)' }}>
+            <thead>
+              <tr className="text-left text-xs" style={{ color: 'var(--text-muted)' }}>
+                <th className="pb-2 pr-2 font-semibold">Fund</th>
+                <th className="pb-2 pr-2 text-right font-semibold">Invested</th>
+                <th className="pb-2 pr-2 text-right font-semibold">Current</th>
+                <th className="pb-2 pr-2 text-right font-semibold">Gain</th>
+                <th className="pb-2 text-right font-semibold">1-day</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleHoldings.map((h) => {
+                const g = h.currentValue - h.invested
+                const gpct = h.invested > 0 ? (g / h.invested) * 100 : 0
+                const dc = dayChangeForHolding(h)
+                return (
+                  <tr key={h.id} className="border-t" style={{ borderColor: 'var(--card-border)' }}>
+                    <td className="py-2.5 pr-2 font-semibold">{shortHoldingName(h.name)}</td>
+                    <td className="py-2.5 pr-2 text-right">{inr(h.invested)}</td>
+                    <td className="py-2.5 pr-2 text-right">{inr(h.currentValue)}</td>
+                    <td className="py-2.5 pr-2 text-right" style={{ color: g >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                      {g >= 0 ? '+' : ''}
+                      {pct(gpct, 1)}
+                    </td>
+                    <td className="py-2.5 text-right" style={{ color: dc == null ? 'var(--text-secondary)' : dc.amount >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                      {dc == null ? '—' : `${dc.amount >= 0 ? '+' : '−'}${inr(Math.abs(dc.amount))}`}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+          {/* Mobile rows */}
+          <ul className="mt-4 space-y-3 md:hidden">
+            {visibleHoldings.map((h) => {
+              const g = h.currentValue - h.invested
+              const gpct = h.invested > 0 ? (g / h.invested) * 100 : 0
+              const bucketNames = Object.keys(allocations[h.id] ?? {})
+                .map((gid) => goals.find((x) => x.id === gid)?.name)
+                .filter(Boolean)
+              return (
+                <li key={h.id} className="flex items-center justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {shortHoldingName(h.name)}
+                    </span>
+                    <span className="block truncate text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {bucketNames.length > 0 ? bucketNames.join(', ') : 'Unassigned'} · {classifyHolding(h) === 'equity' ? 'Equity' : classifyHolding(h) === 'debt' ? 'Liquid / Debt' : 'Gold'}
+                    </span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="block text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{inr(h.currentValue)}</span>
+                    <span className="block text-xs font-semibold" style={{ color: g >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                      {g >= 0 ? '+' : ''}
+                      {pct(gpct, 1)}
+                    </span>
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+          {holdings.length > 3 && (
+            <button
+              type="button"
+              onClick={() => setShowAllHoldings((v) => !v)}
+              className="mt-3 text-sm font-semibold underline md:hidden"
+              style={{ color: 'var(--primary)' }}
+            >
+              {showAllHoldings ? 'Show less' : `Show all ${holdings.length}`}
+            </button>
+          )}
+        </>
+      )}
+    </Card>
+  )
+
+  const sipsCard = !isEmpty
+    ? (() => {
+        const detectedSips = extractSipsFromHoldings(holdings)
+        if (detectedSips.length === 0) return null
+        const totalSip = totalMonthlySip(detectedSips)
+        const upcoming = upcomingSipsNext30Days(detectedSips)
+        return (
+          <Card>
+            <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+              Active &amp; Upcoming SIPs (Next 30 Days)
+            </h3>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              Detected from your CAS systematic rows · Total monthly SIP commitment:{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>{inr(totalSip)}/mo</strong>
+            </p>
+            {upcoming.length > 0 && (
+              <ul className="mt-3 divide-y text-sm" style={{ borderColor: 'var(--card-border)' }}>
+                {upcoming.map((u) => (
+                  <li key={u.sip.id} className="flex items-center justify-between gap-2 py-2">
+                    <span className="min-w-0 truncate" style={{ color: 'var(--text-secondary)' }}>{u.sip.name}</span>
+                    <span className="shrink-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      {fmtDate(u.dueDate)} ({u.daysAway === 0 ? 'today' : `in ${u.daysAway}d`}) ·{' '}
+                      <strong style={{ color: 'var(--text-primary)' }}>{inr(u.sip.amount)}</strong>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        )
+      })()
+    : null
+
+  const donutCard = (
+    <Card>
+      <CardHead title="Allocation" right={<Pill tone="grey">Donut</Pill>} />
+      {current <= 0 ? (
+        <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          Add a fund or import a CAS and your allocation will show up here.
+        </p>
+      ) : (
+        <div className="mt-4">
+          <TypeDonut equity={typeSums.equity} debt={typeSums.debt} gold={typeSums.gold} />
+        </div>
+      )}
+    </Card>
+  )
+
+  const ringsCard = (
+    <Card>
+      <CardHead title="Goal rings" right={<Pill tone="mint">{onTrackCount} on track</Pill>} />
+      {stats.length === 0 ? (
+        <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          No goals yet — create one to see its ring here.
+        </p>
+      ) : (
+        <div className="mt-4 flex flex-wrap gap-3">
+          {stats.map((s, i) => (
+            <GoalRing
+              key={s.goal.id}
+              name={ringName(s.goal.name)}
+              progressPct={s.progressPct}
+              color={CHART_COLORS[i % CHART_COLORS.length]}
+            />
+          ))}
+        </div>
+      )}
+    </Card>
+  )
+
+  const feedCard = (
+    <Card>
+      <CardHead
+        title="What&rsquo;s happening"
+        right={
+          feedItems.length > 3 ? (
+            <button
+              type="button"
+              onClick={() => setFeedExpanded((v) => !v)}
+              aria-expanded={feedExpanded}
+              className="text-sm font-semibold underline"
+              style={{ color: 'var(--primary)' }}
+            >
+              {feedExpanded ? 'Show less' : 'Show all'}
+            </button>
+          ) : undefined
+        }
+      />
+      {visibleFeed.length === 0 ? (
+        <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          Nothing yet — import a CAS and refresh your NAV and your activity will show up here.
+        </p>
+      ) : (
+        <ul className="mt-4 space-y-3">
+          {visibleFeed.map((f, i) => (
+            <li key={`${f.date}-${i}`} className="flex items-start gap-3 text-sm leading-relaxed">
+              <span
+                className="mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ background: dotColor(f.dot) }}
+                aria-hidden
+              />
+              <span className="min-w-0">
+                <span style={{ color: 'var(--text-primary)' }}>{f.text}</span>
+                <span className="block text-xs" style={{ color: 'var(--text-muted)' }}>{fmtDate(f.date)}</span>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {feedExpanded && (
+        <div className="mt-4 border-t pt-4" style={{ borderColor: 'var(--card-border)' }}>
+          <ActivityFeed
+            holdings={holdings}
+            goals={goals}
+            allocations={allocations}
+            goalEvents={goalEvents}
+            lastNavRefresh={lastNavRefresh}
+            navFailedFunds={navFailedFunds}
+            liveXirr={liveXirr}
+            onImportCas={onImportCas}
+            onRefreshNav={onRefreshNav}
+            refreshing={refreshing}
+          />
+        </div>
+      )}
+    </Card>
+  )
+
+  const insightCard = insight ? (
+    <Card>
+      <CardHead title="Today" />
+      <p className="mt-3 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{insight}</p>
+    </Card>
+  ) : null
+
+  const streakBanner = (
+    <div
+      className="flex flex-col gap-3 rounded-3xl border p-4 shadow-sm sm:flex-row sm:items-center sm:justify-between"
+      style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-3">
+        <Pill tone="primary">{st.days > 0 ? `Check-in streak · Day ${st.days}` : 'Check-in streak'}</Pill>
+        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
+          {st.days > 0
+            ? `${st.days} day${st.days === 1 ? '' : 's'} in a row. Refresh NAV daily to keep it alive.`
+            : 'No streak yet — refresh your NAV today to start day 1.'}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {threshold && <Pill tone="mint">Milestone: {threshold.label} crossed</Pill>}
+        {allTimeHigh != null && current > 0 && current >= allTimeHigh && allTimeHigh > 0 && (
+          <Pill tone="amber">All-time high</Pill>
+        )}
+      </div>
+    </div>
+  )
+
+  const kpiGrid = (
+    <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
+      <KpiCard label="Invested" value={isEmpty ? '—' : inr(kpi.invested)} sub={kpi.investedSub} />
+      <KpiCard label="Current value" value={isEmpty ? '—' : inr(kpi.current)} sub={kpi.currentSub} />
+      <KpiCard
+        label="Gain / loss"
+        value={isEmpty ? '—' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`}
+        sub={kpi.gainSub}
+        accent={isEmpty ? undefined : kpi.gain >= 0 ? 'green' : 'red'}
+      />
+      <KpiCard
+        label="XIRR"
+        value={isEmpty || kpi.xirr == null ? '—' : `${pct(kpi.xirr, 2)}${kpi.xirrStar ? '*' : ''}`}
+        sub={kpi.xirrSub}
+        accent={isEmpty || kpi.xirr == null ? undefined : kpi.xirr > 0 ? 'green' : kpi.xirr < 0 ? 'red' : undefined}
+      />
+    </div>
+  )
+
+  const chipsRow = (
+    <GoalSelector
+      goals={goals}
+      selectedId={selectedGoalId}
+      progressById={progressById}
+      onSelect={onSelectGoal}
+      showAll
+      allProgress={allProgress}
+      allTarget={totalTarget}
+    />
+  )
+
+  const goalsMobileCard = (
+    <Card>
+      <CardHead
+        title="Your goals"
+        right={
+          <button
+            type="button"
+            onClick={onCreateGoal}
+            className="text-sm font-semibold underline"
+            style={{ color: 'var(--primary)' }}
+          >
+            + Add
+          </button>
+        }
+      />
+      {stats.length === 0 ? (
+        <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          No goals yet — create one to track progress.
+        </p>
+      ) : (
+        <>
+          <ul className="mt-4 space-y-4">
+            {first3Goals.map((s) => {
+              const pill = goalStatusPill(s)
+              return (
+                <li key={s.goal.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSelectGoal(s.goal.id)
+                      onGoGoals?.()
+                    }}
+                    className="block w-full text-left"
+                  >
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="min-w-0 truncate text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {s.goal.name}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <Pill tone={pill.tone}>{pill.label}</Pill>
+                        <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{inr(s.current)}</span>
+                      </span>
+                    </span>
+                    <span className="mt-2 block h-2 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                      <span
+                        className="block h-full rounded-full"
+                        style={{ width: `${Math.min(100, s.progressPct)}%`, background: 'var(--gradient-brand)' }}
+                      />
+                    </span>
+                    <span className="mt-1.5 block text-xs" style={{ color: 'var(--text-secondary)' }}>
+                      SIP needed {inr(s.sipAt10)}/mo · {pct(s.progressPct, 0)} of {inrShort(s.goal.targetAmount)}
+                    </span>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+          {stats.length > 3 && (
+            <button
+              type="button"
+              onClick={onGoGoals}
+              className="mt-3 text-sm font-semibold underline"
+              style={{ color: 'var(--primary)' }}
+            >
+              + {stats.length - 3} more goals in the full list
+            </button>
+          )}
+        </>
+      )}
+    </Card>
+  )
+
+  const fundsMobileCard = (
+    <Card>
+      <CardHead
+        title="Funds"
+        right={
+          holdings.length > 3 ? (
+            <button
+              type="button"
+              onClick={onGoFunds}
+              className="text-sm font-semibold underline"
+              style={{ color: 'var(--primary)' }}
+            >
+              Show all {holdings.length}
+            </button>
+          ) : undefined
+        }
+      />
+      {holdings.length === 0 ? (
+        <p className="mt-4 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          No funds yet — import a CAS or add a fund manually.
+        </p>
+      ) : (
+        <ul className="mt-4 space-y-3">
+          {holdingsByValue.slice(0, 3).map((h) => {
+            const g = h.currentValue - h.invested
+            const gpct = h.invested > 0 ? (g / h.invested) * 100 : 0
+            const bucketNames = Object.keys(allocations[h.id] ?? {})
+              .map((gid) => goals.find((x) => x.id === gid)?.name)
+              .filter(Boolean)
+            return (
+              <li key={h.id} className="flex items-center justify-between gap-3">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {shortHoldingName(h.name)}
+                  </span>
+                  <span className="block truncate text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {bucketNames.length > 0 ? bucketNames.join(', ') : 'Unassigned'} · {classifyHolding(h) === 'equity' ? 'Equity' : classifyHolding(h) === 'debt' ? 'Liquid / Debt' : 'Gold'}
+                  </span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-sm font-bold" style={{ color: 'var(--text-primary)' }}>{inr(h.currentValue)}</span>
+                  <span className="block text-xs font-semibold" style={{ color: g >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                    {g >= 0 ? '+' : ''}
+                    {pct(gpct, 1)}
+                  </span>
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </Card>
+  )
+
+  const mobileGreeting = (
+    <div className="flex items-center justify-between gap-3 lg:hidden">
+      <div className="min-w-0">
+        <p className="truncate text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
+          {greeting()}, Tushar
+        </p>
+        <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+          {todayStr}
+          {lastNavTime ? ` · NAV updated ${lastNavTime}` : ' · NAV not refreshed yet'}
+        </p>
+      </div>
+      <span
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold"
+        style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+        aria-hidden
+      >
+        TS
+      </span>
+    </div>
+  )
+
+  const todayChip = (
+    <button
+      type="button"
+      onClick={dayChange != null ? onOpenDaySheet : onRefreshNav}
+      className="flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left shadow-sm lg:hidden"
+      style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+    >
+      <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+        {dayChange != null ? (
+          <>
+            Today{' '}
+            <span style={{ color: dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
+              {dayChange >= 0 ? '+' : '−'}
+              {inr(Math.abs(dayChange))}
+            </span>{' '}
+            · tap for fund-by-fund ▾
+          </>
+        ) : (
+          'Today’s change — tap to refresh NAV'
+        )}
+      </span>
+      <span aria-hidden className="shrink-0 text-lg font-bold" style={{ color: 'var(--primary)' }}>▾</span>
+    </button>
+  )
+
+  const inflationStrip = !isEmpty && (() => {
+    const allTxns = holdings.flatMap((h) => h.transactions ?? [])
+    if (allTxns.length === 0) return null
+    const today = localDateString()
+    const rXirr = realXirr(allTxns, current, today)
+    const rGain = realGain(allTxns, current, today)
+    return (
+      <div
+        className="rounded-2xl border px-4 py-3 text-xs"
+        style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+            <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Inflation-adjusted (Real):</span>
+            <span>
+              Real gain:{' '}
+              <strong style={{ color: rGain >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                {rGain >= 0 ? '+' : '−'}
+                {inr(Math.abs(rGain))}
+              </strong>
+            </span>
+            <span>
+              Real XIRR:{' '}
+              <strong style={{ color: rXirr != null && rXirr >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                {rXirr != null ? pct(rXirr * 100, 2) : '—'}
+              </strong>
+            </span>
+          </div>
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            CPI source: {CPI_META.source} (as of {CPI_META.asOf})
+          </span>
+        </div>
+      </div>
+    )
+  })()
 
   return (
     <div className="space-y-6">
       {isEmpty && (
-        <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-sm sm:p-8">
-          <div className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full text-2xl" style={{ background: 'var(--accent-soft)', color: 'var(--primary)' }} aria-hidden>
+        <div
+          className="rounded-3xl border p-6 text-center shadow-sm sm:p-8"
+          style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+        >
+          <div
+            className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full text-2xl"
+            style={{ background: 'var(--accent-soft)', color: 'var(--primary)' }}
+            aria-hidden
+          >
             ↑
           </div>
-          <p className="text-lg font-bold text-slate-900">Start your tracker</p>
-          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed text-slate-500">
+          <p className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Start your tracker</p>
+          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
             Upload your Detailed CAS or add a fund to start — nothing is pre-filled. Your holdings,
             goals and returns will appear here once you add them.
           </p>
           <div className="mt-4">
-            <button onClick={onImportCas} className="w-full rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white sm:w-auto">
+            <button
+              onClick={onImportCas}
+              className="w-full rounded-lg px-4 py-2 text-sm font-semibold sm:w-auto"
+              style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+            >
               Import CAS
             </button>
             <p className="mt-3 text-sm" style={{ color: 'var(--text-secondary)' }}>
@@ -227,163 +1138,65 @@ export default function Dashboard({
         </div>
       )}
 
-      {/* Desktop two-column: left = KPIs + charts, right = goals/SIPs/feed/engagement. Mobile stays single column. */}
-      <div className="grid gap-6 lg:grid-cols-5">
-        <div className="min-w-0 space-y-6 lg:col-span-3">
-          <div className="grid grid-cols-2 gap-2.5 sm:gap-4">
-            <StatCard label="Invested" value={inr(invested)} />
-            <StatCard label="Current value" value={inr(current)} />
-            <StatCard
-              label="Gain / loss"
-              value={isEmpty ? '—' : `${gain >= 0 ? '+' : ''}${inr(gain)}`}
-              accent={isEmpty ? 'neutral' : gain >= 0 ? 'green' : 'red'}
-            />
-            <StatCard
-              label="XIRR"
-              value={isEmpty ? '—' : liveXirr != null ? pct(liveXirr * 100, 2) : snapshotXirr > 0 ? `${pct(snapshotXirr, 2)}*` : '—'}
-              accent={
-                // A positive XIRR is a gain — green. (Was indigo, which renders as
-                // brand red, so +20.77% looked like a loss.)
-                isEmpty
-                  ? 'neutral'
-                  : (liveXirr != null ? liveXirr * 100 : snapshotXirr) > 0
-                    ? 'green'
-                    : (liveXirr != null ? liveXirr * 100 : snapshotXirr) < 0
-                      ? 'red'
-                      : 'neutral'
-              }
-            />
-          </div>
+      {/* Mobile greeting + today chip (desktop has the header instead). */}
+      {mobileGreeting}
+      {todayChip}
 
-          <div className="flex flex-wrap gap-x-6">
-            <Explain label="What is XIRR?">
-              XIRR is your real yearly return — it looks at WHEN you put money in and took it out, not just
-              how much. If you invested early and the fund grew, your XIRR is higher than a simple gain %.
-              It needs your CAS transactions to calculate.
-            </Explain>
-            <Explain label="What is NAV?">
-              NAV is the price of one unit of a fund, set once a day (by ~11pm). Your holding&rsquo;s value is
-              your units × today&rsquo;s NAV. That&rsquo;s why values move once a day, not all day.
-            </Explain>
-          </div>
+      {/* Streak banner — both platforms. */}
+      {streakBanner}
 
-          {!isEmpty && (() => {
-            const allTxns = holdings.flatMap((h) => h.transactions ?? [])
-            if (allTxns.length === 0) return null
-            const today = localDateString()
-            const rXirr = realXirr(allTxns, current, today)
-            const rGain = realGain(allTxns, current, today)
-            return (
-              <div className="rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                    <span className="font-semibold text-slate-700">Inflation-adjusted (Real):</span>
-                    <span>
-                      Real gain:{' '}
-                      <strong className={rGain >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                        {rGain >= 0 ? '+' : ''}{inr(rGain)}
-                      </strong>
-                    </span>
-                    <span>
-                      Real XIRR:{' '}
-                      <strong className={rXirr != null && rXirr >= 0 ? 'text-emerald-600' : 'text-rose-600'}>
-                        {rXirr != null ? pct(rXirr * 100, 2) : '—'}
-                      </strong>
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-500">
-                    CPI source: {CPI_META.source} (as of {CPI_META.asOf})
-                  </span>
-                </div>
-              </div>
-            )
-          })()}
+      {/* KPI row — 2×2 on mobile, 4 across on desktop. */}
+      {kpiGrid}
 
-          {/* Charts — value over time, allocation donut, daily change (goal rings moved to the Goals tab) */}
-          <PortfolioCharts holdings={holdings} goals={goals} allocations={allocations} />
+      {/* Goal chips — "All goals" first; switches the whole dashboard. */}
+      {goals.length > 0 && chipsRow}
+
+      {/* Mobile-only cards (the draft's mobile Home order). */}
+      <div className="space-y-6 lg:hidden">
+        {goalsMobileCard}
+        {fundsMobileCard}
+        {feedCard}
+        {chartCard}
+        {holdingsCard}
+        {sipsCard}
+        {donutCard}
+        {ringsCard}
+        {insightCard}
+      </div>
+
+      {/* Desktop two columns: chart + holdings + SIPs | donut + rings + feed + insight. */}
+      <div className="hidden gap-6 lg:grid lg:grid-cols-2">
+        <div className="min-w-0 space-y-6">
+          {chartCard}
+          {holdingsCard}
+          {sipsCard}
         </div>
-
-        <div className="min-w-0 space-y-6 lg:col-span-2">
-          {/* Selected-goal amount card — the only place this number lives */}
-          {goals.length > 0 && (
-            <SelectedGoalCard goals={goals} holdings={holdings} allocations={allocations} selectedGoalId={selectedGoalId} />
-          )}
-
-          <NavLinkRow
-            title="Goals"
-            summary={
-              goalTotals.count === 0
-                ? 'No goals yet — create one to track progress'
-                : `${goalTotals.count} goal${goalTotals.count === 1 ? '' : 's'} · ${inrShort(goalTotals.current)} of ${inrShort(goalTotals.target)}`
-            }
-            onGo={onGoGoals}
-            ariaLabel="Go to Goals tab"
-          />
-          <NavLinkRow
-            title="Funds"
-            summary={
-              holdings.length === 0
-                ? 'No funds yet — import a CAS or add a fund'
-                : `${holdings.length} fund${holdings.length === 1 ? '' : 's'} · worth ${inr(current)}`
-            }
-            onGo={onGoFunds}
-            ariaLabel="Go to Funds tab"
-          />
-
-          {/* Active & Upcoming SIPs (Phase 5) */}
-          {!isEmpty && (() => {
-            const detectedSips = extractSipsFromHoldings(holdings)
-            if (detectedSips.length === 0) return null
-            const totalSip = totalMonthlySip(detectedSips)
-            const upcoming = upcomingSipsNext30Days(detectedSips)
-            return (
-              <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="text-base font-semibold text-slate-900">Active &amp; Upcoming SIPs (Next 30 Days)</h3>
-                    <p className="text-xs text-slate-500">
-                      Detected from your CAS systematic rows · Total monthly SIP commitment:{' '}
-                      <strong className="text-slate-900">{inr(totalSip)}/mo</strong>
-                    </p>
-                  </div>
-                </div>
-                {upcoming.length > 0 && (
-                  <ul className="mt-3 divide-y divide-slate-100 text-sm">
-                    {upcoming.map((u) => (
-                      <li key={u.sip.id} className="flex items-center justify-between gap-2 py-2">
-                        <span className="min-w-0 truncate text-slate-700">{u.sip.name}</span>
-                        <span className="shrink-0 text-xs text-slate-500">
-                          {fmtDate(u.dueDate)} ({u.daysAway === 0 ? 'today' : `in ${u.daysAway}d`}) ·{' '}
-                          <strong className="text-slate-900">{inr(u.sip.amount)}</strong>
-                        </span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )
-          })()}
-
-          {/* "What's happening" — plain-language activity feed */}
-          <ActivityFeed
-            holdings={holdings}
-            goals={goals}
-            allocations={allocations}
-            goalEvents={goalEvents}
-            lastNavRefresh={lastNavRefresh}
-            navFailedFunds={navFailedFunds}
-            liveXirr={liveXirr}
-            onImportCas={onImportCas}
-            onRefreshNav={onRefreshNav}
-            refreshing={refreshing}
-          />
-
-          <EngagementCards holdings={holdings} goals={goals} allocations={allocations} checkIns={checkIns} allTimeHigh={allTimeHigh} />
+        <div className="min-w-0 space-y-6">
+          {donutCard}
+          {ringsCard}
+          {feedCard}
+          {insightCard}
         </div>
       </div>
 
+      {/* Plain-words explainers + inflation strip + the standing disclaimer. */}
+      <div className="flex flex-wrap gap-x-6">
+        <Explain label="What is XIRR?">
+          XIRR is your real yearly return — it looks at WHEN you put money in and took it out, not just
+          how much. If you invested early and the fund grew, your XIRR is higher than a simple gain %.
+          It needs your CAS transactions to calculate.
+        </Explain>
+        <Explain label="What is NAV?">
+          NAV is the price of one unit of a fund, set once a day (by ~11pm). Your holding&rsquo;s value is
+          your units × today&rsquo;s NAV. That&rsquo;s why values move once a day, not all day.
+        </Explain>
+      </div>
+      {inflationStrip}
       {!isEmpty && (
-        <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-800">
+        <p
+          className="rounded-xl border px-4 py-3 text-xs leading-relaxed"
+          style={{ borderColor: 'var(--warning)', background: 'color-mix(in srgb, var(--warning) 8%, transparent)', color: 'var(--text-secondary)' }}
+        >
           Upload a Detailed CAS (Import tab) to get real units and transactions — then the NAV refresh
           revalues each holding every day and the XIRR becomes live. This is a tracking tool, not
           investment advice. Past returns do not guarantee future returns.
