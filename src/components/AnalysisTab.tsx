@@ -68,6 +68,9 @@ export default function AnalysisTab({
   } | null>(null)
   const [bucketSearch, setBucketSearch] = useState('')
   const [bucketFilter, setBucketFilter] = useState<'all' | 'selected'>('all')
+  const [bucketListSearch, setBucketListSearch] = useState('')
+  const [bucketListFilter, setBucketListFilter] = useState<'all' | 'linked' | 'unlinked'>('all')
+  const [bucketListSort, setBucketListSort] = useState<'value' | 'name'>('value')
   const [deleteBucketId, setDeleteBucketId] = useState<string | null>(null)
 
   useEffect(() => {
@@ -364,13 +367,72 @@ export default function AnalysisTab({
               + New bucket
             </button>
           </div>
-          {buckets.length === 0 && (
+          {buckets.length === 0 ? (
             <p className="mt-1 text-xs text-slate-500">
               No custom buckets yet — create one to split funds across goals. A goal can have many buckets.
             </p>
+          ) : (
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {([
+                  ['all', 'All'],
+                  ['linked', 'Linked to goal'],
+                  ['unlinked', 'Unlinked'],
+                ] as const).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setBucketListFilter(k)}
+                    className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                    style={
+                      bucketListFilter === k
+                        ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                        : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                    }
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                <input
+                  type="search"
+                  value={bucketListSearch}
+                  onChange={(e) => setBucketListSearch(e.target.value)}
+                  placeholder="Search buckets, goals, funds…"
+                  className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
+                />
+                <select
+                  value={bucketListSort}
+                  onChange={(e) => setBucketListSort(e.target.value as typeof bucketListSort)}
+                  aria-label="Sort buckets"
+                  className="rounded-full border px-2.5 py-1 text-xs font-medium"
+                >
+                  <option value="value">Value: High → Low</option>
+                  <option value="name">Name: A → Z</option>
+                </select>
+              </div>
+            </div>
           )}
-          <div className="mt-2 grid gap-3 sm:grid-cols-2">
-            {buckets.map((b) => {
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            {buckets
+              .filter((b) => {
+                if (bucketListFilter === 'linked' && !b.goalId) return false
+                if (bucketListFilter === 'unlinked' && b.goalId) return false
+                const q = bucketListSearch.trim().toLowerCase()
+                if (!q) return true
+                const goalName = goals.find((g) => g.id === b.goalId)?.name.toLowerCase() ?? ''
+                const memberNames = (b.members ?? [])
+                  .map((m) => holdings.find((h) => h.id === m.holdingId)?.name.toLowerCase() ?? '')
+                  .join(' ')
+                return b.name.toLowerCase().includes(q) || goalName.includes(q) || memberNames.includes(q)
+              })
+              .sort((a, b) =>
+                bucketListSort === 'name'
+                  ? a.name.localeCompare(b.name)
+                  : bucketValue(b, holdings).current - bucketValue(a, holdings).current,
+              )
+              .map((b) => {
               const v = bucketValue(b, holdings)
               const goal = goals.find((g) => g.id === b.goalId)
               const target = b.targetAmount ?? goal?.targetAmount

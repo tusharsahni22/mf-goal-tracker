@@ -5,7 +5,7 @@
  * The header chip only ever shows a COMPLETE total; when any priceable fund
  * is missing history the sheet says so plainly and withholds the total.
  */
-import { useEffect } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { HeaderDayChange, signedInr, signedPct } from '../lib/dayChange'
 import { brokerDisplayName } from '../lib/broker'
 import { fmtDate, inr, inrPrecise, pct } from '../lib/format'
@@ -36,6 +36,29 @@ export default function DayChangeSheet({
   onImportCas: () => void
   onSelectHolding?: (holdingId: string) => void
 }) {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState<'all' | 'gainers' | 'losers'>('all')
+  const [sortBy, setSortBy] = useState<'amount' | 'pct' | 'name'>('amount')
+
+  const filteredFunds = useMemo(() => {
+    if (!dayChange) return []
+    const q = search.trim().toLowerCase()
+    const list = dayChange.funds.filter((f) => {
+      if (filter === 'gainers' && f.change <= 0) return false
+      if (filter === 'losers' && f.change >= 0) return false
+      if (!q) return true
+      return (
+        f.holding.name.toLowerCase().includes(q) ||
+        (f.holding.folio ?? '').toLowerCase().includes(q)
+      )
+    })
+    return [...list].sort((a, b) => {
+      if (sortBy === 'name') return a.holding.name.localeCompare(b.holding.name)
+      if (sortBy === 'pct') return Math.abs(b.changePct) - Math.abs(a.changePct)
+      return Math.abs(b.change) - Math.abs(a.change)
+    })
+  }, [dayChange, search, filter, sortBy])
+
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
@@ -138,8 +161,53 @@ export default function DayChangeSheet({
               </div>
             )}
 
+            {dayChange.funds.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1">
+                  {([
+                    ['all', 'All'],
+                    ['gainers', '▲ Gainers'],
+                    ['losers', '▼ Losers'],
+                  ] as const).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      onClick={() => setFilter(k)}
+                      className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
+                      style={
+                        filter === k
+                          ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                          : { borderColor: 'var(--border)', color: 'var(--muted)' }
+                      }
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex w-full items-center gap-1.5 sm:w-auto">
+                  <input
+                    type="search"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search fund or folio…"
+                    className="min-w-0 flex-1 rounded-full border px-2.5 py-1 text-[11px] sm:w-36 sm:flex-none"
+                  />
+                  <select
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                    aria-label="Sort funds"
+                    className="rounded-full border px-2 py-1 text-[11px] font-medium"
+                  >
+                    <option value="amount">₹ Move ↓</option>
+                    <option value="pct">% Move ↓</option>
+                    <option value="name">A → Z</option>
+                  </select>
+                </div>
+              </div>
+            )}
+
             <ul className="mt-3 space-y-2">
-              {dayChange.funds.map((f) => {
+              {filteredFunds.map((f) => {
                 const fd = direction(f.change)
                 const broker = brokerDisplayName(f.holding.broker)
                 return (

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Allocations, AssetType, Bucket, Goal, Holding } from '../lib/types'
+import { classifyHolding } from '../lib/analysis'
 import { fmtDate, inr, localDateString, uid } from '../lib/format'
 import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
@@ -111,6 +112,41 @@ export default function HoldingsTab({
       return false
     }
   })
+  const [listSearch, setListSearch] = useState('')
+  const [listType, setListType] = useState<'all' | 'equity' | 'debt' | 'gold'>('all')
+  const [listLink, setListLink] = useState<'all' | 'linked' | 'unassigned'>('all')
+  const [listSort, setListSort] = useState<'current' | 'gain' | 'gainPct' | 'invested' | 'name'>('current')
+
+  const filteredSortedHoldings = useMemo(() => {
+    const q = listSearch.trim().toLowerCase()
+    const list = holdings.filter((h) => {
+      if (listType !== 'all' && classifyHolding(h) !== listType) return false
+      if (listLink !== 'all') {
+        const linkedPct = Object.values(allocations[h.id] ?? {}).reduce((s, v) => s + v, 0)
+        if (listLink === 'linked' && linkedPct <= 0) return false
+        if (listLink === 'unassigned' && linkedPct >= 100) return false
+      }
+      if (!q) return true
+      const broker = (brokerDisplayName(h.broker) ?? '').toLowerCase()
+      return (
+        h.name.toLowerCase().includes(q) ||
+        (h.folio ?? '').toLowerCase().includes(q) ||
+        broker.includes(q) ||
+        String(h.schemeCode ?? '').includes(q)
+      )
+    })
+    return [...list].sort((a, b) => {
+      if (listSort === 'name') return a.name.localeCompare(b.name)
+      if (listSort === 'invested') return b.invested - a.invested
+      if (listSort === 'gain') return (b.currentValue - b.invested) - (a.currentValue - a.invested)
+      if (listSort === 'gainPct') {
+        const pa = a.invested > 0 ? (a.currentValue - a.invested) / a.invested : 0
+        const pb = b.invested > 0 ? (b.currentValue - b.invested) / b.invested : 0
+        return pb - pa
+      }
+      return b.currentValue - a.currentValue
+    })
+  }, [holdings, allocations, listSearch, listType, listLink, listSort])
 
   // "Add a fund" from the Dashboard opens this form straight away.
   useEffect(() => {
@@ -583,8 +619,85 @@ export default function HoldingsTab({
         </div>
       )}
 
+      {holdings.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              ['all', 'All'],
+              ['equity', 'Equity'],
+              ['debt', 'Debt'],
+              ['gold', 'Gold'],
+            ] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setListType(k)}
+                className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                style={
+                  listType === k
+                    ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                    : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                }
+              >
+                {label}
+              </button>
+            ))}
+            <span className="mx-1 hidden h-4 w-px bg-slate-200 sm:inline-block" aria-hidden />
+            {([
+              ['all', 'All links'],
+              ['linked', 'Linked'],
+              ['unassigned', 'Unassigned'],
+            ] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setListLink(k)}
+                className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                style={
+                  listLink === k
+                    ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
+                    : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <input
+              type="search"
+              value={listSearch}
+              onChange={(e) => setListSearch(e.target.value)}
+              placeholder="Search fund, folio, broker…"
+              className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
+            />
+            <select
+              value={listSort}
+              onChange={(e) => setListSort(e.target.value as typeof listSort)}
+              aria-label="Sort holdings"
+              className="rounded-full border px-2.5 py-1 text-xs font-medium"
+            >
+              <option value="current">Value: High → Low</option>
+              <option value="gain">Gain ₹: High → Low</option>
+              <option value="gainPct">Gain %: High → Low</option>
+              <option value="invested">Invested: High → Low</option>
+              <option value="name">Name: A → Z</option>
+            </select>
+            <span className="text-[11px] text-slate-500">
+              {filteredSortedHoldings.length}/{holdings.length}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {holdings.length > 0 && filteredSortedHoldings.length === 0 && (
+        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+          No holdings match your search or filter.
+        </p>
+      )}
+
       <div className="space-y-4">
-        {holdings.map((h) => {
+        {filteredSortedHoldings.map((h) => {
           const isLinking = linkingId === h.id
           const pending = h.valuePending === true
           return (
@@ -761,7 +874,7 @@ export default function HoldingsTab({
               {expandedChart === h.id && <HoldingChart holding={h} />}
 
               {expandedOrders === h.id && (() => {
-                const txns = [...(h.transactions ?? [])].sort((a, b) => a.date.localeCompare(b.date))
+                const txns = [...(h.transactions ?? [])].sort((a, b) => b.date.localeCompare(a.date))
                 const monthlyMap = new Map<string, { orders: number; added: number }>()
                 for (const t of txns) {
                   const ym = t.date.slice(0, 7)
@@ -781,6 +894,7 @@ export default function HoldingsTab({
                     })
                     return { ym, label, orders: info.orders, added: info.added, cumulative: running }
                   })
+                  .reverse()
 
                 const addOrderToHolding = () => {
                   const rawAmt = parseFloat(newOrder.amount)
@@ -855,7 +969,7 @@ export default function HoldingsTab({
                   <div className="mt-3 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                        Monthly Investment Breakdown &amp; All Orders (Start → End)
+                        Monthly Investment Breakdown &amp; All Orders (Latest → Oldest)
                       </p>
                       <span className="text-xs text-slate-600">
                         Total Invested: <strong className="text-slate-900">{inr(h.invested)}</strong> · Current:{' '}

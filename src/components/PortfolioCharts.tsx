@@ -137,6 +137,7 @@ export default function PortfolioCharts({
   const [range, setRange] = useState<Range>('1Y')
   const [donutMode, setDonutMode] = useState<'fund' | 'goal' | 'category'>('fund')
   const [combineFunds, setCombineFunds] = useState(true)
+  const [donutSort, setDonutSort] = useState<'value' | 'name'>('value')
   const hasDuplicates = useMemo(() => countDuplicateGroups(holdings) > 0, [holdings])
 
   const valueSeries = useMemo(() => portfolioValueSeries(holdings, hist), [holdings, hist])
@@ -153,25 +154,29 @@ export default function PortfolioCharts({
   const totalCurrent = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
 
   const donutSegments = useMemo(() => {
+    let segs: { label: string; value: number; color: string }[]
     if (donutMode === 'fund') {
       const list = combineFunds ? combineSameHoldings(holdings, allocations, goals).holdings : holdings
-      return list
+      segs = list
         .filter((h) => !h.valuePending && h.currentValue > 0)
         .map((h, i) => ({ label: shortHoldingName(h.name), value: h.currentValue, color: CHART_COLORS[i % CHART_COLORS.length] }))
-    }
-    if (donutMode === 'goal') {
-      return goalStats
+    } else if (donutMode === 'goal') {
+      segs = goalStats
         .filter((s) => s.current > 0)
         .map((s, i) => ({ label: s.goal.name, value: s.current, color: CHART_COLORS[i % CHART_COLORS.length] }))
+    } else {
+      const sums: Record<string, number> = { equity: 0, debt: 0, gold: 0 }
+      for (const h of holdings) if (!h.valuePending) sums[classifyHolding(h)] += h.currentValue
+      const labels: Record<string, string> = { equity: 'Equity', debt: 'Debt / Liquid', gold: 'Gold' }
+      const colors: Record<string, string> = { equity: '#3b82f6', debt: '#22c55e', gold: '#f59e0b' }
+      segs = Object.entries(sums)
+        .filter(([, v]) => v > 0)
+        .map(([k, v]) => ({ label: labels[k], value: v, color: colors[k] }))
     }
-    const sums: Record<string, number> = { equity: 0, debt: 0, gold: 0 }
-    for (const h of holdings) if (!h.valuePending) sums[classifyHolding(h)] += h.currentValue
-    const labels: Record<string, string> = { equity: 'Equity', debt: 'Debt / Liquid', gold: 'Gold' }
-    const colors: Record<string, string> = { equity: '#3b82f6', debt: '#22c55e', gold: '#f59e0b' }
-    return Object.entries(sums)
-      .filter(([, v]) => v > 0)
-      .map(([k, v]) => ({ label: labels[k], value: v, color: colors[k] }))
-  }, [donutMode, holdings, goalStats, combineFunds, allocations, goals])
+    return [...segs].sort((a, b) =>
+      donutSort === 'value' ? b.value - a.value : a.label.localeCompare(b.label),
+    )
+  }, [donutMode, holdings, goalStats, combineFunds, allocations, goals, donutSort])
 
   const dayChanges = useMemo(() => dailyChangeSeries(holdings, hist, 30), [holdings, hist])
 
@@ -277,21 +282,32 @@ export default function PortfolioCharts({
                   </button>
                 ))}
               </div>
-              {donutMode === 'fund' && hasDuplicates && (
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setCombineFunds((v) => !v)}
-                  aria-pressed={combineFunds}
+                  onClick={() => setDonutSort((s) => (s === 'value' ? 'name' : 'value'))}
                   className="rounded-full border px-3 py-1.5 text-xs font-semibold"
-                  style={
-                    combineFunds
-                      ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
-                      : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
-                  }
+                  style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }}
+                  title="Toggle sort order"
                 >
-                  {combineFunds ? '✓ Combined (Demat + Non-Demat)' : 'Combine same fund'}
+                  Sort: {donutSort === 'value' ? 'Value ↓' : 'Name A–Z'}
                 </button>
-              )}
+                {donutMode === 'fund' && hasDuplicates && (
+                  <button
+                    type="button"
+                    onClick={() => setCombineFunds((v) => !v)}
+                    aria-pressed={combineFunds}
+                    className="rounded-full border px-3 py-1.5 text-xs font-semibold"
+                    style={
+                      combineFunds
+                        ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
+                        : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                    }
+                  >
+                    {combineFunds ? '✓ Combined (Demat + Non-Demat)' : 'Combine same fund'}
+                  </button>
+                )}
+              </div>
             </div>
             {donutSegments.length === 0 ? (
               <ChartEmpty>Nothing allocated yet — link your funds to goals from the Holdings tab.</ChartEmpty>

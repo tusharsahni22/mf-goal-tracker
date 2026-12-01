@@ -3,7 +3,7 @@ import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
 import { extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
-import { finishDateISO, monthsToReach } from '../lib/analysis'
+import { classifyHolding, finishDateISO, monthsToReach } from '../lib/analysis'
 import ActivityFeed from './ActivityFeed'
 import Explain from './Explain'
 import PortfolioCharts, { EngagementCards } from './PortfolioCharts'
@@ -143,11 +143,47 @@ export default function Dashboard({
   mobileIntro?: ReactNode
 }) {
   const [combineHoldingsTable, setCombineHoldingsTable] = useState(true)
+  const [holdingSearch, setHoldingSearch] = useState('')
+  const [holdingType, setHoldingType] = useState<'all' | 'equity' | 'debt' | 'gold'>('all')
+  const [holdingSort, setHoldingSort] = useState<'current' | 'gain' | 'gainPct' | 'invested' | 'units' | 'name'>('current')
+  const [holdingSortDir, setHoldingSortDir] = useState<'desc' | 'asc'>('desc')
   const hasDupes = useMemo(() => countDuplicateGroups(holdings) > 0, [holdings])
   const displayedHoldings = useMemo(
     () => (combineHoldingsTable ? combineSameHoldings(holdings, allocations, goals).holdings : holdings),
     [combineHoldingsTable, holdings, allocations, goals],
   )
+  const filteredSortedHoldings = useMemo(() => {
+    const q = holdingSearch.trim().toLowerCase()
+    const list = displayedHoldings.filter((h) => {
+      if (holdingType !== 'all' && classifyHolding(h) !== holdingType) return false
+      if (!q) return true
+      return (
+        h.name.toLowerCase().includes(q) ||
+        (h.folio ?? '').toLowerCase().includes(q) ||
+        String(h.schemeCode ?? '').includes(q)
+      )
+    })
+    const dir = holdingSortDir === 'asc' ? 1 : -1
+    return [...list].sort((a, b) => {
+      if (holdingSort === 'name') return a.name.localeCompare(b.name) * dir
+      if (holdingSort === 'units') return ((a.units ?? 0) - (b.units ?? 0)) * dir
+      if (holdingSort === 'invested') return (a.invested - b.invested) * dir
+      if (holdingSort === 'gain') return ((a.currentValue - a.invested) - (b.currentValue - b.invested)) * dir
+      if (holdingSort === 'gainPct') {
+        const pa = a.invested > 0 ? (a.currentValue - a.invested) / a.invested : 0
+        const pb = b.invested > 0 ? (b.currentValue - b.invested) / b.invested : 0
+        return (pa - pb) * dir
+      }
+      return (a.currentValue - b.currentValue) * dir
+    })
+  }, [displayedHoldings, holdingSearch, holdingType, holdingSort, holdingSortDir])
+  const toggleSort = (col: typeof holdingSort) => {
+    if (holdingSort === col) setHoldingSortDir((d) => (d === 'desc' ? 'asc' : 'desc'))
+    else {
+      setHoldingSort(col)
+      setHoldingSortDir(col === 'name' ? 'asc' : 'desc')
+    }
+  }
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
   const pendingInvested = holdings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
   const knownInvested = invested - pendingInvested
@@ -375,9 +411,66 @@ export default function Dashboard({
         <p className="mt-1 text-xs text-slate-500">
           {withUnits} of {holdings.length} have units — NAV refresh can only revalue holdings with units.
         </p>
+        {/* Search, filter & sort */}
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {([
+              ['all', 'All'],
+              ['equity', 'Equity'],
+              ['debt', 'Debt'],
+              ['gold', 'Gold'],
+            ] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setHoldingType(k)}
+                className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                style={
+                  holdingType === k
+                    ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                    : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <input
+              type="search"
+              value={holdingSearch}
+              onChange={(e) => setHoldingSearch(e.target.value)}
+              placeholder="Search fund, folio, AMFI…"
+              className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
+            />
+            <select
+              value={`${holdingSort}:${holdingSortDir}`}
+              onChange={(e) => {
+                const [s, d] = e.target.value.split(':') as [typeof holdingSort, 'desc' | 'asc']
+                setHoldingSort(s)
+                setHoldingSortDir(d)
+              }}
+              aria-label="Sort holdings"
+              className="rounded-full border px-2.5 py-1 text-xs font-medium"
+            >
+              <option value="current:desc">Value: High → Low</option>
+              <option value="current:asc">Value: Low → High</option>
+              <option value="gain:desc">Gain ₹: High → Low</option>
+              <option value="gainPct:desc">Gain %: High → Low</option>
+              <option value="invested:desc">Invested: High → Low</option>
+              <option value="name:asc">Name: A → Z</option>
+            </select>
+          </div>
+        </div>
+        {filteredSortedHoldings.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-slate-200 px-4 py-6 text-center text-xs text-slate-500">
+            No holdings match your search or filter.
+          </p>
+        ) : (
+        <>
         {/* Mobile: stacked cards (no horizontal scroll) */}
         <div className="mt-4 space-y-2 md:hidden">
-          {displayedHoldings.map((h) => {
+          {filteredSortedHoldings.map((h) => {
             const g = h.currentValue - h.invested
             return (
               <div key={h.id} className="rounded-xl border border-slate-200 p-3">
@@ -401,17 +494,37 @@ export default function Dashboard({
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500">
-                <th className="py-2 pr-3 font-semibold">Fund</th>
+                <th className="py-2 pr-3 font-semibold">
+                  <button type="button" onClick={() => toggleSort('name')} className="hover:text-slate-900">
+                    Fund {holdingSort === 'name' ? (holdingSortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
+                </th>
                 <th className="py-2 pr-3 font-semibold">Folio No.</th>
-                <th className="py-2 pr-3 font-semibold">Units</th>
-                <th className="py-2 pr-3 font-semibold">Invested</th>
-                <th className="py-2 pr-3 font-semibold">Current</th>
-                <th className="py-2 pr-3 font-semibold">Gain</th>
+                <th className="py-2 pr-3 font-semibold">
+                  <button type="button" onClick={() => toggleSort('units')} className="hover:text-slate-900">
+                    Units {holdingSort === 'units' ? (holdingSortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
+                </th>
+                <th className="py-2 pr-3 font-semibold">
+                  <button type="button" onClick={() => toggleSort('invested')} className="hover:text-slate-900">
+                    Invested {holdingSort === 'invested' ? (holdingSortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
+                </th>
+                <th className="py-2 pr-3 font-semibold">
+                  <button type="button" onClick={() => toggleSort('current')} className="hover:text-slate-900">
+                    Current {holdingSort === 'current' ? (holdingSortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
+                </th>
+                <th className="py-2 pr-3 font-semibold">
+                  <button type="button" onClick={() => toggleSort('gain')} className="hover:text-slate-900">
+                    Gain {holdingSort === 'gain' ? (holdingSortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
+                </th>
                 <th className="py-2 font-semibold">Latest NAV</th>
               </tr>
             </thead>
             <tbody>
-              {displayedHoldings.map((h) => {
+              {filteredSortedHoldings.map((h) => {
                 const g = h.currentValue - h.invested
                 return (
                   <tr key={h.id} className="border-b border-slate-100 last:border-0">
@@ -449,6 +562,8 @@ export default function Dashboard({
             </tbody>
           </table>
         </div>
+        </>
+        )}
       </div>
       )}
 

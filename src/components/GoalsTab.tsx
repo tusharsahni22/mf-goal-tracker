@@ -157,7 +157,27 @@ export default function GoalsTab({
   const [editError, setEditError] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [showMcSettings, setShowMcSettings] = useState(false)
+  const [goalSearch, setGoalSearch] = useState('')
+  const [goalStatus, setGoalStatus] = useState<'all' | 'in_progress' | 'reached' | 'unfunded'>('all')
+  const [goalSort, setGoalSort] = useState<'date' | 'progress' | 'current' | 'target' | 'name'>('date')
   const stats = computeGoalStats(goals, holdings, allocations)
+  const filteredSortedStats = useMemo(() => {
+    const q = goalSearch.trim().toLowerCase()
+    const list = stats.filter((s) => {
+      if (goalStatus === 'reached' && s.gap > 0) return false
+      if (goalStatus === 'in_progress' && (s.gap <= 0 || s.current <= 0)) return false
+      if (goalStatus === 'unfunded' && s.current > 0) return false
+      if (!q) return true
+      return s.goal.name.toLowerCase().includes(q)
+    })
+    return [...list].sort((a, b) => {
+      if (goalSort === 'name') return a.goal.name.localeCompare(b.goal.name)
+      if (goalSort === 'progress') return b.progressPct - a.progressPct
+      if (goalSort === 'current') return b.current - a.current
+      if (goalSort === 'target') return b.goal.targetAmount - a.goal.targetAmount
+      return a.goal.targetDate.localeCompare(b.goal.targetDate)
+    })
+  }, [stats, goalSearch, goalStatus, goalSort])
 
   const startEdit = (g: Goal) => {
     setEditingId(g.id)
@@ -347,8 +367,59 @@ export default function GoalsTab({
         </div>
       )}
 
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {([
+            ['all', 'All'],
+            ['in_progress', 'In progress'],
+            ['reached', 'Reached'],
+            ['unfunded', 'Unfunded'],
+          ] as const).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setGoalStatus(k)}
+              className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+              style={
+                goalStatus === k
+                  ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: '#fff' }
+                  : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          <input
+            type="search"
+            value={goalSearch}
+            onChange={(e) => setGoalSearch(e.target.value)}
+            placeholder="Search goals…"
+            className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-48 sm:flex-none"
+          />
+          <select
+            value={goalSort}
+            onChange={(e) => setGoalSort(e.target.value as typeof goalSort)}
+            aria-label="Sort goals"
+            className="rounded-full border px-2.5 py-1 text-xs font-medium"
+          >
+            <option value="date">Target date (soonest)</option>
+            <option value="progress">Progress % ↓</option>
+            <option value="current">Current value ↓</option>
+            <option value="target">Target amount ↓</option>
+            <option value="name">Name: A → Z</option>
+          </select>
+        </div>
+      </div>
+
+      {filteredSortedStats.length === 0 ? (
+        <p className="rounded-2xl border border-slate-200 bg-white px-4 py-8 text-center text-sm text-slate-500">
+          No goals match your search or filter.
+        </p>
+      ) : (
       <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-3">
-        {stats.map((s) => {
+        {filteredSortedStats.map((s) => {
           const g = s.goal
           const isEditing = editingId === g.id && draft
           // 1-day change for this goal, from the holdings allocated to it.
@@ -556,6 +627,7 @@ export default function GoalsTab({
           )
         })}
       </div>
+      )}
       <p className="text-xs leading-relaxed text-slate-500">
         * SIP needed assumes a 10% p.a. return and equal monthly SIPs — illustrative only, not a guarantee.
         Projections use 8% / 11% / 14% p.a. on the current value plus the planned SIP; they are not
