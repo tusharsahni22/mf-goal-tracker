@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { investedCostBasisOnDate, portfolioValueSeries } from '../charts'
+import { investedCostBasisOnDate, portfolioValueSeries, rollingReturns, twrSeries } from '../charts'
 import type { Holding } from '../types'
 
 describe('Portfolio Value & FIFO Invested Cost Basis on Sells', () => {
@@ -38,5 +38,34 @@ describe('Portfolio Value & FIFO Invested Cost Basis on Sells', () => {
     expect(series[0]).toEqual({ date: '2026-01-01', value: 100_000, invested: 100_000 })
     expect(series[1]).toEqual({ date: '2026-06-01', value: 75_000, invested: 50_000 })
     expect(series[2]).toEqual({ date: '2026-11-01', value: 0, invested: 0 })
+  })
+
+  it('twrSeries strips out large SIP deposits so rollingReturns reflects true NAV growth', () => {
+    const h: Holding = {
+      id: 'h2',
+      name: 'SIP Growth Fund',
+      schemeCode: 2002,
+      units: 1_010,
+      invested: 101_000,
+      currentValue: 111_100,
+      snapshotDate: '2026-01-01',
+      source: 'cas',
+      transactions: [
+        { date: '2025-01-01', amount: 1_000, units: 10, nav: 100 },
+        { date: '2025-06-01', amount: 100_000, units: 1_000, nav: 100 },
+      ],
+    }
+    const histories = {
+      2002: [
+        { date: '2025-01-01', nav: 100 },
+        { date: '2025-06-01', nav: 100 },
+        { date: '2026-01-02', nav: 110 },
+      ],
+    }
+    const twr = twrSeries([h], histories)
+    const rolling = rollingReturns(twr, 365)
+    // True NAV gain is +10% (100 -> 110), NOT +11,010% from the ₹1L SIP deposit
+    expect(rolling).toHaveLength(1)
+    expect(rolling[0].y).toBeCloseTo(10, 1)
   })
 })

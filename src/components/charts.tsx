@@ -46,6 +46,21 @@ export interface ChartSeries {
   area?: boolean
 }
 
+function pointAtX(points: { x: number; y: number }[], targetX: number): { x: number; y: number } | null {
+  if (points.length === 0) return null
+  let lo = 0
+  let hi = points.length - 1
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if (points[mid].x < targetX) lo = mid + 1
+    else hi = mid
+  }
+  if (lo > 0 && Math.abs(points[lo - 1].x - targetX) <= Math.abs(points[lo].x - targetX)) {
+    return points[lo - 1]
+  }
+  return points[lo]
+}
+
 export function LineChart({
   series,
   height = 220,
@@ -137,6 +152,7 @@ export function LineChart({
   }
 
   const selX = sel != null ? series[0].points[sel]?.x : null
+  const selPoints = selX != null ? series.map((s) => pointAtX(s.points, selX)) : []
   const valFmt = tooltipYFmt ?? yFmt
   const selLeftPx = selX != null ? X(selX) : null
   const tipOnLeft = selLeftPx != null && selLeftPx > w * 0.62
@@ -206,8 +222,8 @@ export function LineChart({
           {sel != null && selX != null && (
             <g>
               <line x1={X(selX)} x2={X(selX)} y1={padT} y2={height - padB} stroke="var(--text-muted)" strokeWidth="1" strokeDasharray="3 3" />
-              {series.map((s) => {
-                const p = s.points[sel]
+              {series.map((s, idx) => {
+                const p = selPoints[idx]
                 if (!p) return null
                 return <circle key={s.label} cx={X(p.x)} cy={Y(p.y)} r="4.5" fill={s.color} stroke="var(--bg-base)" strokeWidth="2" />
               })}
@@ -228,8 +244,8 @@ export function LineChart({
             <div className="mb-1 font-bold" style={{ color: 'var(--text-primary)' }}>
               {xFmt(selX)}
             </div>
-            {series.map((s) => {
-              const pt = s.points[sel]
+            {series.map((s, idx) => {
+              const pt = selPoints[idx]
               if (!pt) return null
               return (
                 <div key={s.label} className="flex items-center justify-between gap-3">
@@ -243,9 +259,9 @@ export function LineChart({
                 </div>
               )
             })}
-            {showDiff && series.length >= 2 && series[0].points[sel] && series[1].points[sel] && (() => {
-              const v = series[0].points[sel].y
-              const inv = series[1].points[sel].y
+            {showDiff && series.length >= 2 && selPoints[0] && selPoints[1] && (() => {
+              const v = selPoints[0].y
+              const inv = selPoints[1].y
               const diff = v - inv
               const pctDiff = inv > 0 ? (diff / inv) * 100 : 0
               return (
@@ -265,11 +281,11 @@ export function LineChart({
           <strong style={{ color: 'var(--text-primary)' }}>{xFmt(selX)}</strong>
           {' — '}
           {series
-            .map((s) => `${s.label}: ${valFmt(s.points[sel]?.y ?? 0)}`)
+            .map((s, idx) => `${s.label}: ${valFmt(selPoints[idx]?.y ?? 0)}`)
             .join(' · ')}
-          {showDiff && series.length >= 2 && series[0].points[sel] && series[1].points[sel] && (() => {
-            const v = series[0].points[sel].y
-            const inv = series[1].points[sel].y
+          {showDiff && series.length >= 2 && selPoints[0] && selPoints[1] && (() => {
+            const v = selPoints[0].y
+            const inv = selPoints[1].y
             const diff = v - inv
             const pctDiff = inv > 0 ? (diff / inv) * 100 : 0
             return (

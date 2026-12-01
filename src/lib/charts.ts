@@ -247,6 +247,71 @@ export function normalizeTo100(points: SeriesPoint[]): SeriesPoint[] {
   return points.map((p) => ({ x: p.x, y: (p.y / base) * 100 }))
 }
 
+/**
+ * Time-Weighted Return (TWR) index (base 100) from units held × daily NAV moves.
+ * Each day's return values the units held at the previous date at both the previous
+ * and current NAV, so SIP deposits, new fund additions, and redemptions are
+ * excluded by construction without cash-flow timing mismatches.
+ */
+export function twrSeries(
+  holdings: Holding[],
+  histories: Record<number, NavPoint[]>,
+): SeriesPoint[] {
+  const withUnits = holdings.filter(
+    (h) => h.schemeCode != null && ((h.units ?? 0) > 0 || (h.transactions ?? []).length > 0),
+  )
+  if (withUnits.length === 0) return []
+
+  const datesSet = new Set<string>()
+  for (const h of withUnits) {
+    for (const p of histories[h.schemeCode as number] ?? []) datesSet.add(p.date)
+  }
+  const dates = [...datesSet].sort()
+  if (dates.length === 0) return []
+
+  const out: SeriesPoint[] = []
+  let index = 100
+  let prevDate = ''
+
+  for (const date of dates) {
+    if (!prevDate) {
+      let hasValue = false
+      for (const h of withUnits) {
+        if (unitsOnDate(h, date) > 0 && navOnOrBefore(histories[h.schemeCode as number] ?? [], date) != null) {
+          hasValue = true
+          break
+        }
+      }
+      if (hasValue) {
+        out.push({ x: toMs(date), y: index })
+        prevDate = date
+      }
+      continue
+    }
+
+    let prevVal = 0
+    let currVal = 0
+    for (const h of withUnits) {
+      const heldPrev = unitsOnDate(h, prevDate)
+      if (heldPrev <= 0) continue
+      const hist = histories[h.schemeCode as number] ?? []
+      const navPrev = navOnOrBefore(hist, prevDate)
+      const navCurr = navOnOrBefore(hist, date)
+      if (navPrev != null && navPrev > 0 && navCurr != null && navCurr > 0) {
+        prevVal += heldPrev * navPrev
+        currVal += heldPrev * navCurr
+      }
+    }
+
+    if (prevVal > 0 && currVal > 0) {
+      index = index * (currVal / prevVal)
+    }
+    out.push({ x: toMs(date), y: index })
+    prevDate = date
+  }
+  return out
+}
+
 /** Rolling return (%) over a window, from a value series. */
 export function rollingReturns(points: SeriesPoint[], windowDays = 365): SeriesPoint[] {
   const out: SeriesPoint[] = []

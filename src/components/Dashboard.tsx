@@ -248,7 +248,37 @@ function dotColor(dot: FeedItem['dot']): string {
 type Range = '1M' | '6M' | '1Y' | 'All'
 const RANGE_DAYS: Record<Range, number> = { '1M': 30, '6M': 182, '1Y': 365, All: 36500 }
 
+export interface DashboardUser {
+  displayName?: string | null
+  email?: string | null
+  photoURL?: string | null
+}
+
+function getUserFirstName(user: DashboardUser | null | undefined): string {
+  const name = user?.displayName?.trim()
+  if (name) return name.split(/\s+/)[0]
+  const email = user?.email?.trim()
+  if (email) {
+    const local = email.split('@')[0]
+    if (local) return local
+  }
+  return ''
+}
+
+function getUserInitials(user: DashboardUser | null | undefined): string {
+  const name = user?.displayName?.trim()
+  if (name) {
+    const parts = name.split(/\s+/).filter(Boolean)
+    if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase()
+    return name.slice(0, 2).toUpperCase()
+  }
+  const email = user?.email?.trim()
+  if (email) return email.slice(0, 2).toUpperCase()
+  return 'GT'
+}
+
 export default function Dashboard({
+  user,
   holdings,
   goals,
   allocations,
@@ -270,6 +300,7 @@ export default function Dashboard({
   onSelectGoal,
   onOpenDaySheet,
 }: {
+  user?: DashboardUser | null
   holdings: Holding[]
   goals: Goal[]
   allocations: Allocations
@@ -1015,24 +1046,57 @@ export default function Dashboard({
     </Card>
   )
 
-  const mobileGreeting = (
-    <div className="flex items-center justify-between gap-3 lg:hidden">
+  const [avatarError, setAvatarError] = useState(false)
+  const firstName = getUserFirstName(user)
+  const userInitials = getUserInitials(user)
+
+  const greetingHeader = (
+    <div className="flex items-center justify-between gap-4">
       <div className="min-w-0">
-        <p className="truncate text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-          {greeting()}, Tushar
+        <p className="truncate text-lg font-bold tracking-tight sm:text-2xl" style={{ color: 'var(--text-primary)' }}>
+          {greeting()}{firstName ? `, ${firstName}` : ''}
         </p>
-        <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+        <p className="mt-0.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
           {todayStr}
           {lastNavTime ? ` · NAV updated ${lastNavTime}` : ' · NAV not refreshed yet'}
         </p>
       </div>
-      <span
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold"
-        style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-        aria-hidden
+      {user?.photoURL && !avatarError ? (
+        <img
+          src={user.photoURL}
+          alt={user.displayName || 'Profile'}
+          onError={() => setAvatarError(true)}
+          className="h-10 w-10 shrink-0 rounded-full border object-cover lg:hidden"
+          style={{ borderColor: 'var(--card-border)' }}
+        />
+      ) : (
+        <span
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold lg:hidden"
+          style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+          aria-hidden
+        >
+          {userInitials}
+        </span>
+      )}
+      <button
+        type="button"
+        onClick={dayChange != null ? onOpenDaySheet : onRefreshNav}
+        className="hidden shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-sm transition hover:opacity-90 lg:inline-flex"
+        style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)', color: 'var(--text-primary)' }}
       >
-        TS
-      </span>
+        {dayChange != null ? (
+          <>
+            <span>Today</span>
+            <span className="font-bold" style={{ color: dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
+              {dayChange >= 0 ? '+' : '−'}
+              {inr(Math.abs(dayChange))}
+            </span>
+            <span style={{ color: 'var(--text-muted)' }}>· fund-by-fund ▾</span>
+          </>
+        ) : (
+          <span>Today’s change · refresh NAV</span>
+        )}
+      </button>
     </div>
   )
 
@@ -1138,8 +1202,8 @@ export default function Dashboard({
         </div>
       )}
 
-      {/* Mobile greeting + today chip (desktop has the header instead). */}
-      {mobileGreeting}
+      {/* Responsive greeting (mobile + web) + mobile today chip. */}
+      {greetingHeader}
       {todayChip}
 
       {/* Streak banner — both platforms. */}

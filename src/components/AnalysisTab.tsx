@@ -16,6 +16,7 @@ import {
   portfolioValueSeries,
   rollingReturns,
   toMs,
+  twrSeries,
 } from '../lib/charts'
 import { GroupedBars, LineChart } from './charts'
 import ConfirmSheet from './ConfirmSheet'
@@ -210,18 +211,19 @@ export default function AnalysisTab({
   const valueSeries = useMemo(() => portfolioValueSeries(holdings, histories), [holdings, histories])
   const hasUnits = holdings.some((h) => h.units != null && h.units > 0)
   const valuePoints = useMemo(() => valueSeries.map((p) => ({ x: toMs(p.date), y: p.value })), [valueSeries])
+  const twrPoints = useMemo(() => twrSeries(holdings, histories), [holdings, histories])
   const niftyPoints = useMemo(() => (nifty ?? []).map((p) => ({ x: toMs(p.date), y: p.nav })), [nifty])
   const vsCutoff = vsRange === '6M' ? Date.now() - 182 * 86400000 : vsRange === '1Y' ? Date.now() - 365 * 86400000 : 0
   const vsPortfolio = useMemo(
-    () => normalizeTo100(valuePoints.filter((p) => p.x >= vsCutoff)),
-    [valuePoints, vsCutoff],
+    () => normalizeTo100((twrPoints.length > 0 ? twrPoints : valuePoints).filter((p) => p.x >= vsCutoff)),
+    [twrPoints, valuePoints, vsCutoff],
   )
   const vsNifty = useMemo(
     () => normalizeTo100(niftyPoints.filter((p) => p.x >= vsCutoff)),
     [niftyPoints, vsCutoff],
   )
-  const rolling = useMemo(() => rollingReturns(valuePoints), [valuePoints])
-  const drawdown = useMemo(() => drawdownSeries(valuePoints), [valuePoints])
+  const rolling = useMemo(() => rollingReturns(twrPoints.length > 0 ? twrPoints : valuePoints), [twrPoints, valuePoints])
+  const drawdown = useMemo(() => drawdownSeries(twrPoints.length > 0 ? twrPoints : valuePoints), [twrPoints, valuePoints])
   const monthlyFlows = useMemo(() => monthlyFlowSeries(holdings, histories, 12), [holdings, histories])
   const dayChanges = useMemo(() => dailyChangeSeries(holdings, histories, 30), [holdings, histories])
 
@@ -423,11 +425,13 @@ export default function AnalysisTab({
       )}
 
       <div className="space-y-4">
-        <div className="rounded-3xl border p-4 shadow-sm" style={groupCardStyle}>
+        <div className="overflow-hidden rounded-3xl border shadow-sm" style={groupCardStyle}>
           <Collapsible
             open={openGroup === 'actions'}
             onToggle={() => toggleGroup('actions')}
             ariaLabel="Actions: rebalance and redeem preview"
+            headerClassName="px-5 py-4 rounded-3xl hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+            bodyClassName="px-5 pb-5"
             summary={
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <b className="text-base" style={{ color: 'var(--text-primary)' }}>Actions</b>
@@ -616,11 +620,13 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
 
-        <div className="rounded-3xl border p-4 shadow-sm" style={groupCardStyle}>
+        <div className="overflow-hidden rounded-3xl border shadow-sm" style={groupCardStyle}>
           <Collapsible
             open={openGroup === 'performance'}
             onToggle={() => toggleGroup('performance')}
             ariaLabel="Performance: risk, Nifty comparison and monthly SIP versus growth"
+            headerClassName="px-5 py-4 rounded-3xl hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+            bodyClassName="px-5 pb-5"
             summary={
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <b className="text-base" style={{ color: 'var(--text-primary)' }}>Performance</b>
@@ -877,7 +883,7 @@ export default function AnalysisTab({
                     groups={monthlyFlows.map((m) => ({
                       label: new Date(m.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short' }),
                       bars: [
-                        { label: 'You put in', value: m.invested, color: 'var(--primary)' },
+                        { label: 'You put in', value: m.invested, color: '#9ca3af' },
                         { label: 'Growth', value: m.growth, color: '#22c55e' },
                       ],
                     }))}
@@ -910,11 +916,13 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
 
-        <div className="rounded-3xl border p-4 shadow-sm" style={groupCardStyle}>
+        <div className="overflow-hidden rounded-3xl border shadow-sm" style={groupCardStyle}>
           <Collapsible
             open={openGroup === 'tax'}
             onToggle={() => toggleGroup('tax')}
             ariaLabel="Tax and buckets: capital gains and buckets"
+            headerClassName="px-5 py-4 rounded-3xl hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+            bodyClassName="px-5 pb-5"
             summary={
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <b className="text-base" style={{ color: 'var(--text-primary)' }}>Tax &amp; buckets</b>

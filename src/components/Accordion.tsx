@@ -14,6 +14,8 @@ export function Collapsible({
   children,
   ariaLabel,
   className = '',
+  headerClassName = 'px-1 py-2',
+  bodyClassName = 'pb-2',
 }: {
   open: boolean
   onToggle: () => void
@@ -21,6 +23,8 @@ export function Collapsible({
   children: ReactNode
   ariaLabel?: string
   className?: string
+  headerClassName?: string
+  bodyClassName?: string
 }) {
   return (
     <div className={className}>
@@ -29,7 +33,7 @@ export function Collapsible({
         onClick={onToggle}
         aria-expanded={open}
         aria-label={ariaLabel}
-        className="flex w-full items-center justify-between gap-3 rounded-2xl px-1 py-2 text-left"
+        className={`flex w-full cursor-pointer select-none items-center justify-between gap-3 rounded-2xl text-left active:transform-none ${headerClassName}`}
       >
         <span className="min-w-0 flex-1">{summary}</span>
         <span
@@ -40,7 +44,7 @@ export function Collapsible({
           ▾
         </span>
       </button>
-      {open && <div className="pb-2">{children}</div>}
+      {open && <div className={bodyClassName}>{children}</div>}
     </div>
   )
 }

@@ -1079,7 +1079,7 @@ export default function App() {
       </div>
 
       {/* Desktop top nav — 4 primaries + More (same 4 + More system as mobile). */}
-      <nav className="mb-6 hidden gap-1 overflow-x-auto rounded-2xl border p-1 md:flex" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+      <nav className="relative z-30 mb-6 hidden gap-1 rounded-2xl border p-1 md:flex" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
         {DESKTOP_TABS.map((t) => {
           const meta = TABS.find((x) => x.id === t)!
           return (
@@ -1152,6 +1152,7 @@ export default function App() {
         <div key={tab} className="tab-panel">
         {tab === 'dashboard' && (
           <Dashboard
+            user={user}
             holdings={state.holdings}
             goals={state.goals}
             allocations={state.allocations}
