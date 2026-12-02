@@ -1,6 +1,5 @@
 import type { Handler } from '@netlify/functions'
 import puppeteer from 'puppeteer-core'
-import chromium from '@sparticuz/chromium'
 import { json, preflight } from './_lib/http'
 
 // ---------------------------------------------------------------------------
@@ -175,6 +174,12 @@ export const SUBMIT_TIMEOUT_MS = 50_000
  * bundled binary is inflated to /tmp).
  */
 export async function realLaunchBrowser(): Promise<CamsBrowser> {
+  // Dynamic import, not a static one: @sparticuz/chromium v158 is
+  // ESM-only, and Netlify bundles this function as CommonJS — a static
+  // import becomes require() of an ES module and the function 502s with
+  // ERR_REQUIRE_ESM (seen live 3 Dec 2026). Dynamic import() works from
+  // CommonJS and is what Node's own error message suggests.
+  const chromium = (await import('@sparticuz/chromium')).default
   const executablePath =
     process.env.CAMS_CHROMIUM_PATH ?? (await chromium.executablePath())
   const browser = await puppeteer.launch({
