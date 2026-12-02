@@ -7,14 +7,6 @@
 [functions]
   node_bundler = "esbuild"
 
-# @sparticuz/chromium must stay external, and ONLY for request-cas (it is
-# the only function that launches a browser): its bin/*.br files have to
-# resolve at runtime (Sparticuz/chromium#24). If esbuild inlines it, the
-# function fails with ENOENT on the .br files. Scoped here so the other
-# functions do not inherit the 75 MB chromium package in their bundles.
-[functions."request-cas"]
-  external_node_modules = ["@sparticuz/chromium"]
-
 # API routes -> Netlify Functions (must come before SPA fallback)
 [[redirects]]
   from = "/api/*"

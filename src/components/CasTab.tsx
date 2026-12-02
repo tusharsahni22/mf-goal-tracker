@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { Holding, ParsedCas } from '../lib/types'
 import { parseCasPdf } from '../lib/cas'
@@ -41,31 +41,6 @@ export default function CasTab({
   const [historyError, setHistoryError] = useState('')
   const [expandedSnapId, setExpandedSnapId] = useState<string | null>(null)
   const [isDragOver, setIsDragOver] = useState(false)
-
-  // Request-a-CAS (Option 2): ask CAMS to email a fresh Detailed CAS.
-  // The PDF password lives in component state only and is cleared the
-  // moment the request finishes — it is never stored, never logged, and
-  // never sent anywhere except the CAMS submit call.
-  type ReqState = 'form' | 'sending' | 'sent' | 'failed'
-  const [reqEmail, setReqEmail] = useState('')
-  const [reqPassword, setReqPassword] = useState('')
-  const [showReqPassword, setShowReqPassword] = useState(false)
-  const [reqState, setReqState] = useState<ReqState>('form')
-  const [reqReference, setReqReference] = useState<string | null>(null)
-  const [reqEmailError, setReqEmailError] = useState('')
-  const [reqPasswordError, setReqPasswordError] = useState('')
-  const [reqStatementType, setReqStatementType] = useState<'detailed' | 'summary'>('detailed')
-  const [reqAsOn, setReqAsOn] = useState(localDateString())
-  const [reqFolioListing, setReqFolioListing] = useState<'without-zero' | 'with-zero' | 'transacted'>('without-zero')
-  const uploadCardRef = useRef<HTMLDivElement | null>(null)
-
-  // First day (1 Apr) of the financial year containing an ISO date.
-  // Mirrors fyStartDate in netlify/functions/request-cas.ts.
-  const fyStart = (iso: string) => {
-    const d = new Date(iso + 'T00:00:00')
-    const y = Number.isNaN(d.getTime()) ? new Date().getFullYear() : d.getFullYear()
-    return `${d.getMonth() >= 3 ? y : y - 1}-04-01`
-  }
 
   useEffect(() => {
     if (!user) {
@@ -145,56 +120,6 @@ export default function CasTab({
     if (f) void runParse(f)
   }
 
-  // Request a fresh Detailed CAS from CAMS (Option 2). The Netlify function
-  // submits the CAMS form on the user's behalf; until its endpoint is wired
-  // in it answers { ok: false } and the card falls back to the manual steps.
-  const submitCasRequest = async (e: React.FormEvent) => {
-    e.preventDefault()
-    const email = reqEmail.trim()
-    const emailOk = /.+@.+\..+/.test(email)
-    const passHasSpecial = /[@#$*_]/.test(reqPassword)
-    const passOk = reqPassword.length > 0 && passHasSpecial
-    setReqEmailError(emailOk ? '' : 'Enter the email registered on your folios — CAMS only sends the file there.')
-    setReqPasswordError(
-      reqPassword.length === 0
-        ? 'Pick a password for the PDF — you’ll need it to open the file.'
-        : passHasSpecial
-          ? ''
-          : 'Add at least one special character (@ # $ * _) — CAMS needs one in the PDF password.',
-    )
-    if (!emailOk || !passOk) return
-    setReqState('sending')
-    setReqReference(null)
-    try {
-      const res = await fetch('/api/request-cas', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email,
-          pdfPassword: reqPassword,
-          statementType: reqStatementType,
-          asOn: reqAsOn,
-          folioListing: reqFolioListing,
-        }),
-      })
-      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; referenceNumber?: string }
-      if (data.ok === true) {
-        haptics.success()
-        setReqReference(data.referenceNumber ?? null)
-        setReqState('sent')
-      } else {
-        haptics.error()
-        setReqState('failed')
-      }
-    } catch {
-      haptics.error()
-      setReqState('failed')
-    } finally {
-      setReqPassword('') // never keep the PDF password around
-      setShowReqPassword(false)
-    }
-  }
-
   // Per-folio XIRR from the parsed transactions — InvestApps' per-folio XIRR.
   const folioXirr = useMemo(() => {
     if (!parsed) return []
@@ -226,22 +151,24 @@ export default function CasTab({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-lg font-semibold" style={{ color: 'var(--text)' }}>Upload CAS</h2>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
-          Pick whichever fits. The PDF is parsed entirely in your browser — nothing is uploaded until you tap Replace or Merge.
+      <div className="card p-5">
+        <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Import a Detailed CAS</h2>
+        <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
+          Download a <strong>Detailed CAS</strong> from{' '}
+          <a href="https://www.mfcentral.com" target="_blank" rel="noreferrer" className="font-medium underline" style={{ color: 'var(--primary)' }}>
+            mfcentral.com
+          </a>{' '}
+          (PAN + OTP login → Statements → Detailed CAS). The PDF is parsed <strong>entirely in your
+          browser</strong> with the open-source casparser library — nothing is uploaded, and your password
+          is never stored. This gives the tracker real units and every transaction, which is what makes the
+          XIRR live and the NAV refresh able to revalue each holding.
         </p>
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-2 lg:items-start">
-        <div ref={uploadCardRef} className="card p-5">
-          <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--primary)' }}>
-            Option 1 · Fastest if you have it
-          </p>
-          <h3 className="mt-1 text-base font-semibold" style={{ color: 'var(--text)' }}>Already have the CAS file? Upload it</h3>
-          <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
-            Detailed CAS from MFCentral or CAMS. Parsed entirely in your browser — nothing is uploaded.
-          </p>
+        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm" style={{ color: 'var(--text-2)' }}>
+          <li>Download the Detailed CAS from MFCentral (CAMS / KFintech).</li>
+          <li>Choose the PDF below. If it asks for a password, enter your PAN — most MFCentral files need none.</li>
+          <li>Review the parsed holdings, then Replace or Merge them into your tracker.</li>
+          <li>Re-import monthly, or whenever a new SIP lands — units only change when money moves.</li>
+        </ol>
 
         <div className="mt-5 space-y-3">
           <label
@@ -327,251 +254,6 @@ export default function CasTab({
           )}
         </div>
       </div>
-
-      {/* Option 2 — ask CAMS to email a fresh CAS */}
-      <div className="card p-5">
-        <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--primary)' }}>
-          Option 2 · No file yet
-        </p>
-        <h3 className="mt-1 text-base font-semibold" style={{ color: 'var(--text)' }}>Don’t have the file? Ask CAMS to email it</h3>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
-          The tracker fills in the same CAS request form CAMS shows on its site and submits it for you. CAMS emails the PDF to your registered email, usually within a few minutes.
-        </p>
-
-        {reqState === 'form' && (
-          <form onSubmit={(e) => void submitCasRequest(e)} noValidate className="mt-5 space-y-3">
-            <label className="block">
-              <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
-                Email registered on your folios *
-              </span>
-              <input
-                type="email"
-                value={reqEmail}
-                onChange={(e) => setReqEmail(e.target.value)}
-                placeholder="you@example.com"
-                autoComplete="email"
-                className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"
-                style={{
-                  borderColor: reqEmailError ? 'var(--rose)' : 'var(--border-strong)',
-                  background: 'var(--input-bg)',
-                  color: 'var(--text)',
-                }}
-              />
-              {reqEmailError && (
-                <span className="mt-1 block text-xs" style={{ color: 'var(--rose)' }}>{reqEmailError}</span>
-              )}
-            </label>
-            <label className="block">
-              <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
-                PDF password *
-              </span>
-              <span className="relative mt-1 block">
-                <input
-                  type={showReqPassword ? 'text' : 'password'}
-                  value={reqPassword}
-                  onChange={(e) => setReqPassword(e.target.value)}
-                  placeholder="Pick a password for the PDF"
-                  autoComplete="off"
-                  className="block w-full rounded-lg border px-3 py-2 pr-16 text-sm"
-                  style={{
-                    borderColor: reqPasswordError ? 'var(--rose)' : 'var(--border-strong)',
-                    background: 'var(--input-bg)',
-                    color: 'var(--text)',
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowReqPassword((s) => !s)}
-                  aria-label={showReqPassword ? 'Hide password' : 'Show password'}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded-lg px-2.5 py-1.5 text-xs font-bold"
-                  style={{ color: 'var(--primary)' }}
-                >
-                  {showReqPassword ? 'Hide' : 'Show'}
-                </button>
-              </span>
-              {reqPasswordError && (
-                <span className="mt-1 block text-xs" style={{ color: 'var(--rose)' }}>{reqPasswordError}</span>
-              )}
-              <span className="mt-1 block text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-                This is the password that locks the PDF CAMS emails you. It must include at least one special character (@ # $ * _). You’ll need it again to open the file — and{' '}
-                <strong style={{ color: 'var(--text)' }}>we don’t store it</strong>.
-              </span>
-            </label>
-            <details className="rounded-xl border p-3" style={{ borderColor: 'var(--border)' }}>
-              <summary className="cursor-pointer text-xs font-semibold" style={{ color: 'var(--text-2)' }}>
-                Statement options · Detailed, Current Financial Year, without zero-balance folios
-              </summary>
-              <fieldset className="mt-3 border-0 p-0">
-                <legend className="text-xs font-medium" style={{ color: 'var(--muted)' }}>Statement type</legend>
-                <label
-                  className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-sm"
-                  style={{
-                    borderColor: reqStatementType === 'detailed' ? 'var(--primary)' : 'var(--border-strong)',
-                    background: reqStatementType === 'detailed' ? 'var(--amber-soft)' : 'transparent',
-                    color: 'var(--text-2)',
-                  }}
-                >
-                  <input
-                    type="radio"
-                    name="req-statement-type"
-                    checked={reqStatementType === 'detailed'}
-                    onChange={() => setReqStatementType('detailed')}
-                    className="mt-0.5 h-[18px] w-[18px] shrink-0"
-                    style={{ accentColor: 'var(--primary)' }}
-                  />
-                  <span><strong style={{ color: 'var(--text)' }}>Detailed</strong> · every transaction — what the tracker needs for XIRR</span>
-                </label>
-                <label
-                  className="mt-2 flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 text-sm"
-                  style={{
-                    borderColor: reqStatementType === 'summary' ? 'var(--primary)' : 'var(--border-strong)',
-                    background: reqStatementType === 'summary' ? 'var(--amber-soft)' : 'transparent',
-                    color: 'var(--text-2)',
-                  }}
-                >
-                  <input
-                    type="radio"
-                    name="req-statement-type"
-                    checked={reqStatementType === 'summary'}
-                    onChange={() => setReqStatementType('summary')}
-                    className="mt-0.5 h-[18px] w-[18px] shrink-0"
-                    style={{ accentColor: 'var(--primary)' }}
-                  />
-                  <span><strong style={{ color: 'var(--text)' }}>Summary</strong> · balances only</span>
-                </label>
-              </fieldset>
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                <label className="block">
-                  <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>As on</span>
-                  <input
-                    type="date"
-                    value={reqAsOn}
-                    onChange={(e) => setReqAsOn(e.target.value)}
-                    className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"
-                    style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
-                  />
-                </label>
-                <label className="block">
-                  <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>Folio listing</span>
-                  <select
-                    value={reqFolioListing}
-                    onChange={(e) => setReqFolioListing(e.target.value as 'without-zero' | 'with-zero' | 'transacted')}
-                    className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"
-                    style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
-                  >
-                    <option value="without-zero">Without zero balance folios</option>
-                    <option value="with-zero">With zero balance folios</option>
-                    <option value="transacted">Transacted folios and folios with balance</option>
-                  </select>
-                </label>
-              </div>
-              <p className="mt-3 text-xs" style={{ color: 'var(--muted)' }}>
-                Period: Current Financial Year · {fmtDate(fyStart(reqAsOn))} → {fmtDate(reqAsOn)} — the To Date is the As on date above.
-              </p>
-            </details>
-            <button type="submit" className="btn-primary w-full text-sm">
-              Request CAS from CAMS
-            </button>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>
-              One request covers funds from both CAMS and KFintech. CAMS sends the file only to the email registered on your folios.
-            </p>
-          </form>
-        )}
-
-        {reqState === 'sending' && (
-          <div className="mt-5">
-            <div className="space-y-2" aria-label="Asking CAMS for your statement…">
-              <div className="shimmer h-4 w-2/3 rounded" />
-              <div className="shimmer h-4 w-1/2 rounded" />
-            </div>
-            <p className="mt-3 text-sm font-semibold" style={{ color: 'var(--text)' }}>Asking CAMS for your statement…</p>
-            <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>Submitting the request form. This usually takes a few seconds.</p>
-          </div>
-        )}
-
-        {reqState === 'sent' && (
-          <div className="mt-5">
-            <p className="rounded-xl border px-4 py-3 text-sm font-semibold" style={{ borderColor: 'var(--green)', background: 'var(--green-soft)', color: 'var(--green)' }}>
-              ✓ Request accepted — check your registered email
-            </p>
-            {reqReference && (
-              <p className="mt-3 text-sm" style={{ color: 'var(--text-2)' }}>
-                Reference number: <strong style={{ color: 'var(--text)' }}>{reqReference}</strong> — keep it if you need to ask CAMS about this request.
-              </p>
-            )}
-            <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm" style={{ color: 'var(--text-2)' }}>
-              <li><strong style={{ color: 'var(--text)' }}>CAMS accepted the request</strong> — the PDF should arrive on your registered email, usually within a few minutes.</li>
-              <li><strong style={{ color: 'var(--text)' }}>Upload it here</strong> when it arrives, and open it with the PDF password you chose — we didn’t save it, so keep it in mind.</li>
-              <li><strong style={{ color: 'var(--text)' }}>Review and Replace or Merge</strong> — same as any other CAS import.</li>
-            </ol>
-            <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-              Heads up: CAMS accepts the request without checking the email is registered — if nothing arrives, check spam, or re-request with the right email.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => uploadCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })}
-                className="btn-primary text-sm"
-              >
-                Upload the file
-              </button>
-              <button type="button" onClick={() => { setReqReference(null); setReqState('form') }} className="btn-ghost text-sm font-semibold">
-                Request another
-              </button>
-            </div>
-          </div>
-        )}
-
-        {reqState === 'failed' && (
-          <div className="mt-5">
-            <p className="rounded-xl border px-4 py-3 text-sm font-semibold" style={{ borderColor: 'var(--rose)', background: 'var(--rose-soft)', color: 'var(--rose)' }}>
-              CAMS didn’t accept the request
-            </p>
-            <p className="mt-3 text-sm" style={{ color: 'var(--text-2)' }}>
-              What to do: open the CAMS page and request it manually — it takes about a minute, and the steps are just below.
-            </p>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <a
-                href="https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement"
-                target="_blank"
-                rel="noreferrer"
-                className="btn-primary text-sm"
-              >
-                Open CAMS page
-              </a>
-              <button type="button" onClick={() => setReqState('form')} className="btn-ghost text-sm font-semibold">
-                Try again
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
-      </div>
-
-      {/* Option 3 — do it yourself on CAMS */}
-      <details className="card p-5">
-        <summary className="flex cursor-pointer items-center justify-between gap-3 text-sm" style={{ color: 'var(--text)' }}>
-          <span><strong>Prefer to do it yourself?</strong> Get the CAS from CAMS manually</span>
-          <span aria-hidden="true" style={{ color: 'var(--muted)' }}>›</span>
-        </summary>
-        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm" style={{ color: 'var(--text-2)' }}>
-          <li>
-            Open{' '}
-            <a href="https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement" target="_blank" rel="noreferrer" className="font-medium underline" style={{ color: 'var(--primary)' }}>
-              camsonline.com → Statements → CAS - CAMS+KFintech
-            </a>
-            . One request covers funds from both CAMS and KFintech.
-          </li>
-          <li>Choose <strong style={{ color: 'var(--text)' }}>Detailed</strong> — Summary only has balances, and the tracker needs transactions for XIRR.</li>
-          <li>Period: <strong style={{ color: 'var(--text)' }}>Current Financial Year</strong> (from 1 Apr to today). Folio listing: <strong style={{ color: 'var(--text)' }}>Without zero balance folios</strong>.</li>
-          <li>Enter the <strong style={{ color: 'var(--text)' }}>email registered on your folios</strong> and pick a <strong style={{ color: 'var(--text)' }}>password for the PDF</strong> — you’ll need it to open the file.</li>
-          <li>Submit. The PDF lands on your registered email within minutes.</li>
-          <li>Come back here and upload it in the box above.</li>
-        </ol>
-        <p className="mt-3 text-xs" style={{ color: 'var(--muted)' }}>
-          Rather use MFCentral? Log in with PAN + OTP at mfcentral.com → Statements → Detailed CAS. Same file, same upload.
-        </p>
-      </details>
 
       {parsed && (
         <div className="card p-5">
