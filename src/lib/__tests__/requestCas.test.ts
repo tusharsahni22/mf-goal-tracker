@@ -270,44 +270,19 @@ describe('request-cas handler', () => {
   })
 })
 
-// --- Real-browser integration test -------------------------------------------
-// Drives a LOCAL page that mirrors the CAMS form (same labels, radios,
-// period select, submit → success screen with the exact observed wording)
-// through the real production launcher (@sparticuz/chromium). This proves
-// the fill/submit/wait/extract flow against a real browser. It does NOT
-// prove a live CAMS submit: this VM's Chromium has no internet to
-// camsonline.com, so the real CAMS page can only be proven on a deployed
-// preview.
-const FAKE_CAMS_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>CAS - CAMS+KFintech</title></head>
-<body>
-<h1>CAS - CAMS+KFintech</h1>
-<form id="cas-form">
-  <label for="email">Email</label>
-  <input type="email" id="email" name="email">
-  <label for="password">Password</label>
-  <input type="password" id="password">
-  <label for="confirmPassword">Confirm Password</label>
-  <input type="password" id="confirmPassword">
-  <fieldset><legend>Statement Type</legend>
-    <label><input type="radio" name="stmt" value="summary"> Summary</label>
-    <label><input type="radio" name="stmt" value="detailed"> Detailed</label>
-  </fieldset>
-  <div id="period" hidden>
-    <label for="periodSelect">Period</label>
-    <select id="periodSelect"><option>Current Financial Year</option><option>Previous Financial Year</option></select>
-    <label for="asOn">As On</label>
-    <input type="date" id="asOn">
-  </div>
-  <fieldset><legend>Folio Listing</legend>
-    <label><input type="radio" name="folio" value="with-zero"> With zero balance folios</label>
-    <label><input type="radio" name="folio" value="without-zero"> Without zero balance folios</label>
-    <label><input type="radio" name="folio" value="transacted"> Transacted folios and folios with balance</label>
-  </fieldset>
-  <button type="submit">Submit</button>
-  <button type="reset">Reset</button>
-</form>
-<div id="error" hidden></div>
-<script>
+// --- Real-browser integration tests ------------------------------------------
+// Drive LOCAL pages that mirror the CAMS form through the real production
+// launcher (@sparticuz/chromium). This proves the fill/submit/wait/extract
+// flow against a real browser. It does NOT prove a live CAMS submit: this
+// VM's Chromium has no internet to camsonline.com, so the real CAMS page
+// can only be proven on a deployed preview.
+//
+// The pages vary only in how the email field is marked up — the live
+// Angular Material page has no input[type="email"] and no <label for>
+// (diagnosed 3 Dec 2026 from the function logs: "form fields missing
+// email" on every live invocation), so the Material variant is the one
+// that must pass.
+const FAKE_SUBMIT_SCRIPT = `<script>
   document.querySelector('input[value="detailed"]').addEventListener('change', () => {
     document.getElementById('period').hidden = false;
   });
@@ -323,26 +298,141 @@ const FAKE_CAMS_HTML = `<!doctype html><html><head><meta charset="utf-8"><title>
     }
     document.body.innerHTML = '<h1>Success</h1><p>CAS-CAMS + KFintech</p><p>Your CAS-CAMS + KFintech will be sent to your registered email id ' + email + '. Your reference number is CP233385999.</p>';
   });
-</script>
-</body></html>`
+</script>`
 
-describe('submitViaBrowser (real browser, local fake CAMS page)', () => {
-  it('fills the form, submits and extracts the reference number', async () => {
-    const server = createServer((_req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/html' })
-      res.end(FAKE_CAMS_HTML)
+const PLAIN_PASSWORD_FIELDS = `<label for="password">Password</label>
+  <input type="password" id="password">
+  <label for="confirmPassword">Confirm Password</label>
+  <input type="password" id="confirmPassword">`
+
+const PLAIN_AS_ON_FIELD = `<label for="asOn">As On</label>
+  <input type="date" id="asOn">`
+
+function fakeCamsPage(opts: {
+  emailField: string
+  passwordFields?: string
+  asOnField?: string
+}): string {
+  return `<!doctype html><html><head><meta charset="utf-8"><title>CAS - CAMS+KFintech</title></head>
+<body>
+<h1>CAS - CAMS+KFintech</h1>
+<form id="cas-form">
+  ${opts.emailField}
+  ${opts.passwordFields ?? PLAIN_PASSWORD_FIELDS}
+  <fieldset><legend>Statement Type</legend>
+    <label><input type="radio" name="stmt" value="summary"> Summary</label>
+    <label><input type="radio" name="stmt" value="detailed"> Detailed</label>
+  </fieldset>
+  <div id="period" hidden>
+    <label for="periodSelect">Period</label>
+    <select id="periodSelect"><option>Current Financial Year</option><option>Previous Financial Year</option></select>
+    ${opts.asOnField ?? PLAIN_AS_ON_FIELD}
+  </div>
+  <fieldset><legend>Folio Listing</legend>
+    <label><input type="radio" name="folio" value="with-zero"> With zero balance folios</label>
+    <label><input type="radio" name="folio" value="without-zero"> Without zero balance folios</label>
+    <label><input type="radio" name="folio" value="transacted"> Transacted folios and folios with balance</label>
+  </fieldset>
+  <button type="submit">Submit</button>
+  <button type="reset">Reset</button>
+</form>
+<div id="error" hidden></div>
+${FAKE_SUBMIT_SCRIPT}
+</body></html>`
+}
+
+// Angular Material markup as rendered on the live CAMS page: the email
+// input is type="text" inside a mat-form-field with a <mat-label> (no
+// <label for>, no formcontrolname), passwords are type="password" in
+// mat-form-fields, and As On is a text input under a MDC floating label.
+const MATERIAL_EMAIL_FIELD = `<mat-form-field class="mat-mdc-form-field">
+  <div class="mat-mdc-text-field-wrapper">
+    <div class="mat-mdc-form-field-flex">
+      <div class="mat-mdc-form-field-infix">
+        <input type="text" class="mat-mdc-input-element" id="email" name="email">
+        <mat-label class="mdc-floating-label mat-mdc-floating-label">Email *</mat-label>
+      </div>
+    </div>
+  </div>
+</mat-form-field>`
+
+const MATERIAL_PASSWORD_FIELDS = `<mat-form-field class="mat-mdc-form-field">
+  <mat-label class="mdc-floating-label mat-mdc-floating-label">Password *</mat-label>
+  <input type="password" class="mat-mdc-input-element" id="password">
+</mat-form-field>
+<mat-form-field class="mat-mdc-form-field">
+  <mat-label class="mdc-floating-label mat-mdc-floating-label">Confirm Password *</mat-label>
+  <input type="password" class="mat-mdc-input-element" id="confirmPassword">
+</mat-form-field>`
+
+const MATERIAL_AS_ON_FIELD = `<mat-form-field class="mat-mdc-form-field">
+  <div class="mat-mdc-text-field-wrapper">
+    <div class="mat-mdc-form-field-flex">
+      <div class="mat-mdc-form-field-infix">
+        <input type="text" class="mat-mdc-input-element" id="asOn">
+        <label class="mdc-floating-label mat-mdc-floating-label">As On</label>
+      </div>
+    </div>
+  </div>
+</mat-form-field>`
+
+async function runAgainstFakePage(html: string) {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html' })
+    res.end(html)
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const { port } = server.address() as AddressInfo
+  try {
+    return await submitViaBrowser(validInput(), {
+      launchBrowser: realLaunchBrowser,
+      pageUrl: `http://127.0.0.1:${port}/`,
+      timeoutMs: 30_000,
     })
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
-    const { port } = server.address() as AddressInfo
-    try {
-      const res = await submitViaBrowser(validInput(), {
-        launchBrowser: realLaunchBrowser,
-        pageUrl: `http://127.0.0.1:${port}/`,
-        timeoutMs: 30_000,
-      })
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()))
+  }
+}
+
+describe('submitViaBrowser (real browser, local fake CAMS pages)', () => {
+  const cases: Array<{ name: string; html: string }> = [
+    {
+      name: 'plain labels (original mirror)',
+      html: fakeCamsPage({
+        emailField: '<label for="email">Email</label>\n  <input type="email" id="email" name="email">',
+      }),
+    },
+    {
+      name: 'Angular Material markup (mat-form-field + mat-label, email type=text)',
+      html: fakeCamsPage({
+        emailField: MATERIAL_EMAIL_FIELD,
+        passwordFields: MATERIAL_PASSWORD_FIELDS,
+        asOnField: MATERIAL_AS_ON_FIELD,
+      }),
+    },
+    {
+      name: 'formcontrolname only (no label)',
+      html: fakeCamsPage({
+        emailField: '<input type="text" formcontrolname="email" id="email" name="email">',
+      }),
+    },
+    {
+      name: 'placeholder only (no label)',
+      html: fakeCamsPage({
+        emailField: '<input type="text" placeholder="Enter your registered email" id="email" name="email">',
+      }),
+    },
+    {
+      name: 'unlabeled text input (first-visible fallback)',
+      html: fakeCamsPage({ emailField: '<input type="text" id="email" name="email">' }),
+    },
+  ]
+  it.each(cases)(
+    'fills the form, submits and extracts the reference number: $name',
+    async ({ html }) => {
+      const res = await runAgainstFakePage(html)
       expect(res).toEqual({ ok: true, referenceNumber: 'CP233385999' })
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()))
-    }
-  }, 60_000)
+    },
+    60_000,
+  )
 })

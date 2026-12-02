@@ -198,13 +198,19 @@ export interface FillResult {
   missing: string[]
   /** Email that was filled in (password is never echoed back). */
   email?: string
+  /** Input types present on the page (no values) — diagnostics only, so a
+   *  failed fill can be understood from the log line alone. */
+  inputSummary?: string
 }
 
 /**
  * Runs INSIDE the CAMS page. Finds the form fields by label / input type
  * (Angular gives the controls no stable ids), fills them and submits.
  * Self-contained — references nothing outside its own scope except the
- * `input` argument, so puppeteer can serialise it.
+ * `input` argument, so puppeteer can serialise it. The email lookup is
+ * Angular-Material-aware (see findEmailInput): on the live page the email
+ * input is type="text" inside a mat-form-field with a mat-label, not
+ * input[type="email"] with a <label for>.
  *
  * Order matters: choosing Detailed reveals the Period section, so the
  * fill waits briefly after that click before looking for period controls.
@@ -228,7 +234,12 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
   }
 
   function inputByLabel(...labels: string[]): HTMLInputElement | null {
-    for (const lab of Array.from(doc.querySelectorAll('label'))) {
+    // Angular Material labels are <mat-label> elements or <label
+    // class="mat-mdc-floating-label"> — never a plain <label for>. The
+    // input is a sibling inside the same mat-form-field, so when a
+    // matching label has no `for` target and no nested input, take the
+    // input of the enclosing mat-form-field.
+    for (const lab of Array.from(doc.querySelectorAll('label, mat-label, .mat-mdc-floating-label'))) {
       const t = (lab.textContent || '').trim().toLowerCase()
       if (!labels.some((l) => t.includes(l))) continue
       const forId = lab.getAttribute('for')
@@ -238,6 +249,11 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
       }
       const nested = lab.querySelector('input')
       if (nested) return nested
+      const field = lab.closest('mat-form-field, .mat-mdc-form-field')
+      if (field) {
+        const el = field.querySelector('input')
+        if (el) return el
+      }
     }
     return null
   }
@@ -256,9 +272,56 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
     ;(r.closest('label') as HTMLElement | null)?.click() ?? r.click()
   }
 
-  // Email — by type first, then by label.
-  const emailEl =
-    (doc.querySelector('input[type="email"]') as HTMLInputElement | null) ?? inputByLabel('email')
+  /**
+   * Find the email field on the live Angular Material page. On the real
+   * CAMS page the email input is NOT input[type="email"] and has no
+   * <label for> (Material renders mat-label / MDC floating labels), which
+   * is why the old lookup missed it and the fill aborted (seen live
+   * 3 Dec 2026: "form fields missing email" on all three invocations).
+   * Tried in order, first hit wins.
+   */
+  function findEmailInput(): HTMLInputElement | null {
+    // 1. Native email type.
+    const byType = doc.querySelector('input[type="email"]') as HTMLInputElement | null
+    if (byType) return byType
+    // 2. Angular reactive-forms control name (lowercase in the DOM).
+    const byControl = doc.querySelector('input[formcontrolname="email"]') as HTMLInputElement | null
+    if (byControl) return byControl
+    // 3. By label — Material-aware (see inputByLabel).
+    const byLabel = inputByLabel('email')
+    if (byLabel) return byLabel
+    // 4. Placeholder / aria-label.
+    for (const el of Array.from(doc.querySelectorAll('input')) as HTMLInputElement[]) {
+      const ph = (el.getAttribute('placeholder') || '').toLowerCase()
+      const aria = (el.getAttribute('aria-label') || '').toLowerCase()
+      if (ph.includes('email') || aria.includes('email')) return el
+    }
+    // 5. First visible text-like input in the form — on the CAMS form the
+    //    email field is first. Last resort only.
+    const scope = doc.querySelector('form') ?? doc.body
+    for (const el of Array.from(scope.querySelectorAll('input')) as HTMLInputElement[]) {
+      if (el.disabled) continue
+      const t = (el.type || '').toLowerCase()
+      if (t !== 'text' && t !== 'search' && t !== '' && t !== 'email') continue
+      if (el.offsetParent !== null || el.getClientRects().length > 0) return el
+    }
+    return null
+  }
+
+  /** "8 inputs: text,password,password,radio,radio,radio,radio,radio" —
+   *  types only, no values. */
+  function inputSummary(): string {
+    const types = Array.from(doc.querySelectorAll('input')).map((el) =>
+      ((el as HTMLInputElement).type || 'text').toLowerCase(),
+    )
+    return `${types.length} input${types.length === 1 ? '' : 's'}: ${types.join(',') || 'none'}`
+  }
+
+  // Email — Material-aware lookup (see findEmailInput). The live page has
+  // no input[type="email"] and no <label for>, so the old two-step lookup
+  // missed it and aborted the fill.
+  const summary = inputSummary()
+  const emailEl = findEmailInput()
   if (!emailEl) missing.push('email')
   else setValue(emailEl, input.email)
 
@@ -301,14 +364,14 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
   if (!folio) missing.push('folio-listing')
   else clickRadio(folio)
 
-  if (missing.length > 0) return { ok: false, missing }
+  if (missing.length > 0) return { ok: false, missing, inputSummary: summary }
 
   const submitBtn = Array.from(doc.querySelectorAll('button')).find(
     (b) => (b.textContent || '').trim().toLowerCase() === 'submit',
   )
-  if (!submitBtn) return { ok: false, missing: ['submit-button'] }
+  if (!submitBtn) return { ok: false, missing: ['submit-button'], inputSummary: summary }
   submitBtn.click()
-  return { ok: true, missing: [], email: input.email }
+  return { ok: true, missing: [], email: input.email, inputSummary: summary }
 }
 
 export interface SubmitDeps {
@@ -351,7 +414,10 @@ export async function submitViaBrowser(
       return { ok: false, reason: 'cams-unknown-response' }
     }
     if (!filled.ok) {
-      console.info('[request-cas] form fields missing', filled.missing.join(','))
+      console.info(
+        '[request-cas] form fields missing',
+        filled.missing.join(',') + (filled.inputSummary ? ` | page: ${filled.inputSummary}` : ''),
+      )
       return { ok: false, reason: 'cams-unknown-response' }
     }
     // Wait for the success screen (reference number) after submit.
