@@ -33,10 +33,15 @@ import { json, preflight } from './_lib/http'
 //   zipped size is ~76 MB: old support threads cite a 50 MB zipped
 //   ceiling, the current docs cite only the 250 MB unzipped limit — a
 //   test deploy is the only way to prove which one is enforced.
-// - Synchronous execution limit is 60 s (current Netlify docs). The whole
-//   flow is budgeted at 50 s (launch + page load + fill + submit + wait).
-//   Cold start includes inflating the chromium binary to /tmp (~2–5 s);
-//   warm invocations reuse /tmp/chromium.
+// - Synchronous execution limit: the current docs say 60 s, but the live
+//   function is killed at exactly 30 s (observed 3 Dec 2026: three
+//   invocations, duration exactly 30000 ms, response never delivered —
+//   LAMBDA_RUNTIME "Failed to post handler success response ...
+//   Invalid request ID"). The whole flow is therefore budgeted at 25 s
+//   (launch + page load + fill + submit + wait) so the handler always
+//   returns a clean, diagnosable result before the wall. Cold start
+//   includes inflating the chromium binary to /tmp (~2–5 s); warm
+//   invocations reuse /tmp/chromium.
 // ---------------------------------------------------------------------------
 export const CAMS_CAS_PAGE =
   'https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement'
@@ -164,8 +169,12 @@ export interface CamsBrowser {
 export type LaunchBrowser = () => Promise<CamsBrowser>
 
 /** Overall budget for one submit (launch + load + fill + submit + wait).
- *  Netlify's synchronous limit is 60 s — stay inside it. */
-export const SUBMIT_TIMEOUT_MS = 50_000
+ *  Netlify's synchronous limit is 30 s in practice (observed live
+ *  3 Dec 2026 — the sandbox kills the function at exactly 30000 ms and
+ *  the response is never delivered), so the flow must finish with margin
+ *  inside 25 s. A fast cams-unknown-response is diagnosable; a 504 at
+ *  30 s is not. */
+export const SUBMIT_TIMEOUT_MS = 25_000
 
 /**
  * Production launcher: puppeteer-core + @sparticuz/chromium.
@@ -201,6 +210,13 @@ export interface FillResult {
   /** Input types present on the page (no values) — diagnostics only, so a
    *  failed fill can be understood from the log line alone. */
   inputSummary?: string
+  /** Which email strategy matched (1–5, see findEmailInput); 0/absent
+   *  when no strategy found the field. Diagnostics only. */
+  emailStrategy?: number
+  /** Whether the Submit button was disabled when the fill clicked it.
+   *  A disabled button ignores the click, so the submit never fires.
+   *  Diagnostics only. */
+  submitDisabled?: boolean
 }
 
 /**
@@ -272,6 +288,11 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
     ;(r.closest('label') as HTMLElement | null)?.click() ?? r.click()
   }
 
+  // Which email strategy matched (1–5); 0 when none did. Diagnostics only
+  // — returned in FillResult so the submit outcome log can say which
+  // strategy found the field on the live page.
+  let emailStrategy = 0
+
   /**
    * Find the email field on the live Angular Material page. On the real
    * CAMS page the email input is NOT input[type="email"] and has no
@@ -283,18 +304,30 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
   function findEmailInput(): HTMLInputElement | null {
     // 1. Native email type.
     const byType = doc.querySelector('input[type="email"]') as HTMLInputElement | null
-    if (byType) return byType
+    if (byType) {
+      emailStrategy = 1
+      return byType
+    }
     // 2. Angular reactive-forms control name (lowercase in the DOM).
     const byControl = doc.querySelector('input[formcontrolname="email"]') as HTMLInputElement | null
-    if (byControl) return byControl
+    if (byControl) {
+      emailStrategy = 2
+      return byControl
+    }
     // 3. By label — Material-aware (see inputByLabel).
     const byLabel = inputByLabel('email')
-    if (byLabel) return byLabel
+    if (byLabel) {
+      emailStrategy = 3
+      return byLabel
+    }
     // 4. Placeholder / aria-label.
     for (const el of Array.from(doc.querySelectorAll('input')) as HTMLInputElement[]) {
       const ph = (el.getAttribute('placeholder') || '').toLowerCase()
       const aria = (el.getAttribute('aria-label') || '').toLowerCase()
-      if (ph.includes('email') || aria.includes('email')) return el
+      if (ph.includes('email') || aria.includes('email')) {
+        emailStrategy = 4
+        return el
+      }
     }
     // 5. First visible text-like input in the form — on the CAMS form the
     //    email field is first. Last resort only.
@@ -303,7 +336,10 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
       if (el.disabled) continue
       const t = (el.type || '').toLowerCase()
       if (t !== 'text' && t !== 'search' && t !== '' && t !== 'email') continue
-      if (el.offsetParent !== null || el.getClientRects().length > 0) return el
+      if (el.offsetParent !== null || el.getClientRects().length > 0) {
+        emailStrategy = 5
+        return el
+      }
     }
     return null
   }
@@ -364,14 +400,17 @@ export async function fillCamsForm(input: RequestCasInput): Promise<FillResult> 
   if (!folio) missing.push('folio-listing')
   else clickRadio(folio)
 
-  if (missing.length > 0) return { ok: false, missing, inputSummary: summary }
+  if (missing.length > 0) return { ok: false, missing, inputSummary: summary, emailStrategy }
 
   const submitBtn = Array.from(doc.querySelectorAll('button')).find(
     (b) => (b.textContent || '').trim().toLowerCase() === 'submit',
   )
-  if (!submitBtn) return { ok: false, missing: ['submit-button'], inputSummary: summary }
+  if (!submitBtn) return { ok: false, missing: ['submit-button'], inputSummary: summary, emailStrategy }
+  // Record whether the button was disabled: a disabled button ignores the
+  // click, so the submit never fires — worth knowing from the log alone.
+  const submitDisabled = submitBtn.disabled
   submitBtn.click()
-  return { ok: true, missing: [], email: input.email, inputSummary: summary }
+  return { ok: true, missing: [], email: input.email, inputSummary: summary, emailStrategy, submitDisabled }
 }
 
 export interface SubmitDeps {
@@ -380,6 +419,48 @@ export interface SubmitDeps {
   pageUrl?: string
   /** Overall budget in ms (default SUBMIT_TIMEOUT_MS). */
   timeoutMs?: number
+}
+
+/** Page-text markers (booleans only — never page content) for the submit
+ *  diagnostics line. Distinguishes "submit never fired" from "CAMS
+ *  rejected it" from "success wording missed" without logging values. */
+export function pageMarkers(text: string): {
+  hasReference: boolean
+  hasCaptcha: boolean
+  hasError: boolean
+  hasInvalid: boolean
+  hasSubmit: boolean
+  hasEmail: boolean
+} {
+  const t = (text ?? '').toLowerCase()
+  return {
+    hasReference: t.includes('reference number'),
+    hasCaptcha: /captcha|recaptcha/.test(t),
+    hasError: t.includes('error'),
+    hasInvalid: t.includes('invalid'),
+    hasSubmit: t.includes('submit'),
+    hasEmail: t.includes('email'),
+  }
+}
+
+/** One structured diagnostics line per submit attempt (timeout and
+ *  success alike). Logs structure only: the email strategy that matched,
+ *  whether Submit was disabled, page-text booleans, and the page URL.
+ *  Never the email, password, or page content. */
+function logSubmitOutcome(
+  url: string,
+  diag: { emailStrategy: number; submitDisabled: boolean },
+  text: string,
+): void {
+  console.info(
+    '[request-cas] submit outcome',
+    JSON.stringify({
+      url,
+      emailStrategy: diag.emailStrategy,
+      submitDisabled: diag.submitDisabled,
+      ...pageMarkers(text),
+    }),
+  )
 }
 
 /**
@@ -401,7 +482,11 @@ export async function submitViaBrowser(
     browser = await launchBrowser()
     const page = await browser.newPage()
     if (Date.now() >= deadline) return { ok: false, reason: 'cams-unreachable' }
-    await page.goto(pageUrl, { waitUntil: 'networkidle2', timeout: budget(25_000) })
+    // domcontentloaded, not networkidle2: reCAPTCHA keeps the CAMS page's
+    // network busy, so networkidle2 never settles and the goto eats the
+    // whole budget (observed live 3 Dec 2026). The heading wait below is
+    // what actually gates on the form being ready.
+    await page.goto(pageUrl, { waitUntil: 'domcontentloaded', timeout: budget(25_000) })
     // The form is ready once the CAS heading is on the page.
     await page.waitForFunction(
       () => document.body.innerText.includes('CAS - CAMS'),
@@ -416,23 +501,33 @@ export async function submitViaBrowser(
     if (!filled.ok) {
       console.info(
         '[request-cas] form fields missing',
-        filled.missing.join(',') + (filled.inputSummary ? ` | page: ${filled.inputSummary}` : ''),
+        filled.missing.join(',') +
+          (filled.inputSummary ? ` | page: ${filled.inputSummary}` : '') +
+          (typeof filled.emailStrategy === 'number' ? ` | emailStrategy: ${filled.emailStrategy}` : ''),
       )
       return { ok: false, reason: 'cams-unknown-response' }
     }
+    const diag = {
+      emailStrategy: filled.emailStrategy ?? 0,
+      submitDisabled: filled.submitDisabled ?? false,
+    }
     // Wait for the success screen (reference number) after submit.
+    // Capped well inside the overall deadline: a fast, diagnosable
+    // cams-unknown-response beats a 504 at the 30 s sandbox wall.
     try {
       await page.waitForFunction(
         () => document.body.innerText.toLowerCase().includes('reference number'),
-        { timeout: budget(25_000), polling: 500 },
+        { timeout: budget(15_000), polling: 500 },
       )
     } catch {
       // Submit may have happened without the success marker — read what
       // the page actually says instead of guessing.
       const text = await page.content().catch(() => '')
+      logSubmitOutcome(pageUrl, diag, text)
       return mapCamsResponse(200, text)
     }
     const text = await page.content()
+    logSubmitOutcome(pageUrl, diag, text)
     return mapCamsResponse(200, text)
   } catch (err) {
     console.info('[request-cas] browser submit failed', err instanceof Error ? err.message : 'unknown')

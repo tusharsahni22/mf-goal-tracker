@@ -1,6 +1,6 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   extractReferenceNumber,
   fyStartDate,
@@ -232,6 +232,58 @@ describe('submitViaBrowser (fake browser)', () => {
     })
     expect(await submitViaBrowser(validInput(), { launchBrowser: launcher })).toEqual({ ok: true })
   })
+
+  it('logs submit diagnostics on the timeout path', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const { launcher } = makeFakeLauncher({
+        successReady: false,
+        pageText: 'please complete the recaptcha before submitting',
+        fillResult: { ok: true, missing: [], email: 'a@b.com', emailStrategy: 3, submitDisabled: false },
+      })
+      expect(await submitViaBrowser(validInput(), { launchBrowser: launcher })).toEqual({
+        ok: false,
+        reason: 'cams-captcha',
+      })
+      const outcome = info.mock.calls.find((call) => call[0] === '[request-cas] submit outcome')
+      expect(outcome).toBeDefined()
+      const parsed = JSON.parse(String(outcome?.[1]))
+      expect(parsed.emailStrategy).toBe(3)
+      expect(parsed.submitDisabled).toBe(false)
+      expect(parsed.hasCaptcha).toBe(true)
+      expect(parsed.hasReference).toBe(false)
+      expect(parsed.hasSubmit).toBe(true)
+      expect(parsed.hasEmail).toBe(false)
+      expect(parsed.url).toBe(
+        'https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement',
+      )
+    } finally {
+      info.mockRestore()
+    }
+  })
+
+  it('logs submit diagnostics on the success path', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    try {
+      const { launcher } = makeFakeLauncher({
+        pageText: successText,
+        fillResult: { ok: true, missing: [], email: 'a@b.com', emailStrategy: 2, submitDisabled: false },
+      })
+      expect(await submitViaBrowser(validInput(), { launchBrowser: launcher })).toEqual({
+        ok: true,
+        referenceNumber: 'CP233385999',
+      })
+      const outcome = info.mock.calls.find((call) => call[0] === '[request-cas] submit outcome')
+      expect(outcome).toBeDefined()
+      const parsed = JSON.parse(String(outcome?.[1]))
+      expect(parsed.emailStrategy).toBe(2)
+      expect(parsed.submitDisabled).toBe(false)
+      expect(parsed.hasReference).toBe(true)
+      expect(parsed.hasCaptcha).toBe(false)
+    } finally {
+      info.mockRestore()
+    }
+  })
 })
 
 describe('request-cas handler', () => {
@@ -300,6 +352,12 @@ const FAKE_SUBMIT_SCRIPT = `<script>
   });
 </script>`
 
+const NO_SUCCESS_SUBMIT_SCRIPT = `<script>
+  document.getElementById('cas-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+  });
+</script>`
+
 const PLAIN_PASSWORD_FIELDS = `<label for="password">Password</label>
   <input type="password" id="password">
   <label for="confirmPassword">Confirm Password</label>
@@ -312,6 +370,8 @@ function fakeCamsPage(opts: {
   emailField: string
   passwordFields?: string
   asOnField?: string
+  /** Submit does nothing visible — the success screen never appears. */
+  noSuccess?: boolean
 }): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>CAS - CAMS+KFintech</title></head>
 <body>
@@ -336,8 +396,8 @@ function fakeCamsPage(opts: {
   <button type="submit">Submit</button>
   <button type="reset">Reset</button>
 </form>
-<div id="error" hidden></div>
-${FAKE_SUBMIT_SCRIPT}
+${opts.noSuccess ? '' : '<div id="error" hidden></div>'}
+${opts.noSuccess ? NO_SUCCESS_SUBMIT_SCRIPT : FAKE_SUBMIT_SCRIPT}
 </body></html>`
 }
 
@@ -376,7 +436,7 @@ const MATERIAL_AS_ON_FIELD = `<mat-form-field class="mat-mdc-form-field">
   </div>
 </mat-form-field>`
 
-async function runAgainstFakePage(html: string) {
+async function runAgainstFakePage(html: string, timeoutMs = 30_000) {
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'Content-Type': 'text/html' })
     res.end(html)
@@ -387,7 +447,7 @@ async function runAgainstFakePage(html: string) {
     return await submitViaBrowser(validInput(), {
       launchBrowser: realLaunchBrowser,
       pageUrl: `http://127.0.0.1:${port}/`,
-      timeoutMs: 30_000,
+      timeoutMs,
     })
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()))
@@ -432,6 +492,28 @@ describe('submitViaBrowser (real browser, local fake CAMS pages)', () => {
     async ({ html }) => {
       const res = await runAgainstFakePage(html)
       expect(res).toEqual({ ok: true, referenceNumber: 'CP233385999' })
+    },
+    60_000,
+  )
+
+  it(
+    'returns cams-unknown-response quickly when the success screen never appears',
+    async () => {
+      // Regression test for the live 30 s sandbox kill (3 Dec 2026): the
+      // old 25 s success wait ran the flow to ~30 s and the response was
+      // never delivered. With the capped budget the handler must answer
+      // well before the wall.
+      const start = Date.now()
+      const res = await runAgainstFakePage(
+        fakeCamsPage({
+          emailField: '<label for="email">Email</label>\n  <input type="email" id="email" name="email">',
+          noSuccess: true,
+        }),
+        8_000,
+      )
+      const elapsed = Date.now() - start
+      expect(res).toEqual({ ok: false, reason: 'cams-unknown-response' })
+      expect(elapsed).toBeLessThan(20_000)
     },
     60_000,
   )
