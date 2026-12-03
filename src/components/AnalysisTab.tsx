@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { classifyHolding, fifoGains, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
@@ -7,7 +7,7 @@ import { haptics } from '../lib/haptics'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
-import { LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview } from '../lib/tax'
+import { holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview } from '../lib/tax'
 import {
   dailyChangeSeries,
   drawdownSeries,
@@ -119,6 +119,7 @@ export default function AnalysisTab({
   buckets,
   onUpdateBuckets,
   redeemHoldingId,
+  focusBucketsNonce,
   onImportCas,
 }: {
   holdings: Holding[]
@@ -127,6 +128,7 @@ export default function AnalysisTab({
   buckets: Bucket[]
   onUpdateBuckets: (b: Bucket[]) => void
   redeemHoldingId?: string | null
+  focusBucketsNonce?: number
   /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
   onImportCas?: () => void
 }) {
@@ -148,8 +150,19 @@ export default function AnalysisTab({
   const [bucketListFilter, setBucketListFilter] = useState<'all' | 'linked' | 'unlinked'>('all')
   const [bucketListSort, setBucketListSort] = useState<'value' | 'name'>('value')
   const [deleteBucketId, setDeleteBucketId] = useState<string | null>(null)
-  // Hide-and-see groups: one open at a time; Actions open by default.
-  const [openGroup, setOpenGroup] = useState<'actions' | 'performance' | 'tax' | null>('actions')
+  // Hide-and-see groups: one open at a time; Actions open by default (or Tax & buckets when jumped from Goals/Funds).
+  const [openGroup, setOpenGroup] = useState<'actions' | 'performance' | 'tax' | null>(
+    (focusBucketsNonce ?? 0) > 0 ? 'tax' : 'actions',
+  )
+  const bucketsSectionRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!focusBucketsNonce) return
+    setOpenGroup('tax')
+    const id = requestAnimationFrame(() => {
+      bucketsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    })
+    return () => cancelAnimationFrame(id)
+  }, [focusBucketsNonce])
   const toggleGroup = (g: 'actions' | 'performance' | 'tax') =>
     setOpenGroup((cur) => (cur === g ? null : g))
   // Redeem preview: the summary rowline is always visible; the full editor
@@ -425,7 +438,7 @@ export default function AnalysisTab({
       )}
 
       <div className="space-y-4">
-        <div className="overflow-hidden rounded-3xl border shadow-sm" style={groupCardStyle}>
+        <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
           <Collapsible
             open={openGroup === 'actions'}
             onToggle={() => toggleGroup('actions')}
@@ -533,10 +546,16 @@ export default function AnalysisTab({
                               ariaLabel="Fund to preview redeeming"
                             />
                             <div className="block text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                              <span className="mb-1 block">Your slab rate (for debt funds and gold short-term gains)</span>
+                              <span className="mb-1 block">
+                                Your tax slab{' '}
+                                <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>
+                                  (applies to debt/liquid &amp; gold STCG; equity STCG is flat 20%)
+                                </span>
+                              </span>
                               <SegmentedSelect
                                 value={String(slabRate)}
                                 options={[
+                                  { value: '0', label: '0% slab' },
                                   { value: '0.05', label: '5% slab' },
                                   { value: '0.1', label: '10% slab' },
                                   { value: '0.2', label: '20% slab' },
@@ -547,6 +566,37 @@ export default function AnalysisTab({
                               />
                             </div>
                           </div>
+                          {redeemHolding && (() => {
+                            const lotSum = holdingLotSummary(redeemHolding)
+                            return (
+                              <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-2xl border p-3 sm:grid-cols-4" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
+                                <div>
+                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Total units</p>
+                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                                    {redeemHolding.units != null ? redeemHolding.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Fund value</p>
+                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                                    {inr(redeemHolding.currentValue)}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>STCG units</p>
+                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                                    {lotSum ? `${lotSum.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} (${inrShort(lotSum.stcgValue)})` : 'Needs CAS'}
+                                  </p>
+                                </div>
+                                <div>
+                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>LTCG units</p>
+                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                                    {lotSum ? `${lotSum.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} (${inrShort(lotSum.ltcgValue)})` : 'Needs CAS'}
+                                  </p>
+                                </div>
+                              </div>
+                            )
+                          })()}
                           <div className="mt-3 flex flex-wrap items-center gap-2">
                             <div className="flex rounded-full border p-1" role="group" aria-label="Redeem by amount or units" style={{ borderColor: 'var(--card-border)' }}>
                               {(['amount', 'units'] as const).map((m) => (
@@ -588,20 +638,33 @@ export default function AnalysisTab({
                           ) : (
                             <div className="mt-4 rounded-2xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
                               <p className="text-base leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                                If you sell {inr(preview.value)} of {shortFundName(redeemHolding.name)} today, about{' '}
-                                <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.totalTax)} goes as tax</strong> (
-                                {inr(preview.stcgTax)} short-term + {inr(preview.ltcgTax)} long-term), you keep about{' '}
-                                <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong>.
+                                You are redeeming <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong> of {shortFundName(redeemHolding.name)}:
+                                bank payout is about <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
+                                {preview.exitLoad > 0 ? ` (after ${inr(preview.exitLoad)} exit load)` : ' (₹0 exit load)'},
+                                and estimated ITR tax is <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.totalTax)}</strong> —
+                                net kept <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong>.
                               </p>
                               <div className="mt-3 space-y-1.5 text-sm">
-                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units)</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
-                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Total gain on those units</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.totalGain)}</strong></p>
-                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Short-term gain · tax at {preview.stcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
-                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Long-term gain · tax at {preview.ltcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong></p>
-                                {preview.ltcgGain > 0 && exemptionRemaining > 0 && (
+                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units)</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
+                                <p className="flex justify-between">
+                                  <span style={{ color: 'var(--text-secondary)' }}>
+                                    Exit load (Approx · {preview.exitLoadLabel})
+                                  </span>
+                                  <strong style={{ color: preview.exitLoad > 0 ? 'var(--error)' : 'var(--text-primary)' }}>
+                                    {preview.exitLoad > 0 ? `−${inr(preview.exitLoad)}` : '₹0'}
+                                  </strong>
+                                </p>
+                                <p className="flex justify-between border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
+                                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Estimated bank payout</span>
+                                  <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
+                                </p>
+                                <p className="flex justify-between pt-1"><span style={{ color: 'var(--text-secondary)' }}>Total capital gain on redeemed units</span><strong style={{ color: preview.totalGain >= 0 ? 'var(--success)' : 'var(--error)' }}>{preview.totalGain >= 0 ? '+' : ''}{inr(preview.totalGain)}</strong></p>
+                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>STCG ({preview.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.stcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
+                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.ltcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong></p>
+                                {preview.ltcgGain > 0 && exemptionRemaining > 0 && (preview.type === 'equity' || preview.type === 'gold') && (
                                   <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>LTCG exemption used by this redemption</span><strong style={{ color: 'var(--text-primary)' }}>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
                                 )}
-                                <p className="flex justify-between border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>You keep after tax</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
+                                <p className="flex justify-between border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Net kept after exit load &amp; estimated ITR tax</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
                               </div>
                               <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                                 Oldest units are sold first (FIFO). Rates shown next to each line so you can see why.
@@ -620,7 +683,7 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
 
-        <div className="overflow-hidden rounded-3xl border shadow-sm" style={groupCardStyle}>
+        <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
           <Collapsible
             open={openGroup === 'performance'}
             onToggle={() => toggleGroup('performance')}
@@ -916,7 +979,7 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
 
-        <div className="overflow-hidden rounded-3xl border shadow-sm" style={groupCardStyle}>
+        <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
           <Collapsible
             open={openGroup === 'tax'}
             onToggle={() => toggleGroup('tax')}
@@ -1106,7 +1169,7 @@ export default function AnalysisTab({
                   })}
                 </div>
 
-                <div className="mt-5">
+                <div ref={bucketsSectionRef} className="mt-5 scroll-mt-24">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Your buckets</p>
                     <button

@@ -4,6 +4,8 @@ import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas } from './
 import { clearState, loadState, saveState } from './lib/store'
 import { emptyState, seedAllocations, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
+import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
+import { metalCurrentValue } from './lib/assets'
 import { xirr } from './lib/xirr'
 import { classifyHolding, dayChangeForHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
@@ -88,6 +90,7 @@ export default function App() {
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
   const [focusHoldingId, setFocusHoldingId] = useState<string | null>(null)
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
+  const [focusBucketsNonce, setFocusBucketsNonce] = useState(0)
   const [chipSheetOpen, setChipSheetOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
@@ -347,7 +350,8 @@ export default function App() {
 
   const refreshNav = async (holdings: Holding[], quiet = false) => {
     const mfHoldings = holdings.filter((h) => (h.assetType ?? 'mf') === 'mf')
-    if (mfHoldings.length === 0) {
+    const hasMetals = holdings.some((h) => h.assetType === 'gold' || h.assetType === 'silver')
+    if (mfHoldings.length === 0 && !hasMetals) {
       setRefreshing(false)
       return
     }
@@ -356,9 +360,27 @@ export default function App() {
     const errors: string[] = []
     const failedFunds: string[] = []
     const codeCache = new Map<string, number | null>()
+    let metalPrices: LiveMetalPrices | null = null
+    if (hasMetals) {
+      try {
+        metalPrices = await fetchLiveMetalPrices(!quiet)
+      } catch (e) {
+        errors.push(`Precious metals: ${e instanceof Error ? e.message : 'Live price fetch failed'}`)
+      }
+    }
     const updated = await Promise.all(
       holdings.map(async (h) => {
-        if ((h.assetType ?? 'mf') !== 'mf') return h
+        const at = h.assetType ?? 'mf'
+        if ((at === 'gold' || at === 'silver') && metalPrices && (h.metalGrams ?? 0) > 0) {
+          const spot = at === 'gold' ? metalPrices.goldPerGramInr : metalPrices.silverPerGramInr
+          return {
+            ...h,
+            metalPricePerGram: spot,
+            metalPriceUpdatedAt: metalPrices.updatedAt,
+            currentValue: metalCurrentValue(h.metalGrams!, spot, at, h.metalPurity),
+          }
+        }
+        if (at !== 'mf') return h
         let code = h.schemeCode ?? null
         if (code == null) {
           const key = h.name.trim().toLowerCase()
@@ -706,7 +728,7 @@ export default function App() {
       {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, auth/avatar right.
           No value/amount anywhere in the header — the selected goal's amount lives on the
           Goal card on the Dashboard/Goals tab. */}
-      <header className="glass-bar sticky top-0 z-30 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
+      <header className="glass-bar sticky top-0 z-40 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
         <div className="flex w-full items-center justify-between gap-2">
           <button onClick={() => goTab('dashboard')} className="flex min-w-0 shrink-0 items-center gap-2.5 text-left" aria-label="Goal Tracker — home">
             <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: 'var(--gradient-brand)', boxShadow: 'var(--shadow-glow)' }}>
@@ -1079,7 +1101,7 @@ export default function App() {
       </div>
 
       {/* Desktop top nav — 4 primaries + More (same 4 + More system as mobile). */}
-      <nav className="relative z-30 mb-6 hidden gap-1 rounded-2xl border p-1 md:flex" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+      <nav className="relative z-20 mb-6 hidden gap-1 rounded-2xl border p-1 md:flex" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
         {DESKTOP_TABS.map((t) => {
           const meta = TABS.find((x) => x.id === t)!
           return (
@@ -1190,7 +1212,10 @@ export default function App() {
               mcAssumptions={mcAssumptions}
               onUpdateMcAssumptions={setMcAssumptions}
               onUpdateGoals={setGoals}
-              onManageBuckets={() => goTab('analysis')}
+              onManageBuckets={() => {
+                setFocusBucketsNonce((n) => n + 1)
+                goTab('analysis')
+              }}
             />
           </>
         )}
@@ -1218,7 +1243,10 @@ export default function App() {
             }}
             onAddHolding={handleAddHolding}
             onRefreshHoldingNav={refreshHoldingNav}
-            onManageBuckets={() => goTab('analysis')}
+            onManageBuckets={() => {
+              setFocusBucketsNonce((n) => n + 1)
+              goTab('analysis')
+            }}
             onImportCas={() => goTab('cas', 'primary')}
             forceAdd={holdingsForceAdd}
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
@@ -1264,6 +1292,7 @@ export default function App() {
             buckets={state.buckets ?? []}
             onUpdateBuckets={setBuckets}
             redeemHoldingId={redeemHoldingId}
+            focusBucketsNonce={focusBucketsNonce}
             onImportCas={() => goTab('cas', 'primary')}
           />
         )}

@@ -2,6 +2,9 @@ import type { AssetType, Holding } from './types'
 
 export const ASSET_TYPE_LABELS: Record<AssetType, string> = {
   mf: 'Mutual Fund',
+  bank: 'Bank Account',
+  gold: 'Gold (Physical / Digital)',
+  silver: 'Silver',
   epf: 'EPF',
   ppf: 'PPF',
   nps: 'NPS',
@@ -9,6 +12,36 @@ export const ASSET_TYPE_LABELS: Record<AssetType, string> = {
   rd: 'Recurring Deposit (RD)',
   stock: 'Stocks',
   bond: 'Bonds / SGB',
+}
+
+export const GOLD_PURITIES = [
+  { value: '24K', label: '24K (99.9% Pure)', factor: 1 },
+  { value: '22K', label: '22K (91.6%)', factor: 22 / 24 },
+  { value: '18K', label: '18K (75.0%)', factor: 18 / 24 },
+  { value: '14K', label: '14K (58.3%)', factor: 14 / 24 },
+] as const
+
+export const SILVER_PURITIES = [
+  { value: '999', label: '999 (99.9% Fine)', factor: 0.999 },
+  { value: '925', label: '925 (Sterling 92.5%)', factor: 0.925 },
+  { value: '900', label: '900 (90.0%)', factor: 0.9 },
+] as const
+
+export function metalPurityFactor(assetType: 'gold' | 'silver', purity?: string | null): number {
+  if (assetType === 'gold') {
+    return GOLD_PURITIES.find((p) => p.value === purity)?.factor ?? 1
+  }
+  return SILVER_PURITIES.find((p) => p.value === purity)?.factor ?? 0.999
+}
+
+export function metalCurrentValue(
+  grams: number,
+  spotPerGram24kOr999: number,
+  assetType: 'gold' | 'silver',
+  purity?: string | null,
+): number {
+  if (grams <= 0 || spotPerGram24kOr999 <= 0) return 0
+  return Math.round(grams * spotPerGram24kOr999 * metalPurityFactor(assetType, purity))
 }
 
 export const STATUTORY_RATES = {
@@ -92,6 +125,9 @@ export function nonMfAssetCurrentValue(h: Holding): number {
   const t = h.assetType ?? 'mf'
   if (t === 'stock' && h.units != null && h.stockPrice != null) {
     return Math.max(0, h.units * h.stockPrice)
+  }
+  if ((t === 'gold' || t === 'silver') && h.metalGrams != null && h.metalPricePerGram != null) {
+    return metalCurrentValue(h.metalGrams, h.metalPricePerGram, t, h.metalPurity)
   }
   return Math.max(0, h.currentValue)
 }

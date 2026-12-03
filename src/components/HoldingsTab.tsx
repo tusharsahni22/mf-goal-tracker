@@ -11,9 +11,14 @@ import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
 import {
   ASSET_TYPE_LABELS,
   fdMaturityValue,
+  GOLD_PURITIES,
+  metalCurrentValue,
+  metalPurityFactor,
   rdMaturityValue,
+  SILVER_PURITIES,
   STATUTORY_RATES,
 } from '../lib/assets'
+import { fetchLiveMetalPrices, type LiveMetalPrices } from '../lib/metals'
 import HoldingChart from './HoldingChart'
 import ConfirmSheet from './ConfirmSheet'
 import { Collapsible } from './Accordion'
@@ -86,7 +91,7 @@ export default function HoldingsTab({
   const [linkingId, setLinkingId] = useState<string | null>(null)
   const [linkQuery, setLinkQuery] = useState('')
   const [linkResults, setLinkResults] = useState<SchemeSearchResult[]>([])
-  const [assignGoal, setAssignGoal] = useState('goal-retirement')
+  const [assignGoal, setAssignGoal] = useState('')
   const [expandedChart, setExpandedChart] = useState<string | null>(null)
   const [expandedOrders, setExpandedOrders] = useState<string | null>(null)
   /** The ONE expanded holding — collapsed rows expand one at a time. */
@@ -125,6 +130,33 @@ export default function HoldingsTab({
   const [assetTenureMonths, setAssetTenureMonths] = useState('12')
   const [assetCurrentVal, setAssetCurrentVal] = useState('')
   const [assetStockPrice, setAssetStockPrice] = useState('')
+  const [bankAccountType, setBankAccountType] = useState<'savings' | 'salary' | 'current' | 'sweep'>('savings')
+  const [bankAccountRef, setBankAccountRef] = useState('')
+  const [metalPurity, setMetalPurity] = useState('24K')
+  const [metalGrams, setMetalGrams] = useState('')
+  const [purchaseDate, setPurchaseDate] = useState(localDateString())
+  const [liveMetals, setLiveMetals] = useState<LiveMetalPrices | null>(null)
+  const [fetchingMetals, setFetchingMetals] = useState(false)
+  const [metalError, setMetalError] = useState('')
+
+  const loadMetalPrices = async (force = false) => {
+    setFetchingMetals(true)
+    setMetalError('')
+    try {
+      const data = await fetchLiveMetalPrices(force)
+      setLiveMetals(data)
+    } catch (e) {
+      setMetalError(e instanceof Error ? e.message : 'Could not fetch live metal prices')
+    } finally {
+      setFetchingMetals(false)
+    }
+  }
+
+  useEffect(() => {
+    if (showAdd && (assetType === 'gold' || assetType === 'silver') && !liveMetals && !fetchingMetals) {
+      void loadMetalPrices(false)
+    }
+  }, [showAdd, assetType])
   const [hasPreCombine, setHasPreCombine] = useState<boolean>(() => {
     try {
       return Boolean(localStorage.getItem('mf-goal-tracker-pre-combine'))
@@ -133,16 +165,27 @@ export default function HoldingsTab({
     }
   })
   const [listSearch, setListSearch] = useState('')
-  const [listType, setListType] = useState<'all' | 'equity' | 'debt' | 'gold'>('all')
+  const [listType, setListType] = useState<'all' | 'equity' | 'debt' | 'metal' | 'bank'>('all')
   const [listLink, setListLink] = useState<'all' | 'linked' | 'unassigned'>('all')
   const [listSort, setListSort] = useState<'current' | 'gain' | 'gainPct' | 'invested' | 'name'>('current')
 
   const filteredSortedHoldings = useMemo(() => {
     const q = listSearch.trim().toLowerCase()
     const list = holdings.filter((h) => {
-      if (listType !== 'all' && classifyHolding(h) !== listType) return false
+      if (listType === 'bank') {
+        if (h.assetType !== 'bank') return false
+      } else if (listType === 'metal') {
+        if (classifyHolding(h) !== 'gold' && h.assetType !== 'gold' && h.assetType !== 'silver') return false
+      } else if (listType === 'debt') {
+        if (classifyHolding(h) !== 'debt' || h.assetType === 'bank') return false
+      } else if (listType === 'equity') {
+        if (classifyHolding(h) !== 'equity') return false
+      }
       if (listLink !== 'all') {
-        const linkedPct = Object.values(allocations[h.id] ?? {}).reduce((s, v) => s + v, 0)
+        const linkedPct = buckets.reduce(
+          (s, b) => s + b.members.filter((m) => m.holdingId === h.id).reduce((ms, m) => ms + m.percent, 0),
+          0,
+        )
         if (listLink === 'linked' && linkedPct <= 0) return false
         if (listLink === 'unassigned' && linkedPct >= 100) return false
       }
@@ -166,7 +209,7 @@ export default function HoldingsTab({
       }
       return b.currentValue - a.currentValue
     })
-  }, [holdings, allocations, listSearch, listType, listLink, listSort])
+  }, [holdings, buckets, listSearch, listType, listLink, listSort])
 
   // Totals mirror the Dashboard: pending-NAV holdings are excluded, and the
   // strip says so — never a total that silently mixes known + unknown values.
@@ -270,25 +313,41 @@ export default function HoldingsTab({
   }
 
   const submitNonMf = () => {
-    const name = assetName.trim() || ASSET_TYPE_LABELS[assetType]
+    const isMetal = assetType === 'gold' || assetType === 'silver'
+    const grams = parseFloat(metalGrams) || 0
+    const liveSpot =
+      assetType === 'gold'
+        ? (liveMetals?.goldPerGramInr ?? 0)
+        : assetType === 'silver'
+          ? (liveMetals?.silverPerGramInr ?? 0)
+          : 0
+    const defaultName = isMetal
+      ? `${assetType === 'gold' ? 'Gold' : 'Silver'} ${metalPurity}${grams > 0 ? ` (${grams}g)` : ''}`
+      : assetType === 'bank' && bankAccountRef.trim()
+        ? `${ASSET_TYPE_LABELS.bank} ••${bankAccountRef.trim()}`
+        : ASSET_TYPE_LABELS[assetType]
+    const name = assetName.trim() || defaultName
     const inv = parseFloat(invested) || 0
     const cur =
       assetType === 'stock' && units && assetStockPrice
         ? (parseFloat(units) || 0) * (parseFloat(assetStockPrice) || 0)
-        : parseFloat(assetCurrentVal) || inv
+        : isMetal && grams > 0 && liveSpot > 0
+          ? metalCurrentValue(grams, liveSpot, assetType, metalPurity)
+          : parseFloat(assetCurrentVal) || inv
     if (cur <= 0 && inv <= 0) return
     const id = uid('h')
     // Non-MF values are entered by the user, so the value is known (not pending).
-    const defaultTarget = goals.some((g) => g.id === assignGoal) ? assignGoal : goals[0]?.id
+    const targetGoalId = assignGoal && goals.some((g) => g.id === assignGoal) ? assignGoal : null
     onAddHolding(
       {
         id,
         name,
         assetType,
+        folio: assetType === 'bank' && bankAccountRef.trim() ? bankAccountRef.trim() : undefined,
         units: units ? parseFloat(units) || null : null,
         invested: inv > 0 ? inv : cur,
         currentValue: cur,
-        snapshotDate: localDateString(),
+        snapshotDate: purchaseDate || localDateString(),
         source: 'manual',
         interestRatePct: parseFloat(assetRate) || undefined,
         compoundingPerYear: parseInt(assetCompounding, 10) || undefined,
@@ -297,14 +356,32 @@ export default function HoldingsTab({
         yearlyContribution: parseFloat(assetYearly) || undefined,
         tenureMonths: parseInt(assetTenureMonths, 10) || undefined,
         stockPrice: parseFloat(assetStockPrice) || undefined,
+        bankAccountType: assetType === 'bank' ? bankAccountType : undefined,
+        metalPurity: isMetal ? metalPurity : undefined,
+        metalGrams: isMetal && grams > 0 ? grams : undefined,
+        metalPricePerGram: isMetal && liveSpot > 0 ? liveSpot : undefined,
+        metalPriceUpdatedAt: isMetal && liveMetals?.updatedAt ? liveMetals.updatedAt : undefined,
+        purchaseDate: isMetal ? (purchaseDate || localDateString()) : undefined,
+        transactions:
+          isMetal && (inv > 0 || cur > 0)
+            ? [
+                {
+                  date: purchaseDate || localDateString(),
+                  amount: inv > 0 ? inv : cur,
+                  description: `${assetType === 'gold' ? 'Gold' : 'Silver'} purchase (${metalPurity}${grams > 0 ? ` · ${grams}g` : ''})`,
+                },
+              ]
+            : undefined,
       },
-      defaultTarget ?? null,
+      targetGoalId,
     )
     setAssetName('')
     setInvested('')
     setAssetCurrentVal('')
     setUnits('')
     setAssetStockPrice('')
+    setBankAccountRef('')
+    setMetalGrams('')
     setShowAdd(false)
     haptics.success()
   }
@@ -422,7 +499,7 @@ export default function HoldingsTab({
             <div>
               <h3 className="font-semibold text-[var(--text)]">Add a holding or non-MF asset</h3>
               <p className="mt-1 text-xs text-[var(--muted)]">
-                Track Mutual Funds, EPF, PPF, NPS, Fixed Deposits, Recurring Deposits, Stocks, or Bonds/SGBs in one portfolio.
+                Track Mutual Funds, Bank Accounts, Gold &amp; Silver (live spot), EPF, PPF, NPS, FDs, RDs, Stocks, or Bonds/SGBs in one portfolio.
               </p>
             </div>
             <div className="w-full sm:w-60">
@@ -435,6 +512,9 @@ export default function HoldingsTab({
                   if (next === 'epf') setAssetRate(String(STATUTORY_RATES.epf.ratePct))
                   else if (next === 'ppf') setAssetRate(String(STATUTORY_RATES.ppf.ratePct))
                   else if (next === 'fd' || next === 'rd') setAssetRate('7.0')
+                  else if (next === 'bank') setAssetRate('3.0')
+                  else if (next === 'gold') setMetalPurity('24K')
+                  else if (next === 'silver') setMetalPurity('999')
                 }}
                 label="Asset type"
                 ariaLabel="Asset type"
@@ -465,16 +545,24 @@ export default function HoldingsTab({
             <div className="mt-4 space-y-3">
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <label className="text-xs font-medium text-[var(--muted)]">
-                  Name / Bank / Ticker
+                  {assetType === 'bank' ? 'Bank & account name' : assetType === 'gold' || assetType === 'silver' ? 'Label (optional)' : 'Name / Bank / Ticker'}
                   <input
                     value={assetName}
                     onChange={(e) => setAssetName(e.target.value)}
-                    placeholder={`e.g. ${ASSET_TYPE_LABELS[assetType]}`}
+                    placeholder={
+                      assetType === 'bank'
+                        ? 'e.g. HDFC Savings'
+                        : assetType === 'gold'
+                          ? 'e.g. 24K Gold Coin'
+                          : assetType === 'silver'
+                            ? 'e.g. 999 Silver Bar'
+                            : `e.g. ${ASSET_TYPE_LABELS[assetType]}`
+                    }
                     className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                   />
                 </label>
                 <label className="text-xs font-medium text-[var(--muted)]">
-                  Invested / Principal (₹)
+                  {assetType === 'gold' || assetType === 'silver' ? 'Purchase price paid (₹)' : assetType === 'bank' ? 'Opening / Invested (₹)' : 'Invested / Principal (₹)'}
                   <input
                     type="number"
                     value={invested}
@@ -506,6 +594,30 @@ export default function HoldingsTab({
                       />
                     </label>
                   </>
+                ) : assetType === 'gold' || assetType === 'silver' ? (
+                  <>
+                    <label className="text-xs font-medium text-[var(--muted)]">
+                      Weight (grams)
+                      <input
+                        type="number"
+                        step="any"
+                        min="0"
+                        value={metalGrams}
+                        onChange={(e) => setMetalGrams(e.target.value)}
+                        placeholder="e.g. 10"
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                      />
+                    </label>
+                    <label className="text-xs font-medium text-[var(--muted)]">
+                      Purchase date
+                      <input
+                        type="date"
+                        value={purchaseDate}
+                        onChange={(e) => setPurchaseDate(e.target.value)}
+                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                      />
+                    </label>
+                  </>
                 ) : (
                   <label className="text-xs font-medium text-[var(--muted)]">
                     Current balance / value (₹)
@@ -518,7 +630,7 @@ export default function HoldingsTab({
                     />
                   </label>
                 )}
-                {(assetType === 'epf' || assetType === 'ppf' || assetType === 'fd' || assetType === 'rd' || assetType === 'bond') && (
+                {(assetType === 'epf' || assetType === 'ppf' || assetType === 'fd' || assetType === 'rd' || assetType === 'bond' || assetType === 'bank') && (
                   <label className="text-xs font-medium text-[var(--muted)]">
                     Interest rate (% p.a.)
                     <input
@@ -531,6 +643,87 @@ export default function HoldingsTab({
                   </label>
                 )}
               </div>
+
+              {assetType === 'bank' && (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="text-xs font-medium text-[var(--muted)]">
+                    Account type
+                    <div className="mt-1">
+                      <SegmentedSelect
+                        value={bankAccountType}
+                        options={[
+                          { value: 'savings', label: 'Savings' },
+                          { value: 'salary', label: 'Salary' },
+                          { value: 'current', label: 'Current' },
+                          { value: 'sweep', label: 'Sweep FD' },
+                        ]}
+                        onChange={(v) => setBankAccountType(v as 'savings' | 'salary' | 'current' | 'sweep')}
+                        ariaLabel="Bank account type"
+                      />
+                    </div>
+                  </div>
+                  <label className="text-xs font-medium text-[var(--muted)]">
+                    Account last 4 digits / ref (optional — add multiple accounts)
+                    <input
+                      value={bankAccountRef}
+                      onChange={(e) => setBankAccountRef(e.target.value)}
+                      placeholder="e.g. 4821"
+                      className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                    />
+                  </label>
+                </div>
+              )}
+
+              {(assetType === 'gold' || assetType === 'silver') && (() => {
+                const purities = assetType === 'gold' ? GOLD_PURITIES : SILVER_PURITIES
+                const spotPure = assetType === 'gold' ? (liveMetals?.goldPerGramInr ?? 0) : (liveMetals?.silverPerGramInr ?? 0)
+                const factor = metalPurityFactor(assetType, metalPurity)
+                const effectivePerGram = spotPure * factor
+                const g = parseFloat(metalGrams) || 0
+                const liveVal = g > 0 && spotPure > 0 ? metalCurrentValue(g, spotPure, assetType, metalPurity) : 0
+                return (
+                  <div className="space-y-3 rounded-xl border p-3.5" style={{ borderColor: 'var(--border)', background: 'var(--input-bg)' }}>
+                    <div className="flex flex-wrap items-end justify-between gap-3">
+                      <div className="w-full sm:w-64">
+                        <SheetSelect
+                          value={metalPurity}
+                          options={purities.map((p) => ({ value: p.value, label: p.label }))}
+                          onChange={setMetalPurity}
+                          label="Purity"
+                          ariaLabel="Metal purity"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void loadMetalPrices(true)}
+                        disabled={fetchingMetals}
+                        className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                        style={{ borderColor: 'var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text)' }}
+                      >
+                        {fetchingMetals ? 'Fetching live rate…' : '↻ Refresh live price'}
+                      </button>
+                    </div>
+                    {metalError && <p className="text-xs text-[var(--error)]">{metalError}</p>}
+                    {spotPure > 0 && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        <span>
+                          Live {assetType === 'gold' ? '24K' : '999'} spot: <strong style={{ color: 'var(--text)' }}>{inr(Math.round(spotPure))}/g</strong>
+                          {' · '}
+                          {metalPurity}: <strong style={{ color: 'var(--text)' }}>{inr(Math.round(effectivePerGram))}/g</strong>
+                          {liveVal > 0 && (
+                            <>
+                              {' · '}Live value ({g}g): <strong style={{ color: 'var(--success)' }}>{inr(liveVal)}</strong>
+                            </>
+                          )}
+                        </span>
+                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          Source: {liveMetals?.source}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )
+              })()}
 
               {(assetType === 'fd' || assetType === 'rd') && (
                 <div className="grid gap-3 sm:grid-cols-3">
@@ -620,9 +813,12 @@ export default function HoldingsTab({
                 <div className="w-full sm:max-w-xs">
                   <SheetSelect
                     value={assignGoal}
-                    options={goals.map((g) => ({ value: g.id, label: g.name }))}
+                    options={[
+                      { value: '', label: 'Unassigned (no goal yet)' },
+                      ...goals.map((g) => ({ value: g.id, label: g.name })),
+                    ]}
                     onChange={setAssignGoal}
-                    label="Link to goal (100% on add)"
+                    label="Link to goal (optional)"
                     ariaLabel="Link to goal"
                   />
                 </div>
@@ -656,9 +852,12 @@ export default function HoldingsTab({
               <div className="w-full sm:max-w-xs">
                 <SheetSelect
                   value={assignGoal}
-                  options={goals.map((g) => ({ value: g.id, label: g.name }))}
+                  options={[
+                    { value: '', label: 'Unassigned (no goal yet)' },
+                    ...goals.map((g) => ({ value: g.id, label: g.name })),
+                  ]}
                   onChange={setAssignGoal}
-                  label="Assign to goal (100% on add — adjust the split below afterwards)"
+                  label="Assign to goal (optional — adjust split afterwards)"
                   ariaLabel="Assign to goal"
                 />
               </div>
@@ -706,7 +905,8 @@ export default function HoldingsTab({
               ['all', 'All'],
               ['equity', 'Equity'],
               ['debt', 'Debt'],
-              ['gold', 'Gold'],
+              ['metal', 'Metal'],
+              ['bank', 'Bank'],
             ] as const).map(([k, label]) => (
               <button
                 key={k}
@@ -785,7 +985,13 @@ export default function HoldingsTab({
           const gain = pending ? 0 : h.currentValue - h.invested
           const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
           const dc = pending ? null : dayChangeForHolding(h)
-          const xirr = pending ? null : realXirr(h.transactions ?? [], h.currentValue, localDateString())
+          const effectiveTxns =
+            h.transactions && h.transactions.length > 0
+              ? h.transactions
+              : h.purchaseDate && h.invested > 0
+                ? [{ date: h.purchaseDate, amount: h.invested }]
+                : []
+          const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
           // Read-only bucket slices for this holding (buckets are the routing layer).
           const slices = buckets.flatMap((b) =>
             b.members.filter((m) => m.holdingId === h.id).map((m) => ({ bucket: b, percent: m.percent })),
@@ -881,9 +1087,9 @@ export default function HoldingsTab({
                     <dd className="font-semibold" style={{ color: 'var(--text)' }}>
                       {xirr != null && Number.isFinite(xirr)
                         ? pct(xirr * 100)
-                        : (h.transactions ?? []).length === 0
+                        : effectiveTxns.length === 0
                           ? 'Needs purchase dates'
-                          : '—'}
+                          : `${pct(gainPct)} abs. (short period)`}
                     </dd>
                   </div>
                   <div>
@@ -899,7 +1105,16 @@ export default function HoldingsTab({
                 </Explain>
                 {(() => {
                   const via = brokerDisplayName(h.broker)
-                  const bits = [via ? `via ${via}` : null, h.folio ? `Folio ${h.folio}` : null].filter(Boolean)
+                  const at = h.assetType ?? 'mf'
+                  const bits = [
+                    via ? `via ${via}` : null,
+                    at === 'bank' && h.bankAccountType ? `${h.bankAccountType} account` : null,
+                    h.folio ? (at === 'bank' ? `A/c ••${h.folio}` : `Folio ${h.folio}`) : null,
+                    (at === 'gold' || at === 'silver') && h.metalPurity ? `${h.metalPurity}` : null,
+                    (at === 'gold' || at === 'silver') && h.metalGrams ? `${h.metalGrams}g` : null,
+                    (at === 'gold' || at === 'silver') && h.purchaseDate ? `Bought ${fmtDate(h.purchaseDate)}` : null,
+                    (at === 'gold' || at === 'silver') && h.metalPricePerGram ? `Live spot ${inr(Math.round(h.metalPricePerGram * metalPurityFactor(at, h.metalPurity)))}/g` : null,
+                  ].filter(Boolean)
                   return bits.length > 0 ? (
                     <p className="mt-2 text-xs font-medium text-[var(--muted)]">{bits.join(' · ')}</p>
                   ) : null

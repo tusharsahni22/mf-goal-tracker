@@ -330,10 +330,17 @@ export default function Dashboard({
   const gain = current - knownInvested
   const gainPct = knownInvested > 0 ? (gain / knownInvested) * 100 : 0
   const isEmpty = holdings.length === 0
-  const folioCount = useMemo(
-    () => new Set(holdings.map((h) => h.folio).filter((f): f is string => !!f)).size,
-    [holdings],
-  )
+  const folioCount = useMemo(() => {
+    const set = new Set<string>()
+    for (const h of holdings) {
+      if (!h.folio) continue
+      for (const part of h.folio.split(',')) {
+        const trimmed = part.trim()
+        if (trimmed) set.add(trimmed)
+      }
+    }
+    return set.size
+  }, [holdings])
 
   const codes = useMemo(
     () => holdings.filter((h) => h.units != null && h.units > 0 && h.schemeCode != null).map((h) => h.schemeCode as number),

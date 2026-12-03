@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 export interface SelectOption {
   value: string
@@ -67,71 +68,148 @@ export function SheetSelect({
   placeholder?: string
 }) {
   const [open, setOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number; width: number }>({ top: 0, left: 0, width: 240 })
   const current = options.find((o) => o.value === value)
+
+  useEffect(() => {
+    if (!open) return
+    const updatePos = () => {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (rect) {
+        setMenuPos({ top: rect.bottom + 6, left: rect.left, width: rect.width })
+      }
+    }
+    updatePos()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('resize', updatePos)
+    window.addEventListener('scroll', updatePos, true)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('resize', updatePos)
+      window.removeEventListener('scroll', updatePos, true)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
   return (
-    <div>
+    <div className="relative">
       {label && (
         <span className="mb-1 block text-xs font-semibold" style={{ color: 'var(--text-2)' }}>
           {label}
         </span>
       )}
       <button
+        ref={triggerRef}
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={() => setOpen((v) => !v)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-label={ariaLabel ?? label}
-        className="flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-medium"
+        className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left text-sm font-medium"
         style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
       >
         <span className="min-w-0 truncate">{current ? current.label : placeholder}</span>
         <span aria-hidden style={{ color: 'var(--text-muted)' }}>▾</span>
       </button>
       {open && (
-        <div className="fixed inset-0 z-50" role="dialog" aria-label={ariaLabel ?? label}>
-          <button
-            className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
-            aria-label="Close options"
-            onClick={() => setOpen(false)}
-          />
-          <div className="sheet-panel">
-            <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
-              <p className="text-sm font-bold" style={{ color: 'var(--text)' }}>{label ?? 'Choose'}</p>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Close options"
-                className="rounded-full px-2 py-1 text-sm font-bold"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                ✕
-              </button>
-            </div>
-            <div className="sheet-body px-2 pb-4" role="listbox" aria-label={ariaLabel ?? label}>
-              {options.map((o) => (
+        <>
+          {/* Desktop: portaled dropdown directly below trigger so sibling cards/stacking contexts never overlap it */}
+          {typeof document !== 'undefined' &&
+            createPortal(
+              <div className="hidden md:block">
                 <button
-                  key={o.value}
                   type="button"
-                  role="option"
-                  aria-selected={o.value === value}
-                  onClick={() => {
-                    onChange(o.value)
-                    setOpen(false)
+                  className="fixed inset-0 z-[998] cursor-default"
+                  aria-label="Close options"
+                  onClick={() => setOpen(false)}
+                />
+                <div
+                  role="listbox"
+                  aria-label={ariaLabel ?? label}
+                  className="fixed z-[999] max-h-64 overflow-y-auto rounded-2xl border p-1.5 shadow-xl"
+                  style={{
+                    top: menuPos.top,
+                    left: menuPos.left,
+                    width: menuPos.width,
+                    background: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
                   }}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium"
-                  style={
-                    o.value === value
-                      ? { background: 'var(--accent-soft)', color: 'var(--primary)' }
-                      : { color: 'var(--text)' }
-                  }
                 >
-                  <span className="min-w-0 truncate">{o.label}</span>
-                  {o.value === value && <span aria-hidden>✓</span>}
+                  {options.map((o) => (
+                    <button
+                      key={o.value}
+                      type="button"
+                      role="option"
+                      aria-selected={o.value === value}
+                      onClick={() => {
+                        onChange(o.value)
+                        setOpen(false)
+                      }}
+                      className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2 text-left text-sm font-medium hover:bg-black/[0.04] dark:hover:bg-white/[0.04]"
+                      style={
+                        o.value === value
+                          ? { background: 'var(--accent-soft)', color: 'var(--primary)' }
+                          : { color: 'var(--text)' }
+                      }
+                    >
+                      <span className="min-w-0 truncate">{o.label}</span>
+                      {o.value === value && <span aria-hidden>✓</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>,
+              document.body,
+            )}
+
+          {/* Mobile: bottom sheet */}
+          <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-label={ariaLabel ?? label}>
+            <button
+              className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
+              aria-label="Close options"
+              onClick={() => setOpen(false)}
+            />
+            <div className="sheet-panel">
+              <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
+                <p className="text-sm font-bold" style={{ color: 'var(--text)' }}>{label ?? 'Choose'}</p>
+                <button
+                  type="button"
+                  onClick={() => setOpen(false)}
+                  aria-label="Close options"
+                  className="rounded-full px-2 py-1 text-sm font-bold"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  ✕
                 </button>
-              ))}
+              </div>
+              <div className="sheet-body px-2 pb-4" role="listbox" aria-label={ariaLabel ?? label}>
+                {options.map((o) => (
+                  <button
+                    key={o.value}
+                    type="button"
+                    role="option"
+                    aria-selected={o.value === value}
+                    onClick={() => {
+                      onChange(o.value)
+                      setOpen(false)
+                    }}
+                    className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-medium"
+                    style={
+                      o.value === value
+                        ? { background: 'var(--accent-soft)', color: 'var(--primary)' }
+                        : { color: 'var(--text)' }
+                    }
+                  >
+                    <span className="min-w-0 truncate">{o.label}</span>
+                    {o.value === value && <span aria-hidden>✓</span>}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
-        </div>
+        </>
       )}
     </div>
   )

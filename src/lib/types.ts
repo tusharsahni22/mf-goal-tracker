@@ -10,7 +10,7 @@ export interface Tx {
 
 export type HoldingSource = 'snapshot' | 'cas' | 'manual'
 
-export type AssetType = 'mf' | 'epf' | 'ppf' | 'nps' | 'fd' | 'rd' | 'stock' | 'bond'
+export type AssetType = 'mf' | 'epf' | 'ppf' | 'nps' | 'fd' | 'rd' | 'stock' | 'bond' | 'bank' | 'gold' | 'silver'
 
 export interface Holding {
   id: string
@@ -70,6 +70,13 @@ export interface Holding {
   fxRate?: number
   isSgb?: boolean
   sgbIssuePrice?: number
+  /** Bank account & precious metal fields. */
+  bankAccountType?: 'savings' | 'salary' | 'current' | 'sweep'
+  metalPurity?: string
+  metalGrams?: number | null
+  metalPricePerGram?: number | null
+  metalPriceUpdatedAt?: string | null
+  purchaseDate?: string | null
 }
 
 export interface Goal {

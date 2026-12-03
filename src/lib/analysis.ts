@@ -16,9 +16,10 @@ export type AssetClass = 'equity' | 'debt' | 'gold'
 /** Simple name-based classification. Liquid / debt funds are the safe bucket; gold funds/ETFs are gold; the rest is equity. */
 export function classifyHolding(h: Holding): AssetClass {
   const t = h.assetType ?? 'mf'
-  if (t === 'epf' || t === 'ppf' || t === 'fd' || t === 'rd' || t === 'bond') {
+  if (t === 'epf' || t === 'ppf' || t === 'fd' || t === 'rd' || t === 'bond' || t === 'bank') {
     return h.isSgb ? 'gold' : 'debt'
   }
+  if (t === 'gold' || t === 'silver') return 'gold'
   if (t === 'stock') return 'equity'
   if (t === 'nps') return 'equity'
   const n = h.name.toLowerCase()
