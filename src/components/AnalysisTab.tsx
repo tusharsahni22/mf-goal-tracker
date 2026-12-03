@@ -91,12 +91,12 @@ function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
       return { label: 'Keep', tone: 'mint' }
     case 'equity-to-safe':
       return {
-        label: `Move ${inrShort(r.moveAmount)} — safe`,
+        label: `Move ${inr(r.moveAmount)} — safe`,
         tone: 'amber',
       }
     case 'safe-to-equity':
       return {
-        label: `Move ${inrShort(r.moveAmount)} — equity`,
+        label: `Move ${inr(r.moveAmount)} — equity`,
         tone: 'amber',
       }
   }
@@ -106,8 +106,8 @@ function driftText(r: { action: RebalanceAction; drift: number }): string {
   if (r.action === 'no-holdings') return 'No holdings'
   if (r.action === 'on-track') return 'On target'
   return r.drift > 0
-    ? `Equity +${pct(Math.abs(r.drift), 0)}% over`
-    : `Equity −${pct(Math.abs(r.drift), 0)}% under`
+    ? `Equity +${pct(Math.abs(r.drift), 0)} over`
+    : `Equity −${pct(Math.abs(r.drift), 0)} under`
 }
 
 /** Plain words for an exit-load rule: the fetched schedule when the rule

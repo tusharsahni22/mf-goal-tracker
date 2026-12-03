@@ -128,7 +128,7 @@ export function portfolioValueSeries(
   }
   const sorted = [...dates].sort()
   const hasTxns = holdings.some((h) => (h.transactions ?? []).length > 0)
-  return sorted.map((date) => {
+  const out = sorted.map((date) => {
     let value = 0
     for (const h of withUnits) {
       const held = unitsOnDate(h, date)
@@ -158,6 +158,11 @@ export function portfolioValueSeries(
     }
     return { date, value, invested }
   })
+  // Trim leading empty points before the first holding/investment date (e.g. goal-filtered charts).
+  while (out.length > 0 && out[0].value <= 0 && (out[0].invested == null || out[0].invested <= 0)) {
+    out.shift()
+  }
+  return out
 }
 
 /** Daily portfolio change (₹) from NAV moves, last N days. */

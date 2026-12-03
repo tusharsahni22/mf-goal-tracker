@@ -65,7 +65,7 @@ function greeting(): string {
 }
 
 function shortDate(ms: number): string {
-  return new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+  return new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })
 }
 
 function Card({
@@ -105,22 +105,31 @@ function KpiCard({
   value,
   sub,
   accent,
+  updating,
 }: {
   label: string
   value: string
   sub: string
   accent?: 'green' | 'red'
+  updating?: boolean
 }) {
   return (
     <div
       className="rounded-2xl border p-4 shadow-sm"
       style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
     >
-      <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
-        {label}
-      </p>
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+          {label}
+        </p>
+        {updating && (
+          <span className="text-[10px] font-semibold" style={{ color: 'var(--primary)' }}>
+            Refreshing…
+          </span>
+        )}
+      </div>
       <p
-        className="mt-1.5 break-words text-xl font-bold sm:text-2xl"
+        className={`mt-1.5 break-words text-xl font-bold sm:text-2xl ${updating ? 'opacity-60' : ''}`}
         style={{ color: accent === 'green' ? 'var(--success)' : accent === 'red' ? 'var(--error)' : 'var(--text-primary)' }}
       >
         {value}
@@ -146,7 +155,21 @@ function TypeDonut({
     { label: 'Liquid / Debt', value: debt, color: 'var(--amber)' },
     { label: 'Gold', value: gold, color: 'var(--success)' },
   ].filter((s) => s.value > 0)
-  const biggest = [...segs].sort((a, b) => b.value - a.value)[0]
+  // Largest-remainder rounding so integer slice percentages always sum to 100%.
+  const roundedPcts = (() => {
+    if (total <= 0 || segs.length === 0) return segs.map(() => 0)
+    const raw = segs.map((s) => (s.value / total) * 100)
+    const floors = raw.map((p) => Math.floor(p))
+    let rem = 100 - floors.reduce((a, b) => a + b, 0)
+    const order = raw
+      .map((p, i) => ({ i, frac: p - floors[i] }))
+      .sort((a, b) => b.frac - a.frac)
+    const out = [...floors]
+    for (let k = 0; k < order.length && rem > 0; k++, rem--) out[order[k].i] += 1
+    return out
+  })()
+  const biggestIdx = segs.reduce((best, s, i) => (s.value > (segs[best]?.value ?? -1) ? i : best), 0)
+  const biggest = segs[biggestIdx]
   const R = 46
   const C = 2 * Math.PI * R
   let offset = 0
@@ -176,20 +199,20 @@ function TypeDonut({
             return el
           })}
           <text x="60" y="58" textAnchor="middle" fontSize="15" fontWeight="700" fill="var(--text-primary)">
-            {biggest ? pct((biggest.value / total) * 100, 0) : '—'}
+            {biggest ? `${roundedPcts[biggestIdx]}%` : '—'}
           </text>
           <text x="60" y="74" textAnchor="middle" fontSize="10" fill="var(--text-secondary)">
             {biggest ? biggest.label : ''}
           </text>
         </svg>
         <ul className="min-w-0 flex-1 space-y-2">
-          {segs.map((s) => (
+          {segs.map((s, idx) => (
             <li key={s.label} className="flex items-center justify-between gap-2 text-sm">
               <span className="flex min-w-0 items-center gap-2">
                 <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: s.color }} />
                 <span className="truncate" style={{ color: 'var(--text-primary)' }}>{s.label}</span>
               </span>
-              <b style={{ color: 'var(--text-primary)' }}>{pct((s.value / total) * 100, 0)}</b>
+              <b style={{ color: 'var(--text-primary)' }}>{roundedPcts[idx]}%</b>
             </li>
           ))}
         </ul>
@@ -293,6 +316,7 @@ export default function Dashboard({
   onImportCas,
   onAddFund,
   onCreateGoal,
+  onRestoreBackup,
   onRefreshNav,
   refreshing,
   onGoGoals,
@@ -318,6 +342,7 @@ export default function Dashboard({
   onImportCas: () => void
   onAddFund: () => void
   onCreateGoal: () => void
+  onRestoreBackup?: () => void
   onGoGoals?: () => void
   onGoFunds?: () => void
   onSelectGoal: (id: string | null) => void
@@ -761,15 +786,30 @@ export default function Dashboard({
             </p>
             {upcoming.length > 0 && (
               <ul className="mt-3 divide-y text-sm" style={{ borderColor: 'var(--card-border)' }}>
-                {upcoming.map((u) => (
-                  <li key={u.sip.id} className="flex items-center justify-between gap-2 py-2">
-                    <span className="min-w-0 truncate" style={{ color: 'var(--text-secondary)' }}>{u.sip.name}</span>
-                    <span className="shrink-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      {fmtDate(u.dueDate)} ({u.daysAway === 0 ? 'today' : `in ${u.daysAway}d`}) ·{' '}
-                      <strong style={{ color: 'var(--text-primary)' }}>{inr(u.sip.amount)}</strong>
-                    </span>
-                  </li>
-                ))}
+                {upcoming.map((u) => {
+                  const h = holdings.find((x) => x.id === u.sip.holdingId)
+                  const nameCount = holdings.filter((x) => x.name === u.sip.name).length
+                  const folioSuffix =
+                    nameCount > 1 && h?.folio
+                      ? ` · Folio …${h.folio.replace(/\s+/g, '').slice(-4)}`
+                      : ''
+                  return (
+                    <li key={u.sip.id} className="flex items-center justify-between gap-2 py-2">
+                      <span className="min-w-0 truncate" style={{ color: 'var(--text-secondary)' }}>
+                        {u.sip.name}
+                        {folioSuffix && (
+                          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                            {folioSuffix}
+                          </span>
+                        )}
+                      </span>
+                      <span className="shrink-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                        {fmtDate(u.dueDate)} ({u.daysAway === 0 ? 'today' : `in ${u.daysAway}d`}) ·{' '}
+                        <strong style={{ color: 'var(--text-primary)' }}>{inr(u.sip.amount)}</strong>
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             )}
           </Card>
@@ -904,18 +944,20 @@ export default function Dashboard({
   const kpiGrid = (
     <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
       <KpiCard label="Invested" value={isEmpty ? '—' : inr(kpi.invested)} sub={kpi.investedSub} />
-      <KpiCard label="Current value" value={isEmpty ? '—' : inr(kpi.current)} sub={kpi.currentSub} />
+      <KpiCard label="Current value" value={isEmpty ? '—' : inr(kpi.current)} sub={kpi.currentSub} updating={refreshing && !isEmpty} />
       <KpiCard
         label="Gain / loss"
         value={isEmpty ? '—' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`}
         sub={kpi.gainSub}
         accent={isEmpty ? undefined : kpi.gain >= 0 ? 'green' : 'red'}
+        updating={refreshing && !isEmpty}
       />
       <KpiCard
         label="XIRR"
         value={isEmpty || kpi.xirr == null ? '—' : `${pct(kpi.xirr, 2)}${kpi.xirrStar ? '*' : ''}`}
         sub={kpi.xirrSub}
         accent={isEmpty || kpi.xirr == null ? undefined : kpi.xirr > 0 ? 'green' : kpi.xirr < 0 ? 'red' : undefined}
+        updating={refreshing && !isEmpty}
       />
     </div>
   )
@@ -1127,7 +1169,7 @@ export default function Dashboard({
               {dayChange >= 0 ? '+' : '−'}
               {inr(Math.abs(dayChange))}
             </span>{' '}
-            · tap for fund-by-fund ▾
+            · tap for fund-by-fund
           </>
         ) : (
           'Today’s change — tap to refresh NAV'
@@ -1209,6 +1251,14 @@ export default function Dashboard({
               <button onClick={onCreateGoal} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
                 create a goal first
               </button>
+              {onRestoreBackup && (
+                <>
+                  {' '}·{' '}
+                  <button onClick={onRestoreBackup} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
+                    restore from a backup
+                  </button>
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -1300,9 +1350,10 @@ export default function Dashboard({
           className="rounded-xl border px-4 py-3 text-xs leading-relaxed"
           style={{ borderColor: 'var(--warning)', background: 'color-mix(in srgb, var(--warning) 8%, transparent)', color: 'var(--text-secondary)' }}
         >
-          Upload a Detailed CAS (Import tab) to get real units and transactions — then the NAV refresh
-          revalues each holding every day and the XIRR becomes live. This is a tracking tool, not
-          investment advice. Past returns do not guarantee future returns.
+          {!hasUnits && !hasTxns
+            ? 'Upload a Detailed CAS (Import tab) to get real units and transactions — then the NAV refresh revalues each holding every day and the XIRR becomes live. '
+            : ''}
+          This is a tracking tool, not investment advice. Past returns do not guarantee future returns.
         </p>
       )}
     </div>

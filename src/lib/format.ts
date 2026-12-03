@@ -2,21 +2,33 @@
 const nz = (n: number): number => (n === 0 ? 0 : n)
 
 export function inr(n: number): string {
-  return '₹' + Math.round(nz(n)).toLocaleString('en-IN')
+  const rounded = Math.round(nz(n))
+  if (rounded === 0) return '₹0'
+  return (rounded < 0 ? '−₹' : '₹') + Math.abs(rounded).toLocaleString('en-IN')
+}
+
+export function signedInr(n: number): string {
+  const rounded = Math.round(nz(n))
+  if (rounded > 0) return `+₹${rounded.toLocaleString('en-IN')}`
+  if (rounded < 0) return `−₹${Math.abs(rounded).toLocaleString('en-IN')}`
+  return '₹0'
 }
 
 export function inrPrecise(n: number): string {
+  const v = nz(n)
   return (
-    '₹' +
-    nz(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    (v < 0 ? '−₹' : '₹') +
+    Math.abs(v).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
   )
 }
 
 export function inrShort(n: number): string {
   const v = nz(n)
-  if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`
-  if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`
-  if (Math.abs(v) >= 1e3) return `₹${(v / 1e3).toFixed(1)}k`
+  const sign = v < 0 ? '−' : ''
+  const abs = Math.abs(v)
+  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)} Cr`
+  if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(2)} L`
+  if (abs >= 1e3) return `${sign}₹${(abs / 1e3).toFixed(1)}k`
   return inr(v)
 }
 

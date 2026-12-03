@@ -226,7 +226,7 @@ export default function RetirementTab({
               Retire at {retireAge}
             </h2>
             <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-              Target {inr(goal.targetAmount)} by {fmtDate(goal.targetDate)} · {s.monthsLeft} months left ·
+              Target {inrShort(goal.targetAmount)} by {fmtDate(goal.targetDate)} · {s.monthsLeft} months left ·
               current pot is everything allocated to {goal.name} ({s.holdingCount} holdings).
             </p>
           </div>
@@ -274,7 +274,7 @@ export default function RetirementTab({
             <p className="text-xs" style={{ color: 'var(--muted)' }}>on paths that run out</p>
           </div>
           <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>Median pot at retirement</p>
+            <p className="text-xs" style={{ color: 'var(--muted)' }}>Median pot at retirement (Monte Carlo)</p>
             <p className="mt-1 text-lg font-bold" style={{ color: 'var(--text)' }}>{inrShort(verdict.mc.p50AtRetirement)}</p>
             <p className="text-xs" style={{ color: 'var(--muted)' }}>
               10th: {inrShort(verdict.mc.p10AtRetirement)} · 90th: {inrShort(verdict.mc.p90AtRetirement)}
@@ -305,12 +305,12 @@ export default function RetirementTab({
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
           {shortfall > 0 ? (
             <li>
-              At the expected 11% return your pot lands at {inr(range.expected)} — {inr(shortfall)} short
+              At a fixed 11% return your pot lands at {inrShort(range.expected)} — {inrShort(shortfall)} short
               of the {inrShort(goal.targetAmount)} target.
             </li>
           ) : (
             <li>
-              At the expected 11% return your pot lands at {inr(range.expected)}, covering the{' '}
+              At a fixed 11% return your pot lands at {inrShort(range.expected)}, covering the{' '}
               {inrShort(goal.targetAmount)} target.
             </li>
           )}
@@ -557,8 +557,8 @@ export default function RetirementTab({
         </Collapsible>
       </div>
 
-      {/* Sticky on mobile: re-runs the simulation with the current inputs. */}
-      <div className="sticky bottom-20 z-10 md:hidden">
+      {/* Mobile: re-runs the simulation with the current inputs (in-flow so it never covers cards). */}
+      <div className="md:hidden">
         <button
           type="button"
           className="btn-primary w-full"

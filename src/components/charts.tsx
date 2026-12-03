@@ -86,7 +86,7 @@ export function LineChart({
   const gid = useId()
   const [sel, setSel] = useState<number | null>(null)
   const padL = 46
-  const padR = 10
+  const padR = 12
   const padT = 12
   const padB = 26
   const all = series.flatMap((s) => s.points)
@@ -186,7 +186,14 @@ export function LineChart({
             </g>
           ))}
           {xTicks.map((t, i) => (
-            <text key={i} x={X(t)} y={height - 8} textAnchor="middle" fontSize="10" fill="var(--text-muted)">
+            <text
+              key={i}
+              x={X(t)}
+              y={height - 8}
+              textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}
+              fontSize="10"
+              fill="var(--text-muted)"
+            >
               {xFmt(t)}
             </text>
           ))}

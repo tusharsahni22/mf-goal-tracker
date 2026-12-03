@@ -469,8 +469,6 @@ export default function GoalsTab({
     return (
       <div className="space-y-4 pt-3">
         <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
-          <Rowline label="Projections — at 8% / 11% / 14%" value={`${inrShort(range.conservative)} / ${inrShort(range.expected)} / ${inrShort(range.optimistic)}`} />
-          <Rowline label="Monte Carlo P10 / P50 / P90" value={`${inrShort(mc.p10)} / ${inrShort(mc.p50)} / ${inrShort(mc.p90)}`} />
           <Rowline
             label="Per-goal XIRR · 1-day change"
             value={
@@ -484,7 +482,10 @@ export default function GoalsTab({
             }
           />
           <Rowline label="Invested · Gain" value={`${inr(s.invested)} · ${s.gain >= 0 ? '+' : '−'}${pct(Math.abs(s.gainPct), 1)}`} />
-          <Rowline label="SIP needed · Planned SIP" value={`${s.gap > 0 ? `${inr(s.sipAt10)}/mo` : '—'} · ${sip > 0 ? `${inr(sip)}/mo` : 'Not set'}`} />
+          <Rowline
+            label="SIP needed · Planned SIP"
+            value={`${s.gap > 0 ? `Needs ${inr(s.sipAt10)}/mo` : 'On target'} · ${sip > 0 ? `${inr(sip)}/mo` : 'Not set'}`}
+          />
           <Rowline
             label="Projected finish"
             value={
@@ -570,14 +571,14 @@ export default function GoalsTab({
             Where it lands by {fmtDate(g.targetDate)} — at {sip > 0 ? `${inr(sip)}/mo SIP` : 'no SIP'}
           </p>
           <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
-            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Conservative · 8%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(range.conservative)}</p></div>
-            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Expected · 11%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(range.expected)}</p></div>
-            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Optimistic · 14%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(range.optimistic)}</p></div>
+            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Conservative · 8%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.conservative)}</p></div>
+            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Expected · 11%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.expected)}</p></div>
+            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Optimistic · 14%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.optimistic)}</p></div>
           </div>
           <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--card-border)' }}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                Monte Carlo probability: <span>{pct(mc.probabilityPct, 0)}</span>
+                Monte Carlo probability: <span>{pct(mc.probabilityPct, mc.probabilityPct > 0 && mc.probabilityPct < 1 ? 1 : 0)}</span>
               </p>
               <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{mc.plainWords}</span>
             </div>
@@ -784,32 +785,36 @@ export default function GoalsTab({
         <div className="divide-y rounded-3xl border shadow-sm" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}>
           {topStats.map((s) => renderGoalRow(s))}
           {showGrouped && (
-            <div className="px-4 py-3">
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap()
-                  setGroupOpen((v) => !v)
-                }}
-                aria-expanded={groupOpen}
-                className="block w-full text-left"
-              >
-                <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                  <b className="min-w-0 flex-1 text-sm" style={{ color: 'var(--text-primary)' }}>
-                    {groupedStats.map((s) => s.goal.name).join(' · ')}
-                  </b>
-                  <span className="shrink-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    <b style={{ color: 'var(--text-primary)' }}>{inr(groupedCurrent)}</b>
-                    {' · '}combined mapped
+            groupedStats.length === 1 ? (
+              renderGoalRow(groupedStats[0])
+            ) : (
+              <div className="px-4 py-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    haptics.tap()
+                    setGroupOpen((v) => !v)
+                  }}
+                  aria-expanded={groupOpen}
+                  className="block w-full text-left"
+                >
+                  <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <b className="min-w-0 flex-1 text-sm" style={{ color: 'var(--text-primary)' }}>
+                      {groupedStats.map((s) => s.goal.name).join(' · ')}
+                    </b>
+                    <span className="shrink-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
+                      <b style={{ color: 'var(--text-primary)' }}>{inr(groupedCurrent)}</b>
+                      {` across ${groupedStats.length} goals · tap to expand`}
+                    </span>
                   </span>
-                </span>
-              </button>
-              {groupOpen && (
-                <div className="mt-3 space-y-3 border-l-2 pl-3" style={{ borderColor: 'var(--card-border)' }}>
-                  {groupedStats.map((s) => renderGoalRow(s))}
-                </div>
-              )}
-            </div>
+                </button>
+                {groupOpen && (
+                  <div className="mt-3 space-y-3 border-l-2 pl-3" style={{ borderColor: 'var(--card-border)' }}>
+                    {groupedStats.map((s) => renderGoalRow(s))}
+                  </div>
+                )}
+              </div>
+            )
           )}
         </div>
       )}
@@ -865,7 +870,10 @@ export default function GoalsTab({
         * SIP needed assumes a 10% p.a. return and equal monthly SIPs — illustrative only, not a guarantee.
         Projections use 8% / 11% / 14% p.a. on the current value plus the planned SIP; they are not
         predictions. Progress % uses current value ÷ target amount. Per-goal XIRR is allocation-weighted
-        from CAS transactions — it shows “—” until a Detailed CAS is uploaded.
+        from CAS transactions
+        {holdings.some((h) => (h.transactions ?? []).length > 0)
+          ? '.'
+          : ' — it shows “—” until a Detailed CAS is uploaded.'}
       </p>
 
       {confirmDeleteId && (

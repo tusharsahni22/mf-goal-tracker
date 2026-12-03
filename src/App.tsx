@@ -163,6 +163,14 @@ export default function App() {
   }, [mcAssumptions])
   // Planner inputs lifted to App so the Expenses tab and the Retirement tab
   // share one value (single source of truth). Persisted like DOB.
+  const [expenseIsAssumed, setExpenseIsAssumed] = useState<boolean>(() => {
+    try {
+      const v = Number(localStorage.getItem('mf-goal-tracker-monthly-expense'))
+      return !(Number.isFinite(v) && v > 0)
+    } catch {
+      return true
+    }
+  })
   const [monthlyExpenseToday, setMonthlyExpenseToday] = useState<number>(() => {
     try {
       const v = Number(localStorage.getItem('mf-goal-tracker-monthly-expense'))
@@ -171,6 +179,15 @@ export default function App() {
       return 50_000
     }
   })
+  const updateMonthlyExpense = (n: number) => {
+    setExpenseIsAssumed(false)
+    setMonthlyExpenseToday(n)
+    try {
+      localStorage.setItem('mf-goal-tracker-monthly-expense', String(n))
+    } catch {
+      // ignore
+    }
+  }
   const [retireAge, setRetireAge] = useState<number>(() => {
     try {
       const v = Number(localStorage.getItem('mf-goal-tracker-retire-age'))
@@ -189,13 +206,12 @@ export default function App() {
   })
   useEffect(() => {
     try {
-      localStorage.setItem('mf-goal-tracker-monthly-expense', String(monthlyExpenseToday))
       localStorage.setItem('mf-goal-tracker-retire-age', String(retireAge))
       localStorage.setItem('mf-goal-tracker-inflation-pct', String(inflationPct))
     } catch {
       // ignore
     }
-  }, [monthlyExpenseToday, retireAge, inflationPct])
+  }, [retireAge, inflationPct])
 
   // Issue 10c: date of birth (default 22/07/2000) — ages in the Retirement tab
   // are derived from it. Persisted; also stored on state for future use.
@@ -1252,6 +1268,7 @@ export default function App() {
             onSelectGoal={setSelectedGoalId}
             onOpenDaySheet={() => setChipSheetOpen(true)}
             onImportCas={() => goTab('cas', 'primary')}
+            onRestoreBackup={() => goTab('backup', 'primary')}
             onGoGoals={() => goTab('goals', 'primary')}
             onGoFunds={() => goTab('holdings', 'primary')}
             onAddFund={() => {
@@ -1362,7 +1379,8 @@ export default function App() {
         {tab === 'expenses' && (
           <ExpensesTab
             monthlyExpenseToday={monthlyExpenseToday}
-            onUpdateMonthlyExpense={setMonthlyExpenseToday}
+            expenseIsAssumed={expenseIsAssumed}
+            onUpdateMonthlyExpense={updateMonthlyExpense}
             retireAge={retireAge}
             inflationPct={inflationPct}
             dateOfBirth={dateOfBirth}
@@ -1382,7 +1400,7 @@ export default function App() {
               update({ dateOfBirth: dob })
             }}
             monthlyExpenseToday={monthlyExpenseToday}
-            onUpdateMonthlyExpense={setMonthlyExpenseToday}
+            onUpdateMonthlyExpense={updateMonthlyExpense}
             retireAge={retireAge}
             onUpdateRetireAge={setRetireAge}
             inflationPct={inflationPct}

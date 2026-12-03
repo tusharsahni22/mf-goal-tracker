@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { AppState } from '../lib/types'
 import { exportJson, importJson } from '../lib/store'
-import { localDateString } from '../lib/format'
+import { fmtDate, localDateString } from '../lib/format'
 import { haptics, isHapticsEnabled, setHapticsEnabled } from '../lib/haptics'
 import ConfirmSheet from './ConfirmSheet'
 import { Collapsible } from './Accordion'
@@ -54,6 +54,7 @@ export default function BackupTab({
   const [busyCasDelete, setBusyCasDelete] = useState(false)
   const [isDragOver, setIsDragOver] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const fileInputRef = useRef<HTMLInputElement>(null)
   // In-app confirm (no window.confirm — native dialogs are auto-dismissed by
   // automated browsers and suppressed by some webviews, so the button looked dead).
   const [confirm, setConfirm] = useState<
@@ -63,6 +64,7 @@ export default function BackupTab({
     | { kind: 'cas' }
     | { kind: 'buckets' }
     | { kind: 'reset' }
+    | { kind: 'restore'; parsed: AppState; savedAt: string | null }
     | null
   >(null)
 
@@ -100,11 +102,25 @@ export default function BackupTab({
       setMessage('Buckets, fund groups, and activity log cleared.')
     } else if (confirm.kind === 'reset') {
       onReset()
+    } else if (confirm.kind === 'restore') {
+      onImport(confirm.parsed)
+      const bCount = confirm.parsed.buckets?.length ?? 0
+      setMessage(
+        `Backup restored successfully: ${confirm.parsed.holdings.length} holdings, ${confirm.parsed.goals.length} goals, ${bCount} buckets.`,
+      )
     }
     setConfirm(null)
   }
 
   const confirmCopy: Record<NonNullable<typeof confirm>['kind'], { title: string; body: string; confirmLabel: string }> = {
+    restore:
+      confirm?.kind === 'restore'
+        ? {
+            title: 'Restore this backup?',
+            body: `This backup has ${confirm.parsed.holdings.length} holdings, ${confirm.parsed.goals.length} goals, ${confirm.parsed.buckets?.length ?? 0} buckets${confirm.savedAt ? `, saved ${confirm.savedAt}` : ''}. Restore will replace what's here now.`,
+            confirmLabel: 'Restore',
+          }
+        : { title: 'Restore backup?', body: '', confirmLabel: 'Restore' },
     demo: {
       title: 'Load demo data?',
       body: 'Load the 29 Nov 2026 demo snapshot (7 holdings, 7 goals — sample data, not your data)? Your current data will be replaced. Export a backup first if you have added anything you want to keep.',
@@ -141,11 +157,14 @@ export default function BackupTab({
     try {
       const text = await file.text()
       const parsed = importJson(text)
-      onImport(parsed)
-      const bCount = parsed.buckets?.length ?? 0
-      setMessage(
-        `Backup restored successfully: ${parsed.holdings.length} holdings, ${parsed.goals.length} goals, ${bCount} buckets.`,
-      )
+      let savedAt: string | null = null
+      try {
+        const raw = JSON.parse(text) as { exportedAt?: string }
+        if (raw.exportedAt) savedAt = fmtDate(raw.exportedAt.slice(0, 10))
+      } catch {
+        // ignore
+      }
+      setConfirm({ kind: 'restore', parsed, savedAt })
     } catch (e) {
       setMessage(e instanceof Error ? `Import failed: ${e.message}` : 'Import failed.')
     }
@@ -184,6 +203,13 @@ export default function BackupTab({
           <button onClick={doExport} className="btn-primary text-sm">
             Export backup (JSON)
           </button>
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            className="btn-ghost text-sm font-semibold"
+          >
+            Restore backup
+          </button>
         </div>
         <label
           onDragOver={(e) => {
@@ -204,6 +230,7 @@ export default function BackupTab({
           }}
         >
           <input
+            ref={fileInputRef}
             type="file"
             accept="application/json"
             className="sr-only"

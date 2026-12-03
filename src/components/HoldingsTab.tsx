@@ -211,6 +211,8 @@ export default function HoldingsTab({
     })
   }, [holdings, buckets, listSearch, listType, listLink, listSort])
 
+  const [filtersOpen, setFiltersOpen] = useState(false)
+
   // Totals mirror the Dashboard: pending-NAV holdings are excluded, and the
   // strip says so — never a total that silently mixes known + unknown values.
   const investedTotal = holdings.reduce((s, h) => s + h.invested, 0)
@@ -403,7 +405,7 @@ export default function HoldingsTab({
               onClick={() => setConfirmCombine(true)}
               className="rounded-lg border border-[var(--border-strong)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
             >
-              Combine same funds ({countDuplicateGroups(holdings)})
+              Combine same funds — {countDuplicateGroups(holdings)} {countDuplicateGroups(holdings) === 1 ? 'group' : 'groups'}
             </button>
           ) : (cloudPreCombine || hasPreCombine) ? (
             <button
@@ -899,73 +901,97 @@ export default function HoldingsTab({
       )}
 
       {holdings.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {([
-              ['all', 'All'],
-              ['equity', 'Equity'],
-              ['debt', 'Debt'],
-              ['metal', 'Metal'],
-              ['bank', 'Bank'],
-            ] as const).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setListType(k)}
-                className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-                style={
-                  listType === k
-                    ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
-                    : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-                }
-              >
-                {label}
-              </button>
-            ))}
-            <span className="mx-1 hidden h-4 w-px bg-[var(--border)] sm:inline-block" aria-hidden />
-            {([
-              ['all', 'All links'],
-              ['linked', 'Linked'],
-              ['unassigned', 'Unassigned'],
-            ] as const).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setListLink(k)}
-                className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-                style={
-                  listLink === k
-                    ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
-                    : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-                }
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+        <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
+          {/* Mobile compact bar: search + Filters toggle + count */}
+          <div className="flex items-center gap-2 sm:hidden">
             <input
               type="search"
               value={listSearch}
               onChange={(e) => setListSearch(e.target.value)}
-              placeholder="Search fund, folio, broker…"
-              className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
+              placeholder="Search fund, folio…"
+              className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs"
             />
-            <SegmentedSelect
-              value={listSort}
-              options={[
-                { value: 'current', label: 'Value: High → Low' },
-                { value: 'gain', label: 'Gain ₹: High → Low' },
-                { value: 'gainPct', label: 'Gain %: High → Low' },
-                { value: 'invested', label: 'Invested: High → Low' },
-                { value: 'name', label: 'Name: A → Z' },
-              ]}
-              onChange={(v) => setListSort(v as typeof listSort)}
-              ariaLabel="Sort holdings"
-            />
-            <span className="text-[11px] text-[var(--muted)]">
-              {filteredSortedHoldings.length}/{holdings.length}
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              className="min-h-0 shrink-0 rounded-full border border-[var(--border-strong)] px-3 py-1 text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              Filters{(listType !== 'all' || listLink !== 'all') ? ` (${(listType !== 'all' ? 1 : 0) + (listLink !== 'all' ? 1 : 0)})` : ''} {filtersOpen ? '▴' : '▾'}
+            </button>
+            <span className="shrink-0 text-[11px] text-[var(--muted)]">
+              {filteredSortedHoldings.length} of {holdings.length} funds
             </span>
+          </div>
+
+          <div className={`${filtersOpen ? 'flex' : 'hidden'} flex-wrap items-center justify-between gap-2 sm:flex`}>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {([
+                ['all', 'All'],
+                ['equity', 'Equity'],
+                ['debt', 'Debt'],
+                ['metal', 'Metal'],
+                ['bank', 'Bank'],
+              ] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setListType(k)}
+                  className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                  style={
+                    listType === k
+                      ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
+                      : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+              <span className="mx-1 hidden h-4 w-px bg-[var(--border)] sm:inline-block" aria-hidden />
+              {([
+                ['all', 'All links'],
+                ['linked', 'Linked'],
+                ['unassigned', 'Unassigned'],
+              ] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setListLink(k)}
+                  className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
+                  style={
+                    listLink === k
+                      ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
+                      : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+              <input
+                type="search"
+                value={listSearch}
+                onChange={(e) => setListSearch(e.target.value)}
+                placeholder="Search fund, folio, broker…"
+                className="hidden min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:block sm:w-52 sm:flex-none"
+              />
+              <SegmentedSelect
+                value={listSort}
+                options={[
+                  { value: 'current', label: 'Value: High → Low' },
+                  { value: 'gain', label: 'Gain ₹: High → Low' },
+                  { value: 'gainPct', label: 'Gain %: High → Low' },
+                  { value: 'invested', label: 'Invested: High → Low' },
+                  { value: 'name', label: 'Name: A → Z' },
+                ]}
+                onChange={(v) => setListSort(v as typeof listSort)}
+                ariaLabel="Sort holdings"
+              />
+              <span className="hidden text-[11px] text-[var(--muted)] sm:inline">
+                {filteredSortedHoldings.length} of {holdings.length} funds
+              </span>
+            </div>
           </div>
         </div>
       )}
@@ -1006,12 +1032,19 @@ export default function HoldingsTab({
                 summary={
                   <span className="block min-w-0">
                     <span className="flex items-baseline justify-between gap-2">
-                      <span className="min-w-0 truncate font-semibold text-[var(--text)]">{shortName(h.name)}</span>
+                      <span className="min-w-0 flex-1 font-semibold text-[var(--text)]">
+                        {shortName(h.name)}
+                        {holdings.filter((x) => x.name === h.name).length > 1 && h.folio && (
+                          <span className="ml-1.5 inline-block rounded-full border border-[var(--border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
+                            Folio …{h.folio.replace(/\s+/g, '').slice(-4)}
+                          </span>
+                        )}
+                      </span>
                       <span
                         className="shrink-0 whitespace-nowrap text-sm font-semibold"
                         style={{ color: pending ? 'var(--amber)' : 'var(--text)' }}
                       >
-                        {pending ? '— pending NAV' : inrShort(h.currentValue)}
+                        {pending ? '— pending NAV' : inr(h.currentValue)}
                       </span>
                     </span>
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">

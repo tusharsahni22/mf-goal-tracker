@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { Goal } from '../lib/types'
-import { fmtDate, inr, inrShort } from '../lib/format'
+import { fmtDate, inr, inrShort, monthsUntil } from '../lib/format'
 import { finishDateISO, glideEquityPct, monthsToReach, projectValue } from '../lib/analysis'
 import { LineChart } from './charts'
 
@@ -35,20 +35,23 @@ export default function GoalCharts({
   const gap = Math.max(0, goal.targetAmount - current)
   const [extraSip, setExtraSip] = useState(0)
 
-  // Projection horizon: until the slowest (8%) line closes the gap, capped at 10y.
+  // One source of truth for remaining horizon (matches GoalsTab s.monthsLeft).
+  const totalMonths = monthsUntil(goal.targetDate)
   const monthsAt8 = monthsToReach(current, goal.targetAmount, sip, 0.08)
   const monthsAt11 = monthsToReach(current, goal.targetAmount, sip, 0.11)
   const monthsAt14 = monthsToReach(current, goal.targetAmount, sip, 0.14)
-  const horizon = Math.min(120, Math.max(12, monthsAt8))
+  const horizon = totalMonths > 0 ? Math.min(120, totalMonths) : Math.min(120, Math.max(12, monthsAt8))
   const months = Array.from({ length: horizon + 1 }, (_, m) => m)
   const rateLine = (rate: number) => months.map((m) => ({ x: m, y: projectValue(current, sip, m, rate) }))
 
-  // Glide path: equity % at each year remaining until the target date.
-  const totalMonths = Math.max(0, Math.round((new Date(goal.targetDate + 'T00:00:00').getTime() - Date.now()) / (30.44 * 24 * 3600 * 1000)))
+  // Glide path: use months when < 12m remain so "2 months left" never shows as "1y".
+  const useMonthsGlide = totalMonths < 12
   const glideYears = Math.max(1, Math.ceil(totalMonths / 12))
-  const glidePoints = Array.from({ length: glideYears + 1 }, (_, y) => y) // y = years left
-  const equityLine = glidePoints.map((y) => ({ x: y, y: glideEquityPct(y * 12) }))
-  const liquidLine = glidePoints.map((y) => ({ x: y, y: 100 - glideEquityPct(y * 12) }))
+  const glidePoints = useMonthsGlide
+    ? Array.from({ length: Math.max(1, totalMonths) + 1 }, (_, m) => m)
+    : Array.from({ length: glideYears + 1 }, (_, y) => y)
+  const equityLine = glidePoints.map((v) => ({ x: v, y: glideEquityPct(useMonthsGlide ? v : v * 12) }))
+  const liquidLine = glidePoints.map((v) => ({ x: v, y: 100 - glideEquityPct(useMonthsGlide ? v : v * 12) }))
 
   // Same 11% expected rate as the goal card's finish date — one source of truth.
   const baseFinishMonths = monthsToReach(current, goal.targetAmount, sip, 0.11)
@@ -78,12 +81,21 @@ export default function GoalCharts({
               ]}
             />
             <p className="mt-2 text-sm leading-relaxed text-slate-500">
-              At your current SIP of {inr(sip)}/month, this goal closes in about{' '}
-              <strong style={{ color: 'var(--text-primary)' }}>{monthsAt11} months (11%)</strong>
-              {monthsAt8 !== monthsAt11 && (
-                <> — {monthsAt8} months at 8%, {monthsAt14} months at 14%</>
+              {totalMonths > 0 && monthsAt11 > totalMonths ? (
+                <>
+                  At your current SIP of {inr(sip)}/month, this goal won&rsquo;t close by the target date ({totalMonths} months left) — at 11% it would take{' '}
+                  <strong style={{ color: 'var(--text-primary)' }}>{monthsAt11} months</strong>.
+                </>
+              ) : (
+                <>
+                  At your current SIP of {inr(sip)}/month, this goal closes in about{' '}
+                  <strong style={{ color: 'var(--text-primary)' }}>{monthsAt11} months (11%)</strong>
+                  {monthsAt8 !== monthsAt11 && (
+                    <> — {monthsAt8} months at 8%, {monthsAt14} months at 14%</>
+                  )}
+                  .
+                </>
               )}
-              .
             </p>
           </>
         )}
@@ -91,19 +103,19 @@ export default function GoalCharts({
 
       <Card
         title="Glide path"
-        sub="As the goal date gets closer, money should move from equity (growth) to liquid (safety). This is the plan for this goal — equity % falls as the years left shrink."
+        sub="As the goal date gets closer, money should move from equity (growth) to liquid (safety). This is the plan for this goal — equity % falls as the target date nears."
       >
         <LineChart
           height={200}
           yFmt={(n) => `${Math.round(n)}%`}
-          xFmt={(y) => (y === 0 ? 'Target' : `${y}y`)}
+          xFmt={(v) => (v === 0 ? 'Target' : useMonthsGlide ? `${Math.round(v)}m` : `${Math.round(v)}y`)}
           series={[
             { label: 'Equity', color: 'var(--primary)', points: equityLine },
             { label: 'Liquid / safe', color: '#22c55e', points: liquidLine },
           ]}
         />
         <p className="mt-2 text-sm leading-relaxed text-slate-500">
-          Right now, with {glideYears} year{glideYears === 1 ? '' : 's'} left, about{' '}
+          Right now, with {totalMonths} month{totalMonths === 1 ? '' : 's'} left, about{' '}
           <strong style={{ color: 'var(--text-primary)' }}>{glideEquityPct(totalMonths)}% equity</strong> is the
           plan for this goal. Check the glide drift for this goal in the goal card above.
         </p>

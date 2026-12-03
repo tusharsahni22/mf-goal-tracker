@@ -18,6 +18,7 @@ function ageOn(dob: string, on: string): number {
  */
 export default function ExpensesTab({
   monthlyExpenseToday,
+  expenseIsAssumed = false,
   onUpdateMonthlyExpense,
   retireAge,
   inflationPct,
@@ -25,6 +26,7 @@ export default function ExpensesTab({
   onGoRetirement,
 }: {
   monthlyExpenseToday: number
+  expenseIsAssumed?: boolean
   onUpdateMonthlyExpense: (n: number) => void
   retireAge: number
   inflationPct: number
@@ -60,14 +62,20 @@ export default function ExpensesTab({
             min={0}
             step={1000}
             inputMode="numeric"
-            value={monthlyExpenseToday}
+            value={expenseIsAssumed ? '' : monthlyExpenseToday}
+            placeholder="50000 (assumed)"
             onChange={(e) => onUpdateMonthlyExpense(Math.max(0, Number(e.target.value) || 0))}
-            className="w-full max-w-xs rounded-xl border px-3 py-2.5 text-base font-semibold"
+            className="min-w-0 flex-1 max-w-xs rounded-xl border px-3 py-2.5 text-base font-semibold"
             style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
             aria-describedby="monthly-expense-help"
           />
-          <span className="text-sm" style={{ color: 'var(--muted)' }}>/ month</span>
+          <span className="shrink-0 whitespace-nowrap text-sm" style={{ color: 'var(--muted)' }}>/ month</span>
         </div>
+        {expenseIsAssumed && (
+          <p className="mt-2 text-xs font-medium" style={{ color: 'var(--amber)' }}>
+            Not set yet — using an assumed {inr(monthlyExpenseToday)}/mo in Retirement. Enter your real monthly spend above.
+          </p>
+        )}
         <p id="monthly-expense-help" className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
           Include everything — rent, food, transport, bills, fun. If you are not
           sure, start with your best guess; you can refine it any time.
