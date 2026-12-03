@@ -523,7 +523,12 @@ export default function Dashboard({
         investedSub: kpiSub.invested,
         currentSub: kpiSub.current,
         gainSub: kpiSub.gain,
-        xirrSub: 'Per year',
+        xirrSub:
+          liveXirr != null || snapshotXirr > 0
+            ? 'Per year'
+            : hasTxns
+              ? 'Needs since-inception CAS'
+              : 'Needs Detailed CAS',
       }
     }
     const s = selectedStat

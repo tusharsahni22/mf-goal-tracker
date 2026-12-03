@@ -10,6 +10,8 @@ interface GoalPayload {
   targetDate: string
   monthlySip?: number
   note?: string
+  isRetirement?: boolean
+  safe?: boolean
 }
 
 function sanitizeGoal(raw: unknown): GoalPayload | null {
@@ -24,6 +26,8 @@ function sanitizeGoal(raw: unknown): GoalPayload | null {
     targetDate: typeof g.targetDate === 'string' ? g.targetDate : '',
     monthlySip: typeof g.monthlySip === 'number' ? g.monthlySip : Number(g.monthlySip) || 0,
     note: typeof g.note === 'string' ? g.note : '',
+    isRetirement: Boolean(g.isRetirement),
+    safe: Boolean(g.safe),
   }
 }
 

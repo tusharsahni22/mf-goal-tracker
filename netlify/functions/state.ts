@@ -92,6 +92,8 @@ export const handler: Handler = async (event) => {
                   targetDate: typeof g.targetDate === 'string' ? g.targetDate : '',
                   monthlySip: Number(g.monthlySip) || 0,
                   note: typeof g.note === 'string' ? g.note : '',
+                  ...(g.isRetirement ? { isRetirement: true } : { isRetirement: false }),
+                  ...(g.safe ? { safe: true } : { safe: false }),
                   userId: user.uid,
                   updatedAt: now,
                 },

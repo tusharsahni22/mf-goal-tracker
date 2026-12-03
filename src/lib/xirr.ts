@@ -6,12 +6,18 @@ import type { Tx } from './types'
  * `finalValue` + `finalDate`: current value treated as a redemption on that date.
  * Returns annualised rate as a decimal (0.0843 = 8.43%), or null if it cannot converge.
  */
+function parseFlowDate(s: string): Date {
+  if (!s) return new Date(NaN)
+  if (/^\d{4}-\d{2}-\d{2}/.test(s)) return new Date(s.slice(0, 10) + 'T00:00:00')
+  return new Date(s)
+}
+
 export function xirr(txns: Tx[], finalValue: number, finalDate: string): number | null {
   const flows: { date: Date; amount: number }[] = txns
-    .filter((t) => t.amount !== 0)
-    .map((t) => ({ date: new Date(t.date + 'T00:00:00'), amount: -t.amount }))
-  const end = new Date(finalDate + 'T00:00:00')
-  if (Number.isNaN(end.getTime()) || finalValue <= 0) return null
+    .map((t) => ({ date: parseFlowDate(t.date), amount: -Number(t.amount) }))
+    .filter((f) => Number.isFinite(f.amount) && f.amount !== 0 && !Number.isNaN(f.date.getTime()))
+  const end = parseFlowDate(finalDate)
+  if (Number.isNaN(end.getTime()) || !Number.isFinite(finalValue) || finalValue <= 0) return null
   flows.push({ date: end, amount: finalValue })
   if (flows.length < 2) return null
 
@@ -32,34 +38,40 @@ export function xirr(txns: Tx[], finalValue: number, finalDate: string): number 
       0,
     )
 
-  let r = 0.1
-  for (let i = 0; i < 100; i++) {
-    const v = npv(r)
-    const d = dNpv(r)
-    if (!Number.isFinite(v) || !Number.isFinite(d) || d === 0) break
-    const next = r - v / d
-    if (Math.abs(next - r) < 1e-7 && next > -0.9999 && next <= 10) return next
-    r = next
-    if (r <= -0.9999 || r > 10) break
-  }
-
-  // Bisection fallback on [-0.99, 10] when Newton-Raphson overshoots on unsorted/oscillating flows
-  let lo = -0.99
-  let hi = 10
-  let fLo = npv(lo)
-  const fHi = npv(hi)
-  if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) return null
-  for (let i = 0; i < 60; i++) {
-    const mid = (lo + hi) / 2
-    const fMid = npv(mid)
-    if (!Number.isFinite(fMid)) return null
-    if (Math.abs(fMid) < 1e-6 || (hi - lo) / 2 < 1e-7) return mid
-    if (fLo * fMid <= 0) {
-      hi = mid
-    } else {
-      lo = mid
-      fLo = fMid
+  for (const startR of [0.1, 0.0, 0.25, -0.15]) {
+    let r = startR
+    for (let i = 0; i < 80; i++) {
+      const v = npv(r)
+      const d = dNpv(r)
+      if (!Number.isFinite(v) || !Number.isFinite(d) || d === 0) break
+      const next = r - v / d
+      if (Math.abs(next - r) < 1e-7 && next > -0.9999 && next <= 100) return next
+      r = next
+      if (r <= -0.9999 || r > 100) break
     }
   }
-  return (lo + hi) / 2
+
+  // Multi-bracket bisection fallback when Newton-Raphson overshoots or flows oscillate
+  const grid = [-0.99, -0.95, -0.9, -0.8, -0.6, -0.4, -0.2, -0.1, 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1, 2, 5, 10, 50, 100]
+  for (let g = 0; g < grid.length - 1; g++) {
+    let lo = grid[g]
+    let hi = grid[g + 1]
+    let fLo = npv(lo)
+    const fHi = npv(hi)
+    if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) continue
+    for (let i = 0; i < 60; i++) {
+      const mid = (lo + hi) / 2
+      const fMid = npv(mid)
+      if (!Number.isFinite(fMid)) break
+      if (Math.abs(fMid) < 1e-6 || (hi - lo) / 2 < 1e-7) return mid
+      if (fLo * fMid <= 0) {
+        hi = mid
+      } else {
+        lo = mid
+        fLo = fMid
+      }
+    }
+    return (lo + hi) / 2
+  }
+  return null
 }

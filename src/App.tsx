@@ -253,7 +253,11 @@ export default function App() {
               (cloud.goals?.length ?? 0) > 0
                 ? bucketsFromAllocations(cloud.allocations ?? {}, cloud.holdings, cloud.goals)
                 : migratedBuckets
-            setState({ ...cloud, buckets: hydratedBuckets, navError: null, navFailedFunds: [] })
+            const syncedAllocations =
+              hydratedBuckets.length > 0
+                ? allocationsFromBuckets(hydratedBuckets, cloud.holdings ?? [], cloud.goals ?? [])
+                : (cloud.allocations ?? {})
+            setState({ ...cloud, buckets: hydratedBuckets, allocations: syncedAllocations, navError: null, navFailedFunds: [] })
             cloudHydratedRef.current = true
             setSyncStatus('synced')
             if (needsDailyNavRefresh(cloud.lastNavRefresh, cloud.holdings)) {
@@ -994,8 +998,16 @@ export default function App() {
                       type="button"
                       onClick={async () => {
                         setUserMenuOpen(false)
+                        if (syncTimerRef.current) {
+                          clearTimeout(syncTimerRef.current)
+                          syncTimerRef.current = null
+                          try {
+                            await saveCloudState(state)
+                          } catch {
+                            // best-effort flush before sign out
+                          }
+                        }
                         cloudHydratedRef.current = false
-                        if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
                         clearState()
                         try {
                           localStorage.removeItem('mf-goal-tracker-selected-goal')
@@ -1331,11 +1343,23 @@ export default function App() {
           <BackupTab
             state={state}
             user={user}
+            syncStatus={syncStatus}
             theme={theme}
             onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             onImport={(s) => {
-              update({ ...s })
-              setNotice('Backup imported.')
+              const migratedBuckets = Array.isArray(s.buckets) ? migrateBucketShapes(s.buckets) : []
+              const hydratedBuckets =
+                migratedBuckets.length === 0 && (s.holdings?.length ?? 0) > 0 && (s.goals?.length ?? 0) > 0
+                  ? bucketsFromAllocations(s.allocations ?? {}, s.holdings, s.goals)
+                  : migratedBuckets
+              const syncedAllocations =
+                hydratedBuckets.length > 0
+                  ? allocationsFromBuckets(hydratedBuckets, s.holdings ?? [], s.goals ?? [])
+                  : (s.allocations ?? {})
+              update({ ...s, buckets: hydratedBuckets, allocations: syncedAllocations })
+              showNotice(
+                `Backup restored — ${s.holdings.length} holdings, ${s.goals.length} goals, ${hydratedBuckets.length} buckets.`,
+              )
             }}
             onReset={() => {
               clearState()

@@ -23,6 +23,7 @@ function loadThemeSetting(): 'light' | 'dark' {
 export default function BackupTab({
   state,
   user,
+  syncStatus,
   onImport,
   onReset,
   onLoadDemo,
@@ -35,6 +36,7 @@ export default function BackupTab({
 }: {
   state: AppState
   user?: User | null
+  syncStatus?: 'idle' | 'syncing' | 'synced' | 'error'
   onImport: (s: AppState) => void
   onReset: () => void
   onLoadDemo: () => void
@@ -140,7 +142,10 @@ export default function BackupTab({
       const text = await file.text()
       const parsed = importJson(text)
       onImport(parsed)
-      setMessage('Backup imported. Your goals, holdings and allocations were replaced with the file.')
+      const bCount = parsed.buckets?.length ?? 0
+      setMessage(
+        `Backup restored successfully: ${parsed.holdings.length} holdings, ${parsed.goals.length} goals, ${bCount} buckets.`,
+      )
     } catch (e) {
       setMessage(e instanceof Error ? `Import failed: ${e.message}` : 'Import failed.')
     }
@@ -215,6 +220,28 @@ export default function BackupTab({
             or tap to choose a backup file · it replaces your goals, holdings and allocations
           </span>
         </label>
+        {message && (
+          <div
+            role="status"
+            className="mt-3 rounded-xl border px-3.5 py-2.5 text-sm font-medium"
+            style={
+              message.startsWith('Import failed')
+                ? { borderColor: 'color-mix(in srgb, var(--error) 45%, transparent)', background: 'var(--rose-soft)', color: 'var(--error)' }
+                : { borderColor: 'color-mix(in srgb, var(--success) 45%, transparent)', background: 'color-mix(in srgb, var(--success) 10%, transparent)', color: 'var(--success)' }
+            }
+          >
+            {message}
+            {!message.startsWith('Import failed') && user && (
+              <span className="ml-1.5">
+                {syncStatus === 'synced'
+                  ? 'Synced to cloud.'
+                  : syncStatus === 'error'
+                    ? 'Cloud sync failed — check your connection.'
+                    : 'Syncing to your cloud account…'}
+              </span>
+            )}
+          </div>
+        )}
         <div className="mt-4 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
           <h3 className="font-semibold" style={{ color: 'var(--text)' }}>Demo data (optional)</h3>
           <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
@@ -229,7 +256,6 @@ export default function BackupTab({
             Load demo data (29 Nov 2026 snapshot)
           </button>
         </div>
-        {message && <p className="mt-3 text-sm" style={{ color: 'var(--text-2)' }}>{message}</p>}
       </div>
 
       {/* (2) Settings — theme + haptics */}
