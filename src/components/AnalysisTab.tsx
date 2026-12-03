@@ -783,7 +783,7 @@ export default function AnalysisTab({
                                 <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>STCG ({preview.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.stcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
                                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                                   <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
-                                    LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.ltcgRateLabel}{' '}
+                                    LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.type === 'debt' && preview.ltcgUnits === 0 ? 'N/A' : preview.ltcgRateLabel}{' '}
                                     <InfoTip label="Why LTCG is what it is">
                                       {preview.type === 'debt'
                                         ? 'Post-Apr 2023 debt is always STCG — there is no LTCG on this fund.'

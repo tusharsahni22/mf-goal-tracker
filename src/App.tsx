@@ -698,6 +698,7 @@ export default function App() {
     if (buzz === 'tap') haptics.tap()
     else if (buzz === 'primary') haptics.primary()
     else if (buzz === 'selection') haptics.selection()
+    if (t !== tab) window.scrollTo(0, 0)
     setTab(t)
     setMoreOpen(false)
   }
