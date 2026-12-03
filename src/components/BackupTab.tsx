@@ -279,7 +279,7 @@ export default function BackupTab({
             style={{ background: shownTheme === 'light' ? 'var(--gradient-brand)' : 'var(--border-strong)' }}
           >
             <span
-              className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"
+              className="absolute top-1 h-6 w-6 rounded-full switch-knob shadow transition-all"
               style={{ left: shownTheme === 'light' ? '28px' : '4px' }}
             />
           </button>
@@ -310,7 +310,7 @@ export default function BackupTab({
             style={{ background: vibration ? 'var(--gradient-brand)' : 'var(--border-strong)' }}
           >
             <span
-              className="absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all"
+              className="absolute top-1 h-6 w-6 rounded-full switch-knob shadow transition-all"
               style={{ left: vibration ? '28px' : '4px' }}
             />
           </button>

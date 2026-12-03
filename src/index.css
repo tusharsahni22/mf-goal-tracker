@@ -267,6 +267,12 @@ textarea {
 :root[data-theme='dark'] .bg-white {
   background-color: var(--card-bg) !important;
 }
+/* Switch knobs must stay true white in both themes. The dark remap above
+   turns any .bg-white element near-transparent, which made the knobs
+   invisible in dark theme — so knobs use .switch-knob (never .bg-white). */
+.switch-knob {
+  background-color: #ffffff;
+}
 :root[data-theme='dark'] .bg-slate-50 {
   background-color: var(--bg-elevated) !important;
 }
