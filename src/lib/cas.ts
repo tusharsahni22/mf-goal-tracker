@@ -454,10 +454,16 @@ export async function parseCasPdf(file: File, password: string): Promise<ParsedC
       const schemes = (folio.schemes ?? []) as Record<string, unknown>[]
       const folioNo = String(folio.folio ?? folio.number ?? '')
       const parsed = schemes.map((s) => readScheme(s, folioNo))
-      // Invested = remaining FIFO cost basis after accounting for redemptions.
+      // Invested = remaining FIFO cost basis after accounting for redemptions,
+      // unless the CAS has an opening balance before the statement window
+      // (p.units > txUnitsSum) and already provides valuation.cost.
       for (const p of parsed) {
         if (p.transactions.length > 0) {
-          p.invested = computeRemainingInvested(p.transactions)
+          const txUnitsSum = p.transactions.reduce((s, t) => s + (t.units ?? 0), 0)
+          const hasOpeningGap = p.units != null && p.units > txUnitsSum + 0.05
+          if (!hasOpeningGap || p.invested == null || p.invested <= 0) {
+            p.invested = computeRemainingInvested(p.transactions)
+          }
         }
       }
       folios.push({ folio: folioNo, amc: typeof folio.amc === 'string' ? folio.amc : undefined, schemes: parsed })

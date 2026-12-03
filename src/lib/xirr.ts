@@ -15,6 +15,7 @@ export function xirr(txns: Tx[], finalValue: number, finalDate: string): number 
   flows.push({ date: end, amount: finalValue })
   if (flows.length < 2) return null
 
+  flows.sort((a, b) => a.date.getTime() - b.date.getTime())
   const d0 = flows[0].date.getTime()
   const npv = (r: number) =>
     flows.reduce(
@@ -35,11 +36,30 @@ export function xirr(txns: Tx[], finalValue: number, finalDate: string): number 
   for (let i = 0; i < 100; i++) {
     const v = npv(r)
     const d = dNpv(r)
-    if (!Number.isFinite(v) || !Number.isFinite(d) || d === 0) return null
+    if (!Number.isFinite(v) || !Number.isFinite(d) || d === 0) break
     const next = r - v / d
-    if (Math.abs(next - r) < 1e-7) return next
+    if (Math.abs(next - r) < 1e-7 && next > -0.9999 && next <= 10) return next
     r = next
-    if (r <= -0.9999 || r > 10) return null
+    if (r <= -0.9999 || r > 10) break
   }
-  return null
+
+  // Bisection fallback on [-0.99, 10] when Newton-Raphson overshoots on unsorted/oscillating flows
+  let lo = -0.99
+  let hi = 10
+  let fLo = npv(lo)
+  const fHi = npv(hi)
+  if (!Number.isFinite(fLo) || !Number.isFinite(fHi) || fLo * fHi > 0) return null
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2
+    const fMid = npv(mid)
+    if (!Number.isFinite(fMid)) return null
+    if (Math.abs(fMid) < 1e-6 || (hi - lo) / 2 < 1e-7) return mid
+    if (fLo * fMid <= 0) {
+      hi = mid
+    } else {
+      lo = mid
+      fLo = fMid
+    }
+  }
+  return (lo + hi) / 2
 }
