@@ -520,12 +520,26 @@ export function redeemTaxSplitPlan(
   const exitLoadNow = nowPreview.exitLoad
   const totalSaved = Math.max(0, (taxNow + exitLoadNow) - (taxSplit + exitLoadSplit))
 
-  const reason =
-    totalSaved < 1
-      ? `Redeeming all ${nowPreview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${currentFyLabel} is already optimal (splitting to ${nextFyLabel} saves ₹0).`
-      : thisFyUnits <= 1e-6
-        ? `Waiting until ${nextFyStart} (${nextFyLabel}) saves ${Math.round(totalSaved).toLocaleString('en-IN')} in tax/exit load by using next year's fresh ₹1.25L exemption or LTCG/exit-load window.`
-        : `Redeem ${thisFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${currentFyLabel} (using your remaining exemption) and ${nextFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${nextFyLabel} (from 1 Apr) to save ₹${Math.round(totalSaved).toLocaleString('en-IN')}.`
+  const taxSaved = Math.max(0, taxNow - taxSplit)
+  const exitLoadSaved = Math.max(0, exitLoadNow - exitLoadSplit)
+  const savedFmt = `₹${Math.round(totalSaved).toLocaleString('en-IN')}`
+
+  let reason: string
+  if (totalSaved < 1) {
+    reason = `Redeeming all ${nowPreview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${currentFyLabel} is already optimal (splitting to ${nextFyLabel} saves ₹0).`
+  } else if (thisFyUnits <= 1e-6) {
+    if (exitLoadSaved > 0 && taxSaved < 1) {
+      reason = `Waiting until ${nextFyStart} (${nextFyLabel}) avoids exit load, saving ${savedFmt}.`
+    } else if (nowPreview.ltcgUnits <= 1e-6) {
+      reason = `All ${nowPreview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units are currently short-term (STCG). Waiting until ${nextFyStart} (${nextFyLabel}) lets older units cross 12 months into LTCG / lower exit load, saving ${savedFmt}.`
+    } else if (exemptionRemaining < 1) {
+      reason = `Your ₹1.25L LTCG exemption for ${currentFyLabel} is already used. Waiting until ${nextFyStart} (${nextFyLabel}) uses next year's fresh ₹1.25L exemption, saving ${savedFmt}.`
+    } else {
+      reason = `Waiting until ${nextFyStart} (${nextFyLabel}) saves ${savedFmt} in tax and exit load.`
+    }
+  } else {
+    reason = `Redeem ${thisFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${currentFyLabel} (using your remaining exemption) and ${nextFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${nextFyLabel} (from 1 Apr) to save ${savedFmt}.`
+  }
 
   void nextFyPreview
   return {

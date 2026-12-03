@@ -85,7 +85,7 @@ export default function DayChangeSheet({
       })
     : null
   return (
-    <div className="fixed inset-0 z-[35] md:z-50" role="dialog" aria-modal="true" aria-label="Today's change">
+    <div className="fixed inset-0 z-[60]" role="dialog" aria-modal="true" aria-label="Today's change">
       <button
         className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
         aria-label="Close today's change"
@@ -111,7 +111,7 @@ export default function DayChangeSheet({
                 haptics.tap()
                 onClose()
               }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm sm:h-9 sm:w-9"
+              className="flex h-8 w-8 min-h-0 shrink-0 items-center justify-center rounded-full border text-sm sm:h-9 sm:w-9"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label="Close"
             >
@@ -185,13 +185,13 @@ export default function DayChangeSheet({
                     </button>
                   ))}
                 </div>
-                <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
+                <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center sm:gap-1.5">
                   <input
                     type="search"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
                     placeholder="Search fund or folio…"
-                    className="min-w-0 flex-1 rounded-full border px-2.5 py-1 text-[11px] sm:w-36 sm:flex-none"
+                    className="w-full min-w-0 rounded-full border px-3 py-1.5 text-xs sm:w-44 sm:py-1 sm:text-[11px]"
                     style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
                   />
                   {/* 3 options — a short list, so segmented pills, not a sheet. */}

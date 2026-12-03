@@ -1355,29 +1355,53 @@ export default function HoldingsTab({
                     {monthlyRows.length > 0 ? (
                       <div>
                         <p className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">Month-by-month additions</p>
-                        <div className="max-h-52 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
-                          <table className="w-full text-left text-xs">
-                            <thead>
-                              <tr className="border-b border-[var(--border)] text-[var(--muted)]">
-                                <th className="px-3 py-1.5 font-medium">Month</th>
-                                <th className="px-3 py-1.5 font-medium">Orders</th>
-                                <th className="px-3 py-1.5 font-medium">Added in month</th>
-                                <th className="px-3 py-1.5 font-medium">Cumulative invested</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {monthlyRows.map((r) => (
-                                <tr key={r.ym} className="border-b border-[var(--border)] last:border-0">
-                                  <td className="px-3 py-1.5 font-medium text-[var(--text)]">{r.label}</td>
-                                  <td className="px-3 py-1.5 text-[var(--muted)]">{r.orders}</td>
-                                  <td className={`px-3 py-1.5 font-semibold ${r.added >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}`}>
+                        <div className="max-h-60 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
+                          {/* Mobile list */}
+                          <div className="divide-y divide-[var(--border)] sm:hidden">
+                            {monthlyRows.map((r) => (
+                              <div key={r.ym} className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-[var(--text)]">{r.label}</p>
+                                  <p className="text-[11px] text-[var(--muted)]">
+                                    {r.orders} {r.orders === 1 ? 'order' : 'orders'}
+                                  </p>
+                                </div>
+                                <div className="shrink-0 text-right tabular-nums">
+                                  <p className={`font-semibold whitespace-nowrap ${r.added >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}`}>
                                     {r.added >= 0 ? '+' : ''}{inr(r.added)}
-                                  </td>
-                                  <td className="px-3 py-1.5 font-medium text-[var(--text)]">{inr(r.cumulative)}</td>
+                                  </p>
+                                  <p className="text-[11px] text-[var(--muted)] whitespace-nowrap">
+                                    Total {inr(r.cumulative)}
+                                  </p>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {/* Desktop table */}
+                          <div className="hidden overflow-x-auto sm:block">
+                            <table className="w-full text-left text-xs">
+                              <thead>
+                                <tr className="border-b border-[var(--border)] text-[var(--muted)]">
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Month</th>
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Orders</th>
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Added in month</th>
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Cumulative invested</th>
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody>
+                                {monthlyRows.map((r) => (
+                                  <tr key={r.ym} className="border-b border-[var(--border)] last:border-0">
+                                    <td className="px-3 py-1.5 font-medium whitespace-nowrap text-[var(--text)]">{r.label}</td>
+                                    <td className="px-3 py-1.5 tabular-nums text-[var(--muted)]">{r.orders}</td>
+                                    <td className={`px-3 py-1.5 font-semibold whitespace-nowrap tabular-nums ${r.added >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}`}>
+                                      {r.added >= 0 ? '+' : ''}{inr(r.added)}
+                                    </td>
+                                    <td className="px-3 py-1.5 font-medium whitespace-nowrap tabular-nums text-[var(--text)]">{inr(r.cumulative)}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       </div>
                     ) : (
@@ -1389,44 +1413,82 @@ export default function HoldingsTab({
                     {txns.length > 0 && (
                       <div>
                         <p className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">All orders ({txns.length})</p>
-                        <div className="max-h-60 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
-                          <table className="w-full text-left text-xs">
-                            <thead>
-                              <tr className="border-b border-[var(--border)] text-[var(--muted)]">
-                                <th className="px-3 py-1.5 font-medium">Date</th>
-                                <th className="px-3 py-1.5 font-medium">Order / Description</th>
-                                <th className="px-3 py-1.5 font-medium">Units</th>
-                                <th className="px-3 py-1.5 font-medium">NAV</th>
-                                <th className="px-3 py-1.5 font-medium">Amount</th>
-                                <th className="px-3 py-1.5 font-medium" />
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {txns.map((t, idx) => (
-                                <tr key={`${t.date}-${idx}`} className="border-b border-[var(--border)] last:border-0">
-                                  <td className="px-3 py-1.5 whitespace-nowrap text-[var(--text-secondary)]">{fmtDate(t.date)}</td>
-                                  <td className="px-3 py-1.5 text-[var(--text-secondary)]">{t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}</td>
-                                  <td className="px-3 py-1.5 text-[var(--muted)]">
-                                    {t.units != null ? t.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
-                                  </td>
-                                  <td className="px-3 py-1.5 text-[var(--muted)]">{t.nav != null ? `₹${t.nav.toFixed(2)}` : '—'}</td>
-                                  <td className={`px-3 py-1.5 font-semibold whitespace-nowrap ${t.amount >= 0 ? 'text-[var(--text)]' : 'text-[var(--error)]'}`}>
-                                    {t.amount >= 0 ? '+' : ''}{inr(t.amount)}
-                                  </td>
-                                  <td className="px-2 py-1.5 text-right">
+                        <div className="max-h-72 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
+                          {/* Mobile list */}
+                          <div className="divide-y divide-[var(--border)] sm:hidden">
+                            {txns.map((t, idx) => (
+                              <div key={`${t.date}-${idx}`} className="space-y-1 px-3 py-2.5 text-xs">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-medium whitespace-nowrap text-[var(--text)]">{fmtDate(t.date)}</span>
+                                  <div className="flex items-center gap-2">
+                                    <span className={`font-semibold whitespace-nowrap tabular-nums ${t.amount >= 0 ? 'text-[var(--text)]' : 'text-[var(--error)]'}`}>
+                                      {t.amount >= 0 ? '+' : ''}{inr(t.amount)}
+                                    </span>
                                     <button
                                       type="button"
                                       onClick={() => deleteOrderFromHolding(idx)}
-                                      className="text-[var(--error)] hover:underline"
+                                      className="min-h-0 rounded px-1.5 py-0.5 text-[var(--error)] hover:underline"
                                       title="Delete order"
+                                      aria-label="Delete order"
                                     >
                                       ✕
                                     </button>
-                                  </td>
+                                  </div>
+                                </div>
+                                <p className="text-[var(--text-secondary)] leading-snug">
+                                  {t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}
+                                </p>
+                                {(t.units != null || t.nav != null) && (
+                                  <p className="text-[11px] text-[var(--muted)] tabular-nums">
+                                    {t.units != null ? `Units: ${t.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}` : ''}
+                                    {t.units != null && t.nav != null ? ' · ' : ''}
+                                    {t.nav != null ? `NAV: ₹${t.nav.toFixed(2)}` : ''}
+                                  </p>
+                                )}
+                              </div>
+                            ))}
+                          </div>
+                          {/* Desktop table */}
+                          <div className="hidden overflow-x-auto sm:block">
+                            <table className="w-full text-left text-xs">
+                              <thead>
+                                <tr className="border-b border-[var(--border)] text-[var(--muted)]">
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Date</th>
+                                  <th className="px-3 py-1.5 font-medium">Order / Description</th>
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Units</th>
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">NAV</th>
+                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Amount</th>
+                                  <th className="px-3 py-1.5 font-medium" />
                                 </tr>
-                              ))}
-                            </tbody>
-                          </table>
+                              </thead>
+                              <tbody>
+                                {txns.map((t, idx) => (
+                                  <tr key={`${t.date}-${idx}`} className="border-b border-[var(--border)] last:border-0">
+                                    <td className="px-3 py-1.5 whitespace-nowrap text-[var(--text-secondary)]">{fmtDate(t.date)}</td>
+                                    <td className="px-3 py-1.5 text-[var(--text-secondary)]">{t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}</td>
+                                    <td className="px-3 py-1.5 whitespace-nowrap tabular-nums text-[var(--muted)]">
+                                      {t.units != null ? t.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
+                                    </td>
+                                    <td className="px-3 py-1.5 whitespace-nowrap tabular-nums text-[var(--muted)]">{t.nav != null ? `₹${t.nav.toFixed(2)}` : '—'}</td>
+                                    <td className={`px-3 py-1.5 font-semibold whitespace-nowrap tabular-nums ${t.amount >= 0 ? 'text-[var(--text)]' : 'text-[var(--error)]'}`}>
+                                      {t.amount >= 0 ? '+' : ''}{inr(t.amount)}
+                                    </td>
+                                    <td className="px-2 py-1.5 text-right">
+                                      <button
+                                        type="button"
+                                        onClick={() => deleteOrderFromHolding(idx)}
+                                        className="min-h-0 text-[var(--error)] hover:underline"
+                                        title="Delete order"
+                                        aria-label="Delete order"
+                                      >
+                                        ✕
+                                      </button>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
                         </div>
                       </div>
                     )}

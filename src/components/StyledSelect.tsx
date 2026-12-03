@@ -95,7 +95,7 @@ export function SheetSelect({
   }, [open])
 
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       {label && (
         <span className="mb-1 block text-xs font-semibold" style={{ color: 'var(--text-2)' }}>
           {label}

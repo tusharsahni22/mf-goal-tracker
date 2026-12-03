@@ -43,16 +43,19 @@ export default function FundPicker({
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
   const wrapRef = useRef<HTMLDivElement>(null)
+  const sheetRef = useRef<HTMLDivElement>(null)
   const current = options.find((o) => o.value === value)
   const q = query.trim().toLowerCase()
   const filtered = q ? options.filter((o) => `${o.label} ${o.sub ?? ''}`.toLowerCase().includes(q)) : options
 
-  // Desktop: close on outside tap / Escape. (The mobile sheet has its own
-  // veil button + ✕, so this only needs to cover the anchored dropdown.)
+  // Desktop: close on outside tap / Escape. (The mobile sheet is portaled to
+  // document.body and has its own veil button + ✕, so ignore taps inside it.)
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+      const target = e.target as Node
+      if (wrapRef.current?.contains(target) || sheetRef.current?.contains(target)) return
+      setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
@@ -167,7 +170,7 @@ export default function FundPicker({
                   aria-label="Close fund picker"
                   onClick={() => setOpen(false)}
                 />
-                <div className="fund-sheet sheet-panel">
+                <div ref={sheetRef} className="fund-sheet sheet-panel">
                   <div className="fund-sheet-grab" aria-hidden />
                   <div className="flex items-center justify-between gap-2 px-4 pb-1 pt-2">
                     <p className="text-sm font-bold" style={{ color: 'var(--text)' }}>

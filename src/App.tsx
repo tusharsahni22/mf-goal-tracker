@@ -892,7 +892,7 @@ export default function App() {
                 handleRefreshNav()
               }}
               disabled={refreshing}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm font-bold"
+              className="flex h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-sm font-bold sm:h-10 sm:w-10"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)' }}
               aria-label={refreshing ? 'Refreshing NAV' : 'Refresh NAV'}
               title={refreshing ? 'Refreshing NAV…' : 'Refresh NAV'}
@@ -904,7 +904,7 @@ export default function App() {
                 haptics.tap()
                 setHelpOpen(true)
               }}
-              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm`}
+              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm`}
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label="Help & Glossary"
               title="Help & Glossary"
@@ -916,7 +916,7 @@ export default function App() {
                 haptics.tap()
                 setTheme(theme === 'dark' ? 'light' : 'dark')
               }}
-              className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm sm:flex sm:h-10 sm:w-10 sm:text-base"
+              className="hidden h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-sm sm:flex sm:h-10 sm:w-10 sm:text-base"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -933,7 +933,7 @@ export default function App() {
                     haptics.tap()
                     setUserMenuOpen((v) => !v)
                   }}
-                  className="relative flex h-9 w-9 items-center justify-center rounded-lg border p-0 text-xs font-semibold sm:h-10 sm:w-auto sm:gap-2 sm:px-2.5"
+                  className="relative flex h-9 w-9 min-h-0 items-center justify-center rounded-lg border p-0 text-xs font-semibold sm:h-10 sm:w-auto sm:gap-2 sm:px-2.5"
                   style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                   title={user.email ?? 'Account'}
                   aria-label="Account menu"

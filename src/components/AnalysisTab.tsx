@@ -7,7 +7,7 @@ import { haptics } from '../lib/haptics'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
-import { holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan } from '../lib/tax'
+import { holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
 import { fetchSchemeExitLoad, type ExitLoadRule } from '../lib/exitLoad'
 import {
   dailyChangeSeries,
@@ -586,14 +586,15 @@ export default function AnalysisTab({
                     setShowRedeem((v) => !v)
                   }}
                   aria-expanded={showRedeem}
-                  className="flex w-full flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1.5 text-left text-sm"
+                  className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-2xl border px-3.5 py-2.5 text-left text-sm transition hover:opacity-90"
+                  style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-surface)' }}
                 >
-                  <span className="line-clamp-2 min-w-0 basis-full sm:basis-auto" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="line-clamp-2 min-w-0 basis-full sm:basis-auto sm:flex-1" style={{ color: 'var(--text-secondary)' }}>
                     <b style={{ color: 'var(--text-primary)' }}>Redeem preview</b>
                     {' — sell ₹50,000 from '}
                     {redeemHolding ? shortFundName(redeemHolding.name) : '—'}
                   </span>
-                  <span className="shrink-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  <span className="shrink-0 font-semibold sm:text-right" style={{ color: 'var(--text-primary)' }}>
                     {!redeemHolding
                       ? 'No holdings yet'
                       : (redeemHolding.transactions ?? []).length === 0
@@ -603,11 +604,17 @@ export default function AnalysisTab({
                           : '—'}
                   </span>
                   <span
-                    aria-hidden
-                    className="shrink-0 transition-transform duration-200"
-                    style={{ color: 'var(--text-muted)', transform: showRedeem ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                    style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)', background: 'var(--card-bg)' }}
                   >
-                    ▾
+                    {showRedeem ? 'Hide' : 'Preview'}
+                    <span
+                      aria-hidden
+                      className="inline-block transition-transform duration-200"
+                      style={{ transform: showRedeem ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                    >
+                      ▾
+                    </span>
                   </span>
                 </button>
                 {showRedeem && (
@@ -632,40 +639,50 @@ export default function AnalysisTab({
                       ) : (
                         <>
                           <div className="grid gap-3 sm:grid-cols-2">
-                            <FundPicker
-                              value={redeemHolding?.id ?? ''}
-                              options={holdings.map((h) => ({
-                                value: h.id,
-                                label: shortFundName(h.name),
-                                sub:
-                                  h.units != null
-                                    ? `${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · ${inr(h.currentValue)}`
-                                    : inr(h.currentValue),
-                              }))}
-                              onChange={(v) => setRedeemId(v)}
-                              label="Fund"
-                              ariaLabel="Fund to preview redeeming"
-                            />
-                            <div className="block min-w-0 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                              <span className="mb-1 flex flex-wrap items-center gap-1.5">
-                                <span>Your tax slab</span>
-                                <InfoTip label="How the slab applies">
-                                  Applies to debt/liquid &amp; gold STCG; equity STCG is flat 20%.
-                                </InfoTip>
-                              </span>
-                              <SegmentedSelect
-                                value={String(slabRate)}
-                                options={[
-                                  { value: '0', label: '0% slab' },
-                                  { value: '0.05', label: '5% slab' },
-                                  { value: '0.1', label: '10% slab' },
-                                  { value: '0.2', label: '20% slab' },
-                                  { value: '0.3', label: '30% slab' },
-                                ]}
-                                onChange={(v) => setSlabRate(Number(v))}
-                                ariaLabel="Your slab rate"
+                            <div className="min-w-0">
+                              <FundPicker
+                                value={redeemHolding?.id ?? ''}
+                                options={holdings.map((h) => ({
+                                  value: h.id,
+                                  label: shortFundName(h.name),
+                                  sub:
+                                    h.units != null
+                                      ? `${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · ${inr(h.currentValue)}`
+                                      : inr(h.currentValue),
+                                }))}
+                                onChange={(v) => setRedeemId(v)}
+                                label="Fund"
+                                ariaLabel="Fund to preview redeeming"
                               />
                             </div>
+                            {redeemHolding && taxTypeOf(redeemHolding) !== 'equity' ? (
+                              <div className="block min-w-0 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                                <span className="mb-1 flex flex-wrap items-center gap-1.5">
+                                  <span>Your tax slab</span>
+                                  <InfoTip label="How the slab applies">
+                                    Gains on debt/liquid funds and short-term gold/international/hybrid (&lt;24m) are added to your income and taxed at your slab rate.
+                                  </InfoTip>
+                                </span>
+                                <SegmentedSelect
+                                  value={String(slabRate)}
+                                  options={[
+                                    { value: '0', label: '0% slab' },
+                                    { value: '0.05', label: '5% slab' },
+                                    { value: '0.1', label: '10% slab' },
+                                    { value: '0.2', label: '20% slab' },
+                                    { value: '0.3', label: '30% slab' },
+                                  ]}
+                                  onChange={(v) => setSlabRate(Number(v))}
+                                  ariaLabel="Your slab rate"
+                                />
+                              </div>
+                            ) : (
+                              <div className="flex flex-col justify-end text-xs" style={{ color: 'var(--text-secondary)' }}>
+                                <span className="rounded-xl border px-3 py-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
+                                  <strong style={{ color: 'var(--text-primary)' }}>Equity tax rule:</strong> 20% STCG (≤12m) · 12.5% LTCG (&gt;12m, ₹1.25L/yr exempt). Income slab does not apply.
+                                </span>
+                              </div>
+                            )}
                           </div>
                           {redeemHolding && (() => {
                             const lotSum = holdingLotSummary(redeemHolding)
@@ -717,7 +734,7 @@ export default function AnalysisTab({
                               min={0}
                               value={redeemInput}
                               onChange={(e) => setRedeemInput(e.target.value)}
-                              className="w-40 rounded-lg border px-3 py-2 text-sm"
+                              className="w-32 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:w-40 sm:flex-none"
                               style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
                               aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
                               placeholder={redeemMode === 'amount' ? '50000' : '100'}
@@ -734,7 +751,7 @@ export default function AnalysisTab({
                                     setRedeemInput(String(Math.round(redeemHolding.currentValue)))
                                   }
                                 }}
-                                className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:opacity-90"
+                                className="w-full rounded-lg border px-3 py-2 text-center text-xs font-semibold transition hover:opacity-90 sm:w-auto"
                                 style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-surface)', color: 'var(--primary)' }}
                               >
                                 Full redeem
@@ -763,39 +780,40 @@ export default function AnalysisTab({
                                 and estimated ITR tax is <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.totalTax)}</strong> —
                                 net kept <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong>.
                               </p>
-                              <div className="mt-3 space-y-1.5 text-sm">
-                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units)</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
+                              <div className="mt-3 space-y-2 text-sm">
+                                <p className="flex items-baseline justify-between gap-3"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units)</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
                                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                                  <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
-                                    Exit load{' '}
-                                    <InfoTip label="Exit load schedule">{exitLoadScheduleText(exitLoadRule)}</InfoTip>{' '}
-                                    ({exitLoadLoading ? 'fetching rule…' : preview.exitLoadLabel})
+                                  <span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>
+                                    Exit load
                                   </span>
-                                  <strong style={{ color: preview.exitLoad > 0 ? 'var(--error)' : 'var(--text-primary)' }}>
+                                  <InfoTip label="Exit load schedule">
+                                    {exitLoadLoading ? 'Fetching fund exit load rule…' : `${preview.exitLoadLabel} — ${exitLoadScheduleText(exitLoadRule)}`}
+                                  </InfoTip>
+                                  <strong className="ml-auto shrink-0 text-right" style={{ color: preview.exitLoad > 0 ? 'var(--error)' : 'var(--text-primary)' }}>
                                     {preview.exitLoad > 0 ? `−${inr(preview.exitLoad)}` : '₹0'}
                                   </strong>
                                 </div>
-                                <p className="flex justify-between border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
-                                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Estimated bank payout</span>
-                                  <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
+                                <p className="flex items-baseline justify-between gap-3 border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
+                                  <span className="min-w-0 font-semibold" style={{ color: 'var(--text-primary)' }}>Estimated bank payout</span>
+                                  <strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
                                 </p>
-                                <p className="flex justify-between pt-1"><span style={{ color: 'var(--text-secondary)' }}>Total capital gain on redeemed units</span><strong style={{ color: preview.totalGain >= 0 ? 'var(--success)' : 'var(--error)' }}>{preview.totalGain >= 0 ? '+' : ''}{inr(preview.totalGain)}</strong></p>
-                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>STCG ({preview.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.stcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
+                                <p className="flex items-baseline justify-between gap-3 pt-1"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>Total capital gain on redeemed units</span><strong className="shrink-0 text-right" style={{ color: preview.totalGain >= 0 ? 'var(--success)' : 'var(--error)' }}>{preview.totalGain >= 0 ? '+' : ''}{inr(preview.totalGain)}</strong></p>
+                                <p className="flex items-baseline justify-between gap-3"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>STCG ({preview.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.stcgRateLabel}</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
                                 <div className="flex flex-wrap items-baseline justify-between gap-x-3">
                                   <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
-                                    LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.type === 'debt' && preview.ltcgUnits === 0 ? 'N/A' : preview.ltcgRateLabel}{' '}
-                                    <InfoTip label="Why LTCG is what it is">
-                                      {preview.type === 'debt'
-                                        ? 'Post-Apr 2023 debt is always STCG — there is no LTCG on this fund.'
-                                        : 'LTCG applies to units held over 12 months — taxed at 12.5% after the ₹1.25L yearly exemption.'}
-                                    </InfoTip>
+                                    LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.type === 'debt' && preview.ltcgUnits === 0 ? 'N/A' : preview.ltcgRateLabel}
                                   </span>
-                                  <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong>
+                                  <InfoTip label="Why LTCG is what it is">
+                                    {preview.type === 'debt'
+                                      ? 'Post-Apr 2023 debt is always STCG — there is no LTCG on this fund.'
+                                      : 'LTCG applies to units held over 12 months — taxed at 12.5% after the ₹1.25L yearly exemption.'}
+                                  </InfoTip>
+                                  <strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong>
                                 </div>
                                 {preview.ltcgGain > 0 && exemptionRemaining > 0 && (preview.type === 'equity' || preview.type === 'gold') && (
-                                  <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>LTCG exemption used by this redemption</span><strong style={{ color: 'var(--text-primary)' }}>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
+                                  <p className="flex items-baseline justify-between gap-3"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>LTCG exemption used by this redemption</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
                                 )}
-                                <p className="flex justify-between border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Net kept after exit load &amp; estimated ITR tax</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
+                                <p className="flex items-baseline justify-between gap-3 border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="min-w-0 font-semibold" style={{ color: 'var(--text-primary)' }}>Net kept after exit load &amp; estimated ITR tax</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
                               </div>
                               {splitPlan && (
                                 <div className="mt-4">

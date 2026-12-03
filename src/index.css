@@ -704,42 +704,12 @@ nav.bottom-nav,
   backdrop-filter: blur(24px) saturate(1.4);
   -webkit-backdrop-filter: blur(24px) saturate(1.4);
   box-shadow: 0 18px 50px rgba(0, 0, 0, 0.4);
-  -webkit-mask-image: radial-gradient(circle 32px at 50% calc(100% + 10px), transparent 31.5px, black 32.5px);
-  mask-image: radial-gradient(circle 32px at 50% calc(100% + 10px), transparent 31.5px, black 32.5px);
   animation: sheetUp 0.28s var(--ease) both;
-}
-.sheet-panel::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: 24px;
-  pointer-events: none;
-  background: radial-gradient(
-    circle 33px at 50% calc(100% + 10px),
-    transparent 31.5px,
-    rgba(255, 255, 255, 0.24) 32px,
-    rgba(255, 255, 255, 0.24) 33px,
-    transparent 33.5px
-  );
-}
-:root[data-theme='light'] .sheet-panel::after {
-  background: radial-gradient(
-    circle 33px at 50% calc(100% + 10px),
-    transparent 31.5px,
-    rgba(25, 25, 25, 0.16) 32px,
-    rgba(25, 25, 25, 0.16) 33px,
-    transparent 33.5px
-  );
 }
 @media (min-width: 768px) {
   .sheet-panel {
     bottom: 24px;
     max-height: 78vh;
-    -webkit-mask-image: none;
-    mask-image: none;
-  }
-  .sheet-panel::after {
-    display: none;
   }
 }
 :root[data-theme='light'] .sheet-panel {
@@ -917,8 +887,9 @@ nav.bottom-nav,
   font-style: italic;
   line-height: 1;
   padding: 0;
+  margin: 0 4px 0 6px;
   flex: none;
-  vertical-align: -4px;
+  vertical-align: middle;
   cursor: pointer;
 }
 .info-tip[data-open] {
@@ -928,6 +899,7 @@ nav.bottom-nav,
 .info-text {
   display: block;
   flex-basis: 100%;
+  order: 99;
   font-size: 13px;
   font-weight: 400;
   font-style: normal;
