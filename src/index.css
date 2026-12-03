@@ -456,7 +456,7 @@ textarea {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--card-border);
   background: var(--card-bg);
   color: var(--text-secondary);
@@ -465,6 +465,9 @@ textarea {
   padding: 0.3rem 0.65rem;
   white-space: nowrap;
   cursor: pointer;
+  /* Never squeeze below the short form ("▼ −0.39%"): the header title
+     truncates instead (App.tsx). */
+  flex-shrink: 0;
 }
 /* The change chip is wider than the date chip — shrink it on small screens so
    "Goal Tracker" never truncates at 360px. */
@@ -498,7 +501,7 @@ button:active {
 
 /* Theme cross-fade: page colours glide instead of snapping on toggle. */
 body,
-header.glass-bar,
+header.header-solid,
 nav.bottom-nav,
 .card {
   transition:
@@ -1021,48 +1024,17 @@ nav.bottom-nav,
   }
 }
 
-/* Top bar — TRUE glass: translucent, backdrop-blurred, content shows through. */
-/* Liquid glass (iOS 26/27) — layered light, not flat translucency: a gradient
-   wash over a translucent base, brighter blur, a bright top-edge inset (light
-   catching the rim), a sheen pool (::before) and a bottom refraction line (::after).
-   Applied to the glass surfaces only: header, dock, More panel, FAB.
-   Base alpha is 0.10 (90% transparent, 30 Nov 2026) — the blur + rim + border +
-   sheen are what define the glass, not the base tint. A subtle text-shadow keeps
-   the text on the glass readable when busy content scrolls behind it. */
-.glass-bar {
-  -webkit-backdrop-filter: blur(24px) saturate(1.8) brightness(1.12);
-  backdrop-filter: blur(24px) saturate(1.8) brightness(1.12);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.2);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.45),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
-    0 10px 32px rgba(0, 0, 0, 0.45),
-    0 1px 0 rgba(255, 255, 255, 0.1);
-}
-:root[data-theme='dark'] .glass-bar {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 40%, rgba(255, 255, 255, 0.09) 100%),
-    rgba(11, 21, 38, 0.1);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-}
-:root[data-theme='light'] .glass-bar {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.45) 40%, rgba(255, 255, 255, 0.7)),
-    rgba(255, 255, 255, 0.1);
-  border-bottom-color: rgba(255, 255, 255, 0.7);
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    inset 0 -1px 0 rgba(25, 25, 25, 0.06),
-    0 10px 32px rgba(25, 25, 25, 0.14),
-    0 1px 0 rgba(255, 255, 255, 0.5);
+/* Sticky header — SOLID token surface, not glass: nothing shows through when
+   scrolled. Same solid treatment as the bottom dock (4 Dec 2026). */
+.header-solid {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
 }
 
 /* Liquid-glass sheen (::before) + bottom refraction line (::after), shared by
-   the header and the More panel. pointer-events none; the buttons
+   the More panel and sheets. pointer-events none; the buttons
    and icons paint above the sheen (later siblings in the same stacking context).
-   The dock is NOT glass anymore — solid bar, no sheen, no refraction line. */
-.glass-bar::before,
+   The header and dock are NOT glass anymore — solid bars, no sheen, no refraction line. */
 .more-panel::before,
 .sheet-panel::before {
   content: '';
@@ -1072,7 +1044,6 @@ nav.bottom-nav,
   background: radial-gradient(ellipse 120% 60% at 20% 0%, rgba(255, 255, 255, 0.22), transparent 60%);
   pointer-events: none;
 }
-.glass-bar::after,
 .more-panel::after {
   content: '';
   position: absolute;
@@ -1083,12 +1054,10 @@ nav.bottom-nav,
   background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.25), transparent);
   pointer-events: none;
 }
-:root[data-theme='light'] .glass-bar::before,
 :root[data-theme='light'] .more-panel::before,
 :root[data-theme='light'] .sheet-panel::before {
   background: radial-gradient(ellipse 120% 60% at 20% 0%, rgba(255, 255, 255, 0.35), transparent 60%);
 }
-:root[data-theme='light'] .glass-bar::after,
 :root[data-theme='light'] .more-panel::after {
   background: linear-gradient(90deg, transparent, rgba(25, 25, 25, 0.1), transparent);
 }

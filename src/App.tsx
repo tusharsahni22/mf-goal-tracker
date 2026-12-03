@@ -783,14 +783,14 @@ export default function App() {
       {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, auth/avatar right.
           No value/amount anywhere in the header — the selected goal's amount lives on the
           Goal card on the Dashboard/Goals tab. */}
-      <header className="glass-bar sticky top-0 z-40 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
+      <header className="header-solid sticky top-0 z-40 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
         <div className="flex w-full items-center justify-between gap-2">
-          <button onClick={() => goTab('dashboard')} className="flex min-w-0 shrink-0 items-center gap-2.5 text-left" aria-label="Goal Tracker — home">
+          <button onClick={() => goTab('dashboard')} className="flex min-w-0 items-center gap-2.5 text-left" aria-label="Goal Tracker — home">
             <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: 'var(--gradient-brand)', boxShadow: 'var(--shadow-glow)' }}>
               GT
             </span>
-            <span className="shrink-0 leading-tight sm:hidden">
-              <span className="block whitespace-nowrap text-sm font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            <span className="min-w-0 truncate leading-tight sm:hidden">
+              <span className="block truncate text-sm font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                 {TABS.find((t) => t.id === tab)?.label ?? 'Home'}
               </span>
               <span className="flex items-center gap-1 whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
@@ -892,7 +892,7 @@ export default function App() {
                 handleRefreshNav()
               }}
               disabled={refreshing}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm font-bold"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm font-bold"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)' }}
               aria-label={refreshing ? 'Refreshing NAV' : 'Refresh NAV'}
               title={refreshing ? 'Refreshing NAV…' : 'Refresh NAV'}
@@ -904,7 +904,7 @@ export default function App() {
                 haptics.tap()
                 setHelpOpen(true)
               }}
-              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 shrink-0 items-center justify-center rounded-full border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm`}
+              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm`}
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label="Help & Glossary"
               title="Help & Glossary"
@@ -916,7 +916,7 @@ export default function App() {
                 haptics.tap()
                 setTheme(theme === 'dark' ? 'light' : 'dark')
               }}
-              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 shrink-0 items-center justify-center rounded-full border text-sm sm:h-10 sm:w-10 sm:text-base`}
+              className="hidden h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm sm:flex sm:h-10 sm:w-10 sm:text-base"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
               aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
               title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
@@ -933,7 +933,7 @@ export default function App() {
                     haptics.tap()
                     setUserMenuOpen((v) => !v)
                   }}
-                  className="relative flex h-9 w-9 items-center justify-center rounded-full border p-0 text-xs font-semibold sm:h-10 sm:w-auto sm:gap-2 sm:px-2.5"
+                  className="relative flex h-9 w-9 items-center justify-center rounded-lg border p-0 text-xs font-semibold sm:h-10 sm:w-auto sm:gap-2 sm:px-2.5"
                   style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
                   title={user.email ?? 'Account'}
                   aria-label="Account menu"
@@ -944,11 +944,11 @@ export default function App() {
                       alt={user.displayName || 'Profile'}
                       referrerPolicy="no-referrer"
                       onError={() => setPhotoError(true)}
-                      className="h-full w-full shrink-0 rounded-full object-cover sm:h-6 sm:w-6"
+                      className="h-full w-full shrink-0 rounded-lg object-cover sm:h-6 sm:w-6"
                     />
                   ) : (
                     <span
-                      className="flex h-full w-full shrink-0 items-center justify-center rounded-full text-[11px] font-bold text-white sm:h-6 sm:w-6"
+                      className="flex h-full w-full shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white sm:h-6 sm:w-6"
                       style={{ background: 'var(--gradient-brand)' }}
                     >
                       {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
@@ -989,11 +989,11 @@ export default function App() {
                           alt={user.displayName || 'Profile'}
                           referrerPolicy="no-referrer"
                           onError={() => setPhotoError(true)}
-                          className="h-9 w-9 shrink-0 rounded-full object-cover"
+                          className="h-9 w-9 shrink-0 rounded-lg object-cover"
                         />
                       ) : (
                         <span
-                          className="header-popover-span flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white"
+                          className="header-popover-span flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white"
                           style={{ background: 'var(--gradient-brand)' }}
                         >
                           {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
@@ -1098,7 +1098,7 @@ export default function App() {
 
       <div className="pt-4 pb-2 md:py-5">
         {/* No Refresh NAV row here — the design has no such button above the
-            nav. Refresh lives in the header as the circular ↻ button next to
+            nav. Refresh lives in the header as the rectangular ↻ button next to
             the day chip (all sizes); the day chip itself shows the change and
             the NAV date, and its sheet shows the last-refresh time. */}
         {!user && (

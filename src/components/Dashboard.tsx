@@ -1221,6 +1221,33 @@ export default function Dashboard({
       {/* Streak banner — both platforms. */}
       {streakBanner}
 
+      {/* Goal-filter indicator — only when a goal chip is active. The KPIs
+          below show that goal's slice only, so say so at the top (with the
+          linked amount, or plainly that nothing is linked yet) and offer
+          one tap back to All goals. Without this the ₹0 KPIs read as lost data. */}
+      {selectedStat && (
+        <button
+          type="button"
+          onClick={() => onSelectGoal(null)}
+          className="flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm"
+          style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}
+          aria-label={`Showing ${selectedStat.goal.name} only — tap to show all goals`}
+        >
+          <span className="min-w-0 leading-snug">
+            <span className="font-semibold" style={{ color: 'var(--primary)' }}>
+              Showing {selectedStat.goal.name} only
+            </span>
+            {' · '}
+            {selectedStat.invested > 0
+              ? `${inr(selectedStat.invested)} linked to this goal`
+              : '₹0 linked to this goal yet — no funds assigned'}
+          </span>
+          <span className="shrink-0 font-semibold underline" style={{ color: 'var(--primary)' }}>
+            Show all goals
+          </span>
+        </button>
+      )}
+
       {/* KPI row — 2×2 on mobile, 4 across on desktop. */}
       {kpiGrid}
 
