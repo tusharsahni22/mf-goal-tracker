@@ -883,6 +883,100 @@ nav.bottom-nav,
   animation: pop 0.2s var(--ease);
 }
 
+/* ------------------------------------------------------------------ */
+/* InfoTip — compact ⓘ (Analysis redesign). The wrapper uses          */
+/* display:contents, so the circle sits inline next to its heading    */
+/* and the detail (flex-basis 100% / display block) takes its own     */
+/* line spanning the parent's width. Place <InfoTip> as a direct      */
+/* child of a `flex flex-wrap` container (or a block container).      */
+/* ------------------------------------------------------------------ */
+.info-tip-wrap {
+  display: contents;
+}
+.info-tip {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  min-height: 20px;
+  border-radius: 9999px;
+  border: 1.5px solid var(--primary);
+  color: var(--primary);
+  background: transparent;
+  font-size: 12px;
+  font-weight: 800;
+  font-style: italic;
+  line-height: 1;
+  padding: 0;
+  flex: none;
+  vertical-align: -4px;
+  cursor: pointer;
+}
+.info-tip[data-open] {
+  background: var(--primary);
+  color: var(--on-primary);
+}
+.info-text {
+  display: block;
+  flex-basis: 100%;
+  font-size: 13px;
+  font-weight: 400;
+  font-style: normal;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  background: var(--bg-base);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin: 8px 0 2px;
+  text-align: left;
+}
+
+/* ------------------------------------------------------------------ */
+/* FundPicker — redeem fund field (Analysis redesign). Desktop menu    */
+/* is absolute inside the field wrapper (never portaled, never        */
+/* measured — it cannot detach). Mobile sheet is portaled to           */
+/* document.body and reuses the app's .sheet-panel glass.             */
+/* ------------------------------------------------------------------ */
+.fund-picker-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 30;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.25);
+  overflow: hidden;
+}
+.fund-sheet-grab {
+  width: 42px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--border-strong);
+  margin: 10px auto 4px;
+  flex: none;
+}
+.fund-sheet-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.fund-sheet-body::-webkit-scrollbar {
+  display: none;
+}
+/* FundPicker sheet: solid surface, no glass — overrides the shared
+   .sheet-panel glass (blur + translucent bg) for this picker only. */
+.fund-sheet {
+  background: var(--bg-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.fund-sheet::before {
+  content: none;
+}
+
 /* Theme toggle icon: rotates/fades on switch (.3s). */
 .theme-icon {
   display: inline-block;
@@ -916,8 +1010,7 @@ nav.bottom-nav,
   .bottom-nav button.active .nav-icon,
   .theme-icon,
   .animate-bar,
-  .bottom-nav .nav-fab,
-  .bottom-nav::before {
+  .bottom-nav .nav-fab {
     animation: none !important;
   }
   .shimmer {
@@ -966,10 +1059,10 @@ nav.bottom-nav,
 }
 
 /* Liquid-glass sheen (::before) + bottom refraction line (::after), shared by
-   the header, the dock and the More panel. pointer-events none; the buttons
-   and icons paint above the sheen (later siblings in the same stacking context). */
+   the header and the More panel. pointer-events none; the buttons
+   and icons paint above the sheen (later siblings in the same stacking context).
+   The dock is NOT glass anymore — solid bar, no sheen, no refraction line. */
 .glass-bar::before,
-.bottom-nav::before,
 .more-panel::before,
 .sheet-panel::before {
   content: '';
@@ -980,7 +1073,6 @@ nav.bottom-nav,
   pointer-events: none;
 }
 .glass-bar::after,
-.bottom-nav::after,
 .more-panel::after {
   content: '';
   position: absolute;
@@ -992,72 +1084,34 @@ nav.bottom-nav,
   pointer-events: none;
 }
 :root[data-theme='light'] .glass-bar::before,
-:root[data-theme='light'] .bottom-nav::before,
 :root[data-theme='light'] .more-panel::before,
 :root[data-theme='light'] .sheet-panel::before {
   background: radial-gradient(ellipse 120% 60% at 20% 0%, rgba(255, 255, 255, 0.35), transparent 60%);
 }
 :root[data-theme='light'] .glass-bar::after,
-:root[data-theme='light'] .bottom-nav::after,
 :root[data-theme='light'] .more-panel::after {
   background: linear-gradient(90deg, transparent, rgba(25, 25, 25, 0.1), transparent);
 }
 
 /* ------------------------------------------------------------------ */
-/* Mobile bottom nav — FLOATING GLASS PILL (not a full-width bar).    */
-/* 16px side margins, 12px bottom + safe-area, 28px radius, true      */
-/* translucency + blur so page content shows through behind it.       */
-/* 5 equal slots (grid, so the centre slot is exactly centred):       */
-/* Home | Goals | Upload FAB (slot 3, true centre) | Analysis | More. */
-/* Page bottom padding (104px + safe-area) clears the pill.           */
+/* Mobile bottom nav — SOLID edge-to-edge bar (not a floating glass pill). */
+/* Full width, fixed to the viewport bottom, solid surface token — no    */
+/* margins, no radius, no blur, no sheen, nothing shows through.        */
+/* 5 equal slots: Home | Goals | Funds | Analysis | More.                */
+/* Page bottom padding (120px + safe-area, App.tsx) clears the bar.      */
 /* ------------------------------------------------------------------ */
-/* Bottom nav — slim floating glass pill, 50px tall. Plain icons + 9px labels
-   directly on the glass (no tiles); the Upload + floats above the bar. */
 .bottom-nav {
   position: fixed;
-  left: 16px;
-  right: 16px;
-  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  left: 0;
+  right: 0;
+  bottom: 0;
   height: 58px;
   z-index: 40;
   display: none;
-  border-radius: 9999px;
-  padding: 0 6px;
-}
-.bottom-nav-bg {
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: 9999px;
-  pointer-events: none;
-}
-/* The old FAB notch (a circular cutout + ring at the top centre of the bar)
-   is gone with the FAB — the dock is five equal slots now, so the background
-   layer stays a plain pill. */
-:root[data-theme='dark'] .bottom-nav {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.04) 40%, rgba(255, 255, 255, 0.09) 100%),
-    rgba(16, 31, 56, 0.1);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.55);
-}
-:root[data-theme='light'] .bottom-nav {
-  background:
-    linear-gradient(135deg, rgba(255, 255, 255, 0.85), rgba(255, 255, 255, 0.45) 40%, rgba(255, 255, 255, 0.7)),
-    rgba(255, 255, 255, 0.1);
-  border-color: rgba(255, 255, 255, 0.7);
-  text-shadow: 0 1px 2px rgba(255, 255, 255, 0.8);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.9),
-    inset 0 -1px 0 rgba(25, 25, 25, 0.06),
-    inset 1px 0 0 rgba(255, 255, 255, 0.6),
-    inset -1px 0 0 rgba(255, 255, 255, 0.3),
-    0 10px 32px rgba(25, 25, 25, 0.14),
-    0 1px 0 rgba(255, 255, 255, 0.5);
-}
-/* Slow sheen drift on the dock only — the highlight pool slides 4px side to
-   side over 6s. Disabled under prefers-reduced-motion (see below). */
-.bottom-nav::before {
-  animation: sheenDrift 6s ease-in-out infinite alternate;
+  border-radius: 0;
+  padding: 0 4px;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
 }
 @media (max-width: 768px) {
   .bottom-nav {
@@ -1072,7 +1126,10 @@ nav.bottom-nav,
   justify-content: center;
   gap: 2px;
   min-width: 0;
-  padding: 6px 0;
+  min-height: 52px;
+  margin: 3px 2px;
+  padding: 4px 0;
+  border-radius: 10px;
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.02em;
@@ -1080,16 +1137,25 @@ nav.bottom-nav,
   background: transparent;
   border: 0;
 }
+/* Active slot is a filled tile (gold in dark, red in light, via tokens) —
+   the draft's dock, not just coloured text. */
 .bottom-nav button.active {
-  color: var(--primary);
+  background: var(--gradient-brand);
+  color: var(--on-primary);
+  box-shadow: var(--shadow-glow);
 }
 .bottom-nav .nav-icon {
   font-size: 20px;
   line-height: 1;
+  display: flex;
+}
+.bottom-nav .nav-icon svg {
+  width: 21px;
+  height: 21px;
 }
 .bottom-nav .nav-label {
-  font-size: 9px;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 700;
   letter-spacing: 0.02em;
   line-height: 1.1;
 }

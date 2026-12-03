@@ -29,15 +29,19 @@ import {
   unassignedValue,
 } from '../lib/buckets'
 import Explain from './Explain'
+import InfoTip from './InfoTip'
+import FundPicker from './FundPicker'
 import { Collapsible } from './Accordion'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 
 const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmark proxy)
 
-function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+function Section({ title, sub, info, children }: { title: React.ReactNode; sub?: string; info?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="rounded-2xl border p-4 shadow-sm" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}>
-      <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>{title}</h2>
+    <div className="rounded-2xl border p-4 shadow-sm" style={{ background: 'var(--bg-surface)', borderColor: 'var(--card-border)' }}>
+      <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+        {title} {info}
+      </h2>
       {sub && <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{sub}</p>}
       <div className="mt-4">{children}</div>
     </div>
@@ -54,7 +58,7 @@ function Pill({ tone, children }: { tone: 'primary' | 'rose' | 'grey' | 'mint' |
           ? { background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--success)' }
           : tone === 'amber'
             ? { background: 'color-mix(in srgb, var(--warning) 14%, transparent)', color: 'var(--warning)' }
-            : { background: 'var(--input-bg)', color: 'var(--text-secondary)' }
+            : { background: 'var(--bg-surface)', color: 'var(--text-secondary)' }
   return (
     <span className="inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold" style={style}>
       {children}
@@ -62,38 +66,37 @@ function Pill({ tone, children }: { tone: 'primary' | 'rose' | 'grey' | 'mint' |
   )
 }
 
-function Rowline({ label, value }: { label: string; value: React.ReactNode }) {
+function Rowline({ label, value, info }: { label: string; value: React.ReactNode; info?: React.ReactNode }) {
   return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
-      <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
-      <span className="shrink-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</span>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1.5 text-sm">
+      <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
+        {label} {info}
+      </span>
+      <span className="min-w-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</span>
     </div>
   )
 }
 
-/** One wording for a rebalance recommendation, used by the desktop table and
- *  the mobile rowlines so they can never drift apart. The short label is the
- *  mobile pill; the full label is the desktop pill. */
+/** One wording for a rebalance recommendation, used by the single rowline
+ *  list on mobile and desktop so they can never drift apart. The pill
+ *  names the direction the money moves ("Move ₹1.50 L — equity"). */
 function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
   label: string
-  shortLabel: string
   tone: 'amber' | 'mint' | 'grey'
 } {
   switch (r.action) {
     case 'no-holdings':
-      return { label: '—', shortLabel: '—', tone: 'grey' }
+      return { label: '—', tone: 'grey' }
     case 'on-track':
-      return { label: 'Keep', shortLabel: 'Keep', tone: 'mint' }
+      return { label: 'Keep', tone: 'mint' }
     case 'equity-to-safe':
       return {
-        label: `Move ${inrShort(r.moveAmount)} equity → safe`,
-        shortLabel: `Move ${inrShort(r.moveAmount)} → safe`,
+        label: `Move ${inrShort(r.moveAmount)} — safe`,
         tone: 'amber',
       }
     case 'safe-to-equity':
       return {
-        label: `Move ${inrShort(r.moveAmount)} safe → equity`,
-        shortLabel: `Move ${inrShort(r.moveAmount)} → equity`,
+        label: `Move ${inrShort(r.moveAmount)} — equity`,
         tone: 'amber',
       }
   }
@@ -105,6 +108,26 @@ function driftText(r: { action: RebalanceAction; drift: number }): string {
   return r.drift > 0
     ? `Equity +${pct(Math.abs(r.drift), 0)}% over`
     : `Equity −${pct(Math.abs(r.drift), 0)}% under`
+}
+
+/** Plain words for an exit-load rule: the fetched schedule when the rule
+ *  has one, else the SEBI 7-day graded liquid-fund schedule (the draft's
+ *  static text) as the fallback. */
+function exitLoadScheduleText(rule: ExitLoadRule | null): string {
+  if (!rule) {
+    return 'Exit load of 0.0070% if redeemed within 1 day, 0.0065% within 2 days, 0.0060% within 3 days, 0.0055% within 4 days, 0.0050% within 5 days, 0.0045% within 6 days. Units held over 6 days pay no exit load.'
+  }
+  if (rule.isLiquidGraded) {
+    return 'SEBI graded exit load for liquid funds: 0.0070% if redeemed within 1 day, 0.0065% within 2 days, 0.0060% within 3 days, 0.0055% within 4 days, 0.0050% within 5 days, 0.0045% within 6 days. Units held over 6 days pay no exit load.'
+  }
+  if (rule.tiers.length > 0) {
+    const parts = rule.tiers.map((t) => {
+      const when = t.minDays > 0 ? `after ${t.minDays} days and within ${t.maxDays} days` : `within ${t.maxDays} days`
+      return `${t.pct}% if redeemed ${when}`
+    })
+    return `Exit load: ${parts.join('; ')}.${rule.freePct > 0 ? ` First ${rule.freePct}% of the redemption is exempt.` : ''}`
+  }
+  return rule.text
 }
 
 /** "Parag Parikh Flexi Cap Fund" from either "… — Direct Growth" (demo) or
@@ -169,6 +192,11 @@ export default function AnalysisTab({
   // Redeem preview: the summary rowline is always visible; the full editor
   // (fund / slab / amount) opens only when the rowline is tapped.
   const [showRedeem, setShowRedeem] = useState(false)
+  // NAV strip (one line + ⓘ + dismiss), rebalance "+1 more move" expander,
+  // and the tax-saver split rowline — all collapsed by default.
+  const [showNavStrip, setShowNavStrip] = useState(true)
+  const [showAllMoves, setShowAllMoves] = useState(false)
+  const [showSplit, setShowSplit] = useState(false)
 
   useEffect(() => {
     if (!bucketDraft) return
@@ -409,18 +437,45 @@ export default function AnalysisTab({
   const needsCas = holdings.length === 0 || !anyTxns || !hasUnits
 
   const groupCardStyle: React.CSSProperties = {
-    background: 'var(--card-bg)',
+    background: 'var(--bg-surface)',
     borderColor: 'var(--card-border)',
   }
 
   return (
-    <div className="space-y-4">
+    <div className="w-full space-y-4">
+      {showNavStrip && (
+        <div
+          className="flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--card-border)',
+          }}
+        >
+          <span className="min-w-0 flex-1 text-sm" style={{ color: 'var(--text-primary)' }}>
+            <b style={{ color: 'var(--warning)' }}>NAV refreshes overnight, ~11pm IST</b>
+            {' — not live intraday. '}
+            <InfoTip label="Why NAV is not live">
+              MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live.
+              NAV data is AMFI&apos;s own, via mfapi.in. This is a tracking tool, not investment advice.
+            </InfoTip>
+          </span>
+          <button
+            type="button"
+            onClick={() => setShowNavStrip(false)}
+            aria-label="Dismiss NAV note"
+            className="ml-auto rounded-full px-2 py-0.5 text-base font-bold leading-none"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            ×
+          </button>
+        </div>
+      )}
       {needsCas && (
         <div
           className="flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3"
           style={{
-            background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
-            borderColor: 'color-mix(in srgb, var(--warning) 35%, transparent)',
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--card-border)',
           }}
         >
           <p className="min-w-0 flex-1 text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
@@ -437,16 +492,18 @@ export default function AnalysisTab({
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Analysis, in plain form. Risk and Nifty figures come from live NAV history
-          (mfapi.in) — simple, honest calculations, labelled where simplified.
-        </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Analysis</h1>
+        <InfoTip label="How Analysis works">
+          Analysis, in plain form. Risk and Nifty figures come from live NAV history (mfapi.in) —
+          simple, honest calculations, labelled where simplified.
+        </InfoTip>
+        <span className="flex-1" aria-hidden />
         <button
           onClick={() => void loadHistories()}
           disabled={loading}
           className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50"
-          style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
+          style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
         >
           {loading ? 'Loading NAV history…' : 'Refresh history'}
         </button>
@@ -455,8 +512,8 @@ export default function AnalysisTab({
         <p
           className="rounded-xl border px-4 py-3 text-sm"
           style={{
-            background: 'color-mix(in srgb, var(--error) 8%, transparent)',
-            borderColor: 'color-mix(in srgb, var(--error) 30%, transparent)',
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--card-border)',
             color: 'var(--error)',
           }}
         >
@@ -485,48 +542,40 @@ export default function AnalysisTab({
           >
             <div className="space-y-4 pt-2">
               <div>
-                <b className="text-sm" style={{ color: 'var(--text-primary)' }}>Rebalance — per goal</b>
-                {/* Mobile: one rowline per goal (as in the design). */}
-                <div className="mt-2 divide-y md:hidden" style={{ borderColor: 'var(--card-border)' }}>
-                  {rebalance.map((r) => {
+                <div className="flex flex-wrap items-center gap-2">
+                  <b className="text-sm" style={{ color: 'var(--text-primary)' }}>Rebalance — per goal</b>
+                  <InfoTip label="How rebalance works">
+                    Each goal has a target mix of equity vs safe money that shifts as the goal gets closer.
+                    When a goal drifts more than 5 points from its target, this suggests the rupee move to
+                    fix it. <b>Safe goals are never suggested equity moves.</b>
+                  </InfoTip>
+                </div>
+                {/* One rowline list on mobile and desktop — first 3 moves, the rest behind "+1 more move". */}
+                <div className="mt-2 divide-y" style={{ borderColor: 'var(--card-border)' }}>
+                  {(showAllMoves ? rebalance : rebalance.slice(0, 3)).map((r) => {
                     const a = rebalanceAction(r)
                     return (
                       <div key={r.goal.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
                         <span style={{ color: 'var(--text-secondary)' }}>
-                          {r.goal.name} — {driftText(r).toLowerCase()}
+                          <b style={{ color: 'var(--text-primary)' }}>{r.goal.name}</b>
+                          {' — '}
+                          {driftText(r).toLowerCase()}
                         </span>
-                        <Pill tone={a.tone}>{a.shortLabel}</Pill>
+                        <Pill tone={a.tone}>{a.label}</Pill>
                       </div>
                     )
                   })}
                 </div>
-                {/* Desktop: Goal / Drift / Action table. */}
-                <div className="mt-2 hidden overflow-x-auto md:block">
-                  <table className="w-full text-left text-sm">
-                    <thead>
-                      <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
-                        <th className="py-2 pr-3 font-semibold">Goal</th>
-                        <th className="py-2 pr-3 font-semibold">Drift</th>
-                        <th className="py-2 font-semibold">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {rebalance.map((r) => {
-                        const a = rebalanceAction(r)
-                        return (
-                          <tr key={r.goal.id} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
-                            <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{r.goal.name}</td>
-                            <td className="py-2 pr-3" style={{ color: 'var(--text-secondary)' }}>{driftText(r)}</td>
-                            <td className="py-2"><Pill tone={a.tone}>{a.label}</Pill></td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-                <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Safe goals are never suggested equity moves.
-                </p>
+                {rebalance.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllMoves((v) => !v)}
+                    className="mt-1 text-sm font-semibold"
+                    style={{ color: 'var(--primary)' }}
+                  >
+                    {showAllMoves ? 'Show less' : `+${rebalance.length - 3} more move${rebalance.length - 3 === 1 ? '' : 's'}`}
+                  </button>
+                )}
               </div>
 
               <div>
@@ -537,9 +586,9 @@ export default function AnalysisTab({
                     setShowRedeem((v) => !v)
                   }}
                   aria-expanded={showRedeem}
-                  className="flex w-full items-baseline justify-between gap-3 py-1.5 text-left text-sm"
+                  className="flex w-full flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1.5 text-left text-sm"
                 >
-                  <span style={{ color: 'var(--text-secondary)' }}>
+                  <span className="line-clamp-2 min-w-0 basis-full sm:basis-auto" style={{ color: 'var(--text-secondary)' }}>
                     <b style={{ color: 'var(--text-primary)' }}>Redeem preview</b>
                     {' — sell ₹50,000 from '}
                     {redeemHolding ? shortFundName(redeemHolding.name) : '—'}
@@ -553,31 +602,56 @@ export default function AnalysisTab({
                           ? `Tax ≈ ${inr(defaultRedeemPreview.totalTax)} · ${defaultRedeemPreview.ltcgGain <= exemptionRemaining ? 'inside exemption' : 'uses exemption'}`
                           : '—'}
                   </span>
+                  <span
+                    aria-hidden
+                    className="shrink-0 transition-transform duration-200"
+                    style={{ color: 'var(--text-muted)', transform: showRedeem ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                  >
+                    ▾
+                  </span>
                 </button>
                 {showRedeem && (
                   <div className="pt-2">
                     <Section
-                      title="Redeem preview — what tax will be cut?"
-                      sub="See the tax before you sell — preview only, nothing is ever redeemed here."
+                      title={
+                        <>
+                          <span className="sm:hidden">Redeem preview</span>
+                          <span className="hidden sm:inline">Redeem preview — what tax will be cut?</span>
+                        </>
+                      }
+                      info={
+                        <InfoTip label="About the redeem preview">
+                          See the tax before you sell — preview only, nothing is ever redeemed here.
+                          Oldest units are sold first (FIFO). This is an estimate for planning — your actual
+                          tax depends on your full year&apos;s gains and your slab; consult a tax adviser for filing.
+                        </InfoTip>
+                      }
                     >
                       {holdings.length === 0 ? (
                         <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>No holdings yet — see the &ldquo;Needs your CAS&rdquo; note at the top.</p>
                       ) : (
                         <>
                           <div className="grid gap-3 sm:grid-cols-2">
-                            <SheetSelect
+                            <FundPicker
                               value={redeemHolding?.id ?? ''}
-                              options={holdings.map((h) => ({ value: h.id, label: h.name.split(' — ')[0] }))}
+                              options={holdings.map((h) => ({
+                                value: h.id,
+                                label: shortFundName(h.name),
+                                sub:
+                                  h.units != null
+                                    ? `${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · ${inr(h.currentValue)}`
+                                    : inr(h.currentValue),
+                              }))}
                               onChange={(v) => setRedeemId(v)}
                               label="Fund"
                               ariaLabel="Fund to preview redeeming"
                             />
-                            <div className="block text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                              <span className="mb-1 block">
-                                Your tax slab{' '}
-                                <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>
-                                  (applies to debt/liquid &amp; gold STCG; equity STCG is flat 20%)
-                                </span>
+                            <div className="block min-w-0 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
+                              <span className="mb-1 flex flex-wrap items-center gap-1.5">
+                                <span>Your tax slab</span>
+                                <InfoTip label="How the slab applies">
+                                  Applies to debt/liquid &amp; gold STCG; equity STCG is flat 20%.
+                                </InfoTip>
                               </span>
                               <SegmentedSelect
                                 value={String(slabRate)}
@@ -596,7 +670,7 @@ export default function AnalysisTab({
                           {redeemHolding && (() => {
                             const lotSum = holdingLotSummary(redeemHolding)
                             return (
-                              <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-2xl border p-3 sm:grid-cols-4" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
+                              <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-2xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                                 <div>
                                   <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Total units</p>
                                   <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
@@ -644,7 +718,7 @@ export default function AnalysisTab({
                               value={redeemInput}
                               onChange={(e) => setRedeemInput(e.target.value)}
                               className="w-40 rounded-lg border px-3 py-2 text-sm"
-                              style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
+                              style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
                               aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
                               placeholder={redeemMode === 'amount' ? '50000' : '100'}
                             />
@@ -661,7 +735,7 @@ export default function AnalysisTab({
                                   }
                                 }}
                                 className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:opacity-90"
-                                style={{ borderColor: 'var(--border-strong)', background: 'var(--card-bg)', color: 'var(--primary)' }}
+                                style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-surface)', color: 'var(--primary)' }}
                               >
                                 Full redeem
                               </button>
@@ -681,7 +755,7 @@ export default function AnalysisTab({
                           ) : preview == null || preview.units <= 0 ? (
                             <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>Enter an amount above ₹0 to see the preview.</p>
                           ) : (
-                            <div className="mt-4 rounded-2xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
+                            <div className="mt-4 rounded-2xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                               <p className="text-base leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                                 You are redeeming <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong> of {shortFundName(redeemHolding.name)}:
                                 bank payout is about <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
@@ -691,28 +765,72 @@ export default function AnalysisTab({
                               </p>
                               <div className="mt-3 space-y-1.5 text-sm">
                                 <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units)</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
-                                <p className="flex justify-between">
-                                  <span style={{ color: 'var(--text-secondary)' }}>
-                                    Exit load ({exitLoadLoading ? 'fetching rule…' : preview.exitLoadLabel})
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                                  <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
+                                    Exit load{' '}
+                                    <InfoTip label="Exit load schedule">{exitLoadScheduleText(exitLoadRule)}</InfoTip>{' '}
+                                    ({exitLoadLoading ? 'fetching rule…' : preview.exitLoadLabel})
                                   </span>
                                   <strong style={{ color: preview.exitLoad > 0 ? 'var(--error)' : 'var(--text-primary)' }}>
                                     {preview.exitLoad > 0 ? `−${inr(preview.exitLoad)}` : '₹0'}
                                   </strong>
-                                </p>
+                                </div>
                                 <p className="flex justify-between border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
                                   <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Estimated bank payout</span>
                                   <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
                                 </p>
                                 <p className="flex justify-between pt-1"><span style={{ color: 'var(--text-secondary)' }}>Total capital gain on redeemed units</span><strong style={{ color: preview.totalGain >= 0 ? 'var(--success)' : 'var(--error)' }}>{preview.totalGain >= 0 ? '+' : ''}{inr(preview.totalGain)}</strong></p>
                                 <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>STCG ({preview.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.stcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
-                                <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.ltcgRateLabel}</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong></p>
+                                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+                                  <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
+                                    LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.ltcgRateLabel}{' '}
+                                    <InfoTip label="Why LTCG is what it is">
+                                      {preview.type === 'debt'
+                                        ? 'Post-Apr 2023 debt is always STCG — there is no LTCG on this fund.'
+                                        : 'LTCG applies to units held over 12 months — taxed at 12.5% after the ₹1.25L yearly exemption.'}
+                                    </InfoTip>
+                                  </span>
+                                  <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong>
+                                </div>
                                 {preview.ltcgGain > 0 && exemptionRemaining > 0 && (preview.type === 'equity' || preview.type === 'gold') && (
                                   <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>LTCG exemption used by this redemption</span><strong style={{ color: 'var(--text-primary)' }}>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
                                 )}
                                 <p className="flex justify-between border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Net kept after exit load &amp; estimated ITR tax</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
                               </div>
                               {splitPlan && (
-                                <div className="mt-4 rounded-xl border p-3.5" style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)' }}>
+                                <div className="mt-4">
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowSplit((v) => !v)}
+                                    aria-expanded={showSplit}
+                                    className="flex w-full items-baseline justify-between gap-3 py-1.5 text-left text-sm"
+                                  >
+                                    <span style={{ color: 'var(--text-secondary)' }}>
+                                      <b style={{ color: 'var(--text-primary)' }}>Tax-saver split</b>
+                                      {` (${splitPlan.currentFyLabel} vs ${splitPlan.nextFyLabel})`}
+                                    </span>
+                                    <span className="flex shrink-0 items-center gap-2">
+                                      {splitPlan.totalSaved >= 1 && (
+                                        <Pill tone="mint">Save {inr(splitPlan.totalSaved)}</Pill>
+                                      )}
+                                      <span
+                                        aria-hidden
+                                        className="transition-transform duration-200"
+                                        style={{ color: 'var(--text-muted)', transform: showSplit ? 'rotate(180deg)' : 'rotate(0deg)' }}
+                                      >
+                                        ▾
+                                      </span>
+                                    </span>
+                                  </button>
+                                  {showSplit && (
+                                    <>
+                                      <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                        Splitting the sale across two financial years uses the ₹1.25L LTCG exemption
+                                        twice — that is where the saving comes from. For debt funds the gain is taxed
+                                        at your slab in the year you sell, so splitting across years does not change
+                                        the rate.
+                                      </p>
+                                      <div className="mt-2.5 rounded-xl border p-3.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                                   <div className="flex flex-wrap items-center justify-between gap-2">
                                     <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--primary)' }}>
                                       Tax-saver split ({splitPlan.currentFyLabel} vs {splitPlan.nextFyLabel})
@@ -726,13 +844,13 @@ export default function AnalysisTab({
                                   </p>
                                   {splitPlan.totalSaved >= 1 && (
                                     <div className="mt-2.5 grid gap-2 text-xs sm:grid-cols-2">
-                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-base)' }}>
                                         <p className="font-semibold" style={{ color: 'var(--text-secondary)' }}>{splitPlan.currentFyLabel} (by 31 Mar)</p>
                                         <p className="mt-0.5 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                                           {splitPlan.thisFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {inr(splitPlan.thisFyAmount)}
                                         </p>
                                       </div>
-                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-base)' }}>
                                         <p className="font-semibold" style={{ color: 'var(--text-secondary)' }}>{splitPlan.nextFyLabel} (from 1 Apr)</p>
                                         <p className="mt-0.5 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                                           {splitPlan.nextFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {inr(splitPlan.nextFyAmount)}
@@ -740,13 +858,11 @@ export default function AnalysisTab({
                                       </div>
                                     </div>
                                   )}
+                                      </div>
+                                    </>
+                                  )}
                                 </div>
                               )}
-                              <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                                Oldest units are sold first (FIFO). Rates shown next to each line so you can see why.
-                                This is an estimate for planning — your actual tax depends on your full year&rsquo;s gains
-                                and your slab; consult a tax adviser for filing. Nothing is redeemed by this app.
-                              </p>
                             </div>
                           )}
                         </>
@@ -778,6 +894,12 @@ export default function AnalysisTab({
                 <Rowline
                   label="Risk — volatility / max drawdown"
                   value={portfolioVol != null && worstDrawdown != null ? `${pct(portfolioVol, 1)} / ${pct(worstDrawdown, 1)}` : '—'}
+                  info={
+                    <InfoTip label="What risk means">
+                      Volatility is how much the value swings; max drawdown is the worst fall from a peak.
+                      Both come from your funds&apos; NAV history.
+                    </InfoTip>
+                  }
                 />
                 <Rowline
                   label="Rolling returns — 1Y / 3Y / 5Y"
@@ -832,7 +954,7 @@ export default function AnalysisTab({
                         const hist = h.schemeCode ? histories[h.schemeCode] : undefined
                         const r = hist ? riskFromNavHistory(hist) : null
                         return (
-                          <div key={h.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                          <div key={h.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                             <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{h.name.split(' — ')[0]}</p>
                             <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
                               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Volatility (ann.)</p><p className="text-right font-medium" style={{ color: 'var(--text-primary)' }}>{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</p>
@@ -937,7 +1059,7 @@ export default function AnalysisTab({
                           style={
                             vsRange === r
                               ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
-                              : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+                              : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--bg-surface)' }
                           }
                         >
                           {r}
@@ -963,7 +1085,7 @@ export default function AnalysisTab({
                     const p = portfolioWindowReturn(w.days)
                     const n = windowReturn(nifty ?? undefined, w.days)
                     return (
-                      <div key={w.label} className="flex items-baseline justify-between gap-2 rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                      <div key={w.label} className="flex items-baseline justify-between gap-2 rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                         <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{w.label}</p>
                         <p className="text-sm" style={{ color: 'var(--text-primary)' }}>
                           You {p != null ? pct(p) : '—'} · Nifty {n != null ? pct(n) : '—'}{' '}
@@ -1080,6 +1202,12 @@ export default function AnalysisTab({
                 <Rowline
                   label="Auto views — Equity / Debt / Gold"
                   value={<Pill tone="grey">Read-only views, never summed</Pill>}
+                  info={
+                    <InfoTip label="Auto views explained">
+                      Equity, Debt and Gold are three views of the <b>same money</b> grouped by fund type —
+                      not extra money. Never add them to your bucket totals.
+                    </InfoTip>
+                  }
                 />
                 <Rowline
                   label="Custom buckets"
@@ -1120,14 +1248,14 @@ export default function AnalysisTab({
                 ) : (
                   <>
                     <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised LTCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalLtcg)}</p></div>
-                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised STCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalStcg)}</p></div>
-                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>LTCG exemption used</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(Math.min(totalLtcg, 125000))} / ₹1,25,000</p></div>
-                      <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Taxable LTCG (above exemption)</p><p className="font-bold" style={{ color: 'var(--error)' }}>{inr(totalTaxableLtcg)}</p></div>
+                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised LTCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalLtcg)}</p></div>
+                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised STCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalStcg)}</p></div>
+                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>LTCG exemption used</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(Math.min(totalLtcg, 125000))} / ₹1,25,000</p></div>
+                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Taxable LTCG (above exemption)</p><p className="font-bold" style={{ color: 'var(--error)' }}>{inr(totalTaxableLtcg)}</p></div>
                     </div>
 
                     {/* LTCG vs STCG split + exemption progress + year-to-date realised */}
-                    <div className="mt-4 rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                    <div className="mt-4 rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                       <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>How your gain splits — and your exemption this year</p>
                       <div className="mt-3 space-y-2">
                         {[
@@ -1141,7 +1269,7 @@ export default function AnalysisTab({
                                 <span>{row.label}</span>
                                 <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(row.value)}</span>
                               </p>
-                              <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                              <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-base)' }}>
                                 <div className="animate-bar h-full rounded-full" style={{ width: `${Math.max(2, (row.value / max) * 100)}%`, background: row.color }} />
                               </div>
                             </div>
@@ -1152,7 +1280,7 @@ export default function AnalysisTab({
                         <span>₹1.25L LTCG exemption used this year (from redemptions so far)</span>
                         <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(exemptionUsed)} of ₹1,25,000</span>
                       </p>
-                      <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                      <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-base)' }}>
                         <div
                           className="animate-bar h-full rounded-full"
                           style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%`, background: 'var(--gradient-brand)' }}
@@ -1167,7 +1295,7 @@ export default function AnalysisTab({
                     </div>
                     <div className="mt-4 space-y-2 md:hidden">
                       {gains.filter((x) => x.g.hasTransactions).map((x) => (
-                        <div key={x.holding.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                        <div key={x.holding.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                           <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{x.holding.name}</p>
                           <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</p>
                           <p className="mt-1 text-sm" style={{ color: 'var(--text-primary)' }}>LTCG {inr(Math.max(0, x.g.ltcg))} · STCG {inr(Math.max(0, x.g.stcg))}</p>
@@ -1208,8 +1336,8 @@ export default function AnalysisTab({
                   <div
                     className="mb-3 rounded-xl border px-4 py-3 text-sm"
                     style={{
-                      background: 'color-mix(in srgb, var(--warning) 10%, transparent)',
-                      borderColor: 'color-mix(in srgb, var(--warning) 35%, transparent)',
+                      background: 'var(--bg-surface)',
+                      borderColor: 'var(--card-border)',
                       color: 'var(--text-primary)',
                     }}
                   >
@@ -1229,10 +1357,10 @@ export default function AnalysisTab({
                   {autoBuckets.map((b) => {
                     const v = bucketValue(b, holdings)
                     return (
-                      <div key={b.id} className="rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                      <div key={b.id} className="rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                         <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {b.name}{' '}
-                          <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: 'var(--input-bg)', color: 'var(--text-secondary)' }}>view</span>{' '}
+                          <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)' }}>view</span>{' '}
                           <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>· {v.count} holdings</span>
                         </p>
                         <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(v.current)}</p>
@@ -1294,7 +1422,7 @@ export default function AnalysisTab({
                           onChange={(e) => setBucketListSearch(e.target.value)}
                           placeholder="Search buckets, goals, funds…"
                           className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
-                          style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
+                          style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
                         />
                         <SegmentedSelect
                           value={bucketListSort}
@@ -1332,7 +1460,7 @@ export default function AnalysisTab({
                       const target = b.targetAmount ?? goal?.targetAmount
                       const prog = target != null && target > 0 ? (v.current / target) * 100 : null
                       return (
-                        <div key={b.id} className="rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                        <div key={b.id} className="rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
                               <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{b.name}</p>
@@ -1380,7 +1508,7 @@ export default function AnalysisTab({
                             </p>
                           )}
                           {prog != null && (
-                            <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                            <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-surface)' }}>
                               <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }} />
                             </div>
                           )}
@@ -1410,7 +1538,7 @@ export default function AnalysisTab({
                   </div>
                 </div>
 
-                <div className="mt-4 rounded-xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                <div className="mt-4 rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                   <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                     Unassigned{' '}
                     <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>· the remainder of every fund that isn&apos;t in a bucket yet</span>
@@ -1510,7 +1638,7 @@ export default function AnalysisTab({
                           haptics.tap()
                           setBucketDraft(null)
                         }}
-                        className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60 backdrop-blur-sm"
+                        className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
                       />
                       <div
                         className="relative z-10 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl"
@@ -1663,7 +1791,7 @@ export default function AnalysisTab({
                                         {isFullyLocked ? (
                                           <span
                                             className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-                                            style={{ background: 'var(--input-bg)', color: 'var(--muted)' }}
+                                            style={{ background: 'var(--bg-surface)', color: 'var(--muted)' }}
                                           >
                                             Fully assigned (0% left)
                                           </span>
@@ -1717,7 +1845,7 @@ export default function AnalysisTab({
                                   </div>
 
                                   {/* Stacked allocation bar: other buckets (muted) + this bucket (brand red) + remaining */}
-                                  <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                                  <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--bg-surface)' }}>
                                     {usedElsewhere > 0 && (
                                       <div
                                         style={{ width: `${Math.min(100, usedElsewhere)}%`, background: 'var(--border-strong)' }}

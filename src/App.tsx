@@ -727,8 +727,58 @@ export default function App() {
   const navIcon = (t: Tab): string =>
     t === 'dashboard' ? '⌂' : t === 'goals' ? '◎' : t === 'holdings' ? '▤' : t === 'cas' ? '+' : t === 'analysis' ? '▦' : t === 'expenses' ? '₹' : '⋯'
 
+  /** Inline SVG dock icons (21px via CSS) — the draft's dock uses drawn
+   *  icons, not text glyphs. Kept separate from navIcon() so the desktop
+   *  More dropdown keeps its glyphs. */
+  const navIconSvg = (t: Tab | 'more'): React.ReactNode => {
+    const stroke = {
+      viewBox: '0 0 24 24',
+      fill: 'none',
+      stroke: 'currentColor',
+      strokeWidth: 2,
+      strokeLinecap: 'round',
+      strokeLinejoin: 'round',
+    } as const
+    switch (t) {
+      case 'dashboard':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M3 10.5 12 3l9 7.5" />
+            <path d="M5 9.5V21h14V9.5" />
+          </svg>
+        )
+      case 'goals':
+        return (
+          <svg {...stroke} aria-hidden>
+            <circle cx="12" cy="12" r="9" />
+            <circle cx="12" cy="12" r="4.5" />
+          </svg>
+        )
+      case 'holdings':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M4 19V9M10 19V5M16 19v-8M22 19H2" />
+          </svg>
+        )
+      case 'analysis':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M4 20V10M12 20V4M20 20v-7" />
+          </svg>
+        )
+      default:
+        return (
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+            <circle cx="5" cy="12" r="1.8" />
+            <circle cx="12" cy="12" r="1.8" />
+            <circle cx="19" cy="12" r="1.8" />
+          </svg>
+        )
+    }
+  }
+
   return (
-    <div className="w-full px-4 pb-[calc(84px+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-10 xl:px-12 md:pb-16">
+    <div className="w-full px-4 pb-[calc(120px+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-10 xl:px-12 md:pb-16">
       {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, auth/avatar right.
           No value/amount anywhere in the header — the selected goal's amount lives on the
           Goal card on the Dashboard/Goals tab. */}
@@ -1066,7 +1116,7 @@ export default function App() {
             </button>
           </div>
         )}
-        {!navNoteDismissed && (
+        {!navNoteDismissed && tab !== 'analysis' && (
           <div
             className="mt-3 flex items-start justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs leading-relaxed"
             style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--muted)' }}
@@ -1086,7 +1136,7 @@ export default function App() {
             </button>
           </div>
         )}
-        {notice && (
+        {notice && !(tab === 'analysis' && notice === 'NAV refreshed from mfapi.in (AMFI data).') && (
           <div
             className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm md:mb-0 md:mt-3"
             style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}
@@ -1390,26 +1440,19 @@ export default function App() {
         </div>
       </main>
 
-      <footer className="mt-10 border-t pt-4 text-xs leading-relaxed" style={{ borderColor: 'var(--border)', color: 'var(--muted-2)' }}>
-        Goal Tracker v2 — personal use. The app starts empty: import a Detailed CAS or add a fund to
-        begin. SIP and projection figures are illustrative, assuming 8–14% p.a. — not a promise of
-        returns. For personalised advice, consult a SEBI-registered investment adviser.
-      </footer>
-
       {/* Mobile bottom nav — 5 equal slots, design draft: Home | Goals | Funds | Analysis | More */}
       <nav className="bottom-nav" aria-label="Main navigation">
-        <div className="bottom-nav-bg" aria-hidden />
         {BOTTOM_TABS.map((t) => {
           const meta = TABS.find((x) => x.id === t)!
           return (
             <button key={t} onClick={() => goTab(t)} className={tab === t ? 'active' : ''} aria-current={tab === t ? 'page' : undefined} aria-label={meta.label} title={meta.label}>
-              <span className="nav-icon" aria-hidden>{navIcon(t)}</span>
+              <span className="nav-icon" aria-hidden>{navIconSvg(t)}</span>
               <span className="nav-label">{meta.short}</span>
             </button>
           )
         })}
         <button onClick={() => setMoreOpen((v) => !v)} className={MORE_TABS.includes(tab) ? 'active' : ''} aria-expanded={moreOpen} aria-label="More sections" title="More sections">
-          <span className="nav-icon" aria-hidden>⋯</span>
+          <span className="nav-icon" aria-hidden>{navIconSvg('more')}</span>
           <span className="nav-label">More</span>
         </button>
       </nav>
