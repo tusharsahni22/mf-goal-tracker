@@ -7,7 +7,8 @@ import { haptics } from '../lib/haptics'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
-import { holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview } from '../lib/tax'
+import { holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan } from '../lib/tax'
+import { fetchSchemeExitLoad, type ExitLoadRule } from '../lib/exitLoad'
 import {
   dailyChangeSeries,
   drawdownSeries,
@@ -197,6 +198,29 @@ export default function AnalysisTab({
     holdings.find((h) => h.id === redeemId) ??
     holdings.find((h) => (h.transactions ?? []).length > 0) ??
     holdings[0]
+  const [exitLoadRule, setExitLoadRule] = useState<ExitLoadRule | null>(null)
+  const [exitLoadLoading, setExitLoadLoading] = useState(false)
+  useEffect(() => {
+    if (!redeemHolding || (redeemHolding.assetType ?? 'mf') !== 'mf') {
+      setExitLoadRule(null)
+      return
+    }
+    let cancelled = false
+    setExitLoadLoading(true)
+    fetchSchemeExitLoad(redeemHolding.schemeCode, redeemHolding.name)
+      .then((rule) => {
+        if (!cancelled) setExitLoadRule(rule)
+      })
+      .catch(() => {
+        if (!cancelled) setExitLoadRule(null)
+      })
+      .finally(() => {
+        if (!cancelled) setExitLoadLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [redeemHolding?.id, redeemHolding?.schemeCode, redeemHolding?.name])
   const ytd = useMemo(() => realisedGainsYTD(holdings), [holdings])
   const exemptionUsed = Math.min(ytd.ltcg, LTCG_EXEMPTION)
   const exemptionRemaining = Math.max(0, LTCG_EXEMPTION - exemptionUsed)
@@ -209,7 +233,10 @@ export default function AnalysisTab({
     return price > 0 ? n / price : 0
   }, [redeemHolding, redeemInput, redeemMode])
   const preview = redeemHolding
-    ? redeemPreview(redeemHolding, redeemUnits, { slabRate, exemptionRemaining })
+    ? redeemPreview(redeemHolding, redeemUnits, { slabRate, exemptionRemaining, exitLoadRule })
+    : null
+  const splitPlan = redeemHolding
+    ? redeemTaxSplitPlan(redeemHolding, redeemUnits, { slabRate, exemptionRemaining, exitLoadRule })
     : null
   // The summary rowline always shows the default preview: sell ₹50,000 from
   // the first fund with transactions, at the 30% slab.
@@ -621,6 +648,24 @@ export default function AnalysisTab({
                               aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
                               placeholder={redeemMode === 'amount' ? '50000' : '100'}
                             />
+                            {redeemHolding && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (redeemHolding.units != null && redeemHolding.units > 0) {
+                                    setRedeemMode('units')
+                                    setRedeemInput(String(redeemHolding.units))
+                                  } else {
+                                    setRedeemMode('amount')
+                                    setRedeemInput(String(Math.round(redeemHolding.currentValue)))
+                                  }
+                                }}
+                                className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:opacity-90"
+                                style={{ borderColor: 'var(--border-strong)', background: 'var(--card-bg)', color: 'var(--primary)' }}
+                              >
+                                Full redeem
+                              </button>
+                            )}
                             {redeemHolding && redeemUnits > 0 && (
                               <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>
                                 ≈ {redeemUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units at ₹{priceOf(redeemHolding).toFixed(2)} each
@@ -648,7 +693,7 @@ export default function AnalysisTab({
                                 <p className="flex justify-between"><span style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units)</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
                                 <p className="flex justify-between">
                                   <span style={{ color: 'var(--text-secondary)' }}>
-                                    Exit load (Approx · {preview.exitLoadLabel})
+                                    Exit load ({exitLoadLoading ? 'fetching rule…' : preview.exitLoadLabel})
                                   </span>
                                   <strong style={{ color: preview.exitLoad > 0 ? 'var(--error)' : 'var(--text-primary)' }}>
                                     {preview.exitLoad > 0 ? `−${inr(preview.exitLoad)}` : '₹0'}
@@ -666,6 +711,37 @@ export default function AnalysisTab({
                                 )}
                                 <p className="flex justify-between border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="font-semibold" style={{ color: 'var(--text-primary)' }}>Net kept after exit load &amp; estimated ITR tax</span><strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
                               </div>
+                              {splitPlan && (
+                                <div className="mt-4 rounded-xl border p-3.5" style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)' }}>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--primary)' }}>
+                                      Tax-saver split ({splitPlan.currentFyLabel} vs {splitPlan.nextFyLabel})
+                                    </p>
+                                    {splitPlan.totalSaved >= 1 && (
+                                      <Pill tone="mint">Save {inr(splitPlan.totalSaved)}</Pill>
+                                    )}
+                                  </div>
+                                  <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+                                    {splitPlan.reason}
+                                  </p>
+                                  {splitPlan.totalSaved >= 1 && (
+                                    <div className="mt-2.5 grid gap-2 text-xs sm:grid-cols-2">
+                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                                        <p className="font-semibold" style={{ color: 'var(--text-secondary)' }}>{splitPlan.currentFyLabel} (by 31 Mar)</p>
+                                        <p className="mt-0.5 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                                          {splitPlan.thisFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {inr(splitPlan.thisFyAmount)}
+                                        </p>
+                                      </div>
+                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
+                                        <p className="font-semibold" style={{ color: 'var(--text-secondary)' }}>{splitPlan.nextFyLabel} (from 1 Apr)</p>
+                                        <p className="mt-0.5 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                                          {splitPlan.nextFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {inr(splitPlan.nextFyAmount)}
+                                        </p>
+                                      </div>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
                               <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                                 Oldest units are sold first (FIFO). Rates shown next to each line so you can see why.
                                 This is an estimate for planning — your actual tax depends on your full year&rsquo;s gains

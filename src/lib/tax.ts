@@ -1,6 +1,7 @@
 import type { Holding, Tx } from './types'
 import { classifyHolding } from './analysis'
 import { localDateString } from './format'
+import { rateForDaysHeld, type ExitLoadRule } from './exitLoad'
 
 /**
  * Redemption tax preview (INDmoney-style) — ESTIMATE, not tax advice.
@@ -282,11 +283,12 @@ export function exitLoadRuleLabel(h: Holding): string {
 export function redeemPreview(
   h: Holding,
   redeemUnits: number,
-  opts?: { asOf?: string; slabRate?: number; exemptionRemaining?: number },
+  opts?: { asOf?: string; slabRate?: number; exemptionRemaining?: number; exitLoadRule?: ExitLoadRule | null },
 ): RedeemPreview | null {
   const asOf = opts?.asOf ?? localDateString()
   const slabRate = opts?.slabRate ?? 0.3
   const exemptionRemaining = opts?.exemptionRemaining ?? LTCG_EXEMPTION
+  const rule = opts?.exitLoadRule ?? null
   const type = taxTypeOf(h)
   if ((h.transactions ?? []).length === 0 || h.units == null || redeemUnits <= 0) return null
   const lots = buildLots(h.transactions ?? [])
@@ -299,6 +301,19 @@ export function redeemPreview(
   let ltcgGain = 0
   let exitLoadBase = 0
   let exitLoad = 0
+  let freeRemaining = 0
+  if (rule && rule.freePct > 0) {
+    const redeemedLast365Units = (h.transactions ?? []).reduce((sum, t) => {
+      if (t.amount >= 0) return sum
+      const tMs = new Date(t.date + 'T00:00:00').getTime()
+      const daysAgo = Math.floor((asOfMs - tMs) / 86400000)
+      if (daysAgo < 0 || daysAgo > 365) return sum
+      const u = Math.abs(t.units ?? (t.nav ? t.amount / t.nav : price > 0 ? t.amount / price : 0))
+      return sum + u
+    }, 0)
+    const annualFreeQuota = (h.units + redeemedLast365Units) * (rule.freePct / 100)
+    freeRemaining = Math.max(0, annualFreeQuota - redeemedLast365Units)
+  }
   for (const lot of lots) {
     if (left <= 0) break
     const used = Math.min(lot.units, left)
@@ -312,11 +327,19 @@ export function redeemPreview(
     }
     const lotMs = new Date(lot.date + 'T00:00:00').getTime()
     const daysHeld = Math.max(0, Math.floor((asOfMs - lotMs) / 86400000))
-    const loadPct = lotExitLoadPct(h, daysHeld)
+    const loadPct = rule ? rateForDaysHeld(rule, daysHeld) : lotExitLoadPct(h, daysHeld)
     if (loadPct > 0) {
-      const lotVal = used * price
-      exitLoadBase += lotVal
-      exitLoad += lotVal * (loadPct / 100)
+      let chargeableUnits = used
+      if (freeRemaining > 0) {
+        const waived = Math.min(chargeableUnits, freeRemaining)
+        chargeableUnits -= waived
+        freeRemaining -= waived
+      }
+      if (chargeableUnits > 0) {
+        const lotVal = chargeableUnits * price
+        exitLoadBase += lotVal
+        exitLoad += lotVal * (loadPct / 100)
+      }
     }
     left -= used
   }
@@ -343,7 +366,7 @@ export function redeemPreview(
     totalTax,
     exitLoad,
     exitLoadBase,
-    exitLoadLabel: exitLoadRuleLabel(h),
+    exitLoadLabel: rule ? rule.text : exitLoadRuleLabel(h),
     bankPayout,
     net: Math.max(0, bankPayout - totalTax),
     stcgRateLabel:
@@ -357,6 +380,168 @@ export function redeemPreview(
           ? '12.5% (long-term, after ₹1.25L yearly exemption)'
           : '12.5% (long-term > 24m, no exemption)',
     type,
+  }
+}
+
+export interface RedeemSplitPlan {
+  currentFyLabel: string
+  nextFyLabel: string
+  nextFyStart: string
+  thisFyUnits: number
+  thisFyAmount: number
+  nextFyUnits: number
+  nextFyAmount: number
+  taxNow: number
+  taxSplit: number
+  exitLoadNow: number
+  exitLoadSplit: number
+  totalSaved: number
+  reason: string
+}
+
+export function fyLabels(asOf = localDateString()): { currentFyLabel: string; nextFyLabel: string; nextFyStart: string } {
+  const [y, m] = asOf.split('-').map(Number)
+  const startYear = m >= 4 ? y : y - 1
+  const yy = (n: number) => String(n).slice(-2)
+  return {
+    currentFyLabel: `FY ${startYear}-${yy(startYear + 1)}`,
+    nextFyLabel: `FY ${startYear + 1}-${yy(startYear + 2)}`,
+    nextFyStart: `${startYear + 1}-04-01`,
+  }
+}
+
+/**
+ * Suggest splitting a redemption across the current FY (before 31 Mar) and next FY (from 1 Apr)
+ * based on remaining ₹1.25L LTCG exemption, CAS sell history, STCG→LTCG aging, and exit-load drops.
+ */
+export function redeemTaxSplitPlan(
+  h: Holding,
+  redeemUnits: number,
+  opts?: { asOf?: string; slabRate?: number; exemptionRemaining?: number; exitLoadRule?: ExitLoadRule | null },
+): RedeemSplitPlan | null {
+  const asOf = opts?.asOf ?? localDateString()
+  const slabRate = opts?.slabRate ?? 0.3
+  const exemptionRemaining = opts?.exemptionRemaining ?? LTCG_EXEMPTION
+  const rule = opts?.exitLoadRule ?? null
+  const nowPreview = redeemPreview(h, redeemUnits, { asOf, slabRate, exemptionRemaining, exitLoadRule: rule })
+  if (!nowPreview || nowPreview.units <= 0) return null
+
+  const { currentFyLabel, nextFyLabel, nextFyStart } = fyLabels(asOf)
+  const price = priceOf(h)
+  const lots = buildLots(h.transactions ?? [])
+  const type = taxTypeOf(h)
+  const getsExemption = type === 'equity' || type === 'gold'
+
+  // Walk FIFO lots for `nowPreview.units` and pick how many units fit tax-optimally in current FY:
+  // 1) Loss lots (<= 0 gain) or LTCG lots up to remaining ₹1.25L exemption
+  // 2) If a lot is STCG now or exceeds remaining exemption, deferring to next FY (1 Apr) uses fresh ₹1.25L exemption and/or lower LTCG/exit-load rates.
+  let left = nowPreview.units
+  let thisFyUnits = 0
+  let remEx = getsExemption ? exemptionRemaining : 0
+
+  for (const lot of lots) {
+    if (left <= 0) break
+    const used = Math.min(lot.units, left)
+    const gainPerUnit = price - lot.costPerUnit
+    const isLtNow = isLongTerm(type, lot.date, asOf)
+
+    if (gainPerUnit <= 0) {
+      // Loss or break-even lot: no tax penalty to redeem in current FY
+      thisFyUnits += used
+    } else if (isLtNow && getsExemption) {
+      if (remEx > 0) {
+        const taxFreeUnits = Math.min(used, remEx / gainPerUnit)
+        thisFyUnits += taxFreeUnits
+        remEx -= taxFreeUnits * gainPerUnit
+      }
+    }
+    left -= used
+  }
+
+  // If no tax/exit-load benefit to splitting (e.g. debt post-Apr 2023 at same slab and 0 exit load, or all fits tax-free now)
+  const nextFyUnits = Math.max(0, nowPreview.units - thisFyUnits)
+  const thisFyPreview = thisFyUnits > 1e-6 ? redeemPreview(h, thisFyUnits, { asOf, slabRate, exemptionRemaining, exitLoadRule: rule }) : null
+  const nextFyPreview =
+    nextFyUnits > 1e-6
+      ? redeemPreview(
+          {
+            ...h,
+            // Simulate FIFO after thisFyUnits are redeemed
+            transactions: h.transactions,
+          },
+          nextFyUnits,
+          {
+            asOf: nextFyStart,
+            slabRate,
+            exemptionRemaining: LTCG_EXEMPTION, // fresh ₹1.25L exemption in next FY
+            exitLoadRule: rule,
+          },
+        )
+      : null
+
+  // For nextFyPreview on the remaining tail units, compute via total at nextFyStart minus thisFyUnits if both exist
+  let taxSplit = thisFyPreview?.totalTax ?? 0
+  let exitLoadSplit = thisFyPreview?.exitLoad ?? 0
+  if (nextFyUnits > 1e-6) {
+    // Evaluate tail lots directly at nextFyStart with fresh LTCG_EXEMPTION
+    const nextStartMs = new Date(nextFyStart + 'T00:00:00').getTime()
+    let skip = thisFyUnits
+    let take = nextFyUnits
+    let nextStcg = 0
+    let nextLtcg = 0
+    let nextExitLoad = 0
+    for (const lot of lots) {
+      if (take <= 1e-9) break
+      let avail = lot.units
+      if (skip > 1e-9) {
+        const s = Math.min(avail, skip)
+        avail -= s
+        skip -= s
+      }
+      if (avail <= 1e-9) continue
+      const used = Math.min(avail, take)
+      const gain = used * (price - lot.costPerUnit)
+      if (isLongTerm(type, lot.date, nextFyStart)) nextLtcg += gain
+      else nextStcg += gain
+      const lotMs = new Date(lot.date + 'T00:00:00').getTime()
+      const daysHeld = Math.max(0, Math.floor((nextStartMs - lotMs) / 86400000))
+      const loadPct = rule ? rateForDaysHeld(rule, daysHeld) : lotExitLoadPct(h, daysHeld)
+      if (loadPct > 0) nextExitLoad += used * price * (loadPct / 100)
+      take -= used
+    }
+    const nextStcgTax = type === 'equity' ? Math.max(0, nextStcg) * EQUITY_STCG_RATE : Math.max(0, nextStcg) * slabRate
+    const nextLtcgTaxable = getsExemption ? Math.max(0, nextLtcg - LTCG_EXEMPTION) : Math.max(0, nextLtcg)
+    const nextLtcgTax = nextLtcgTaxable * EQUITY_LTCG_RATE
+    taxSplit += nextStcgTax + nextLtcgTax
+    exitLoadSplit += nextExitLoad
+  }
+
+  const taxNow = nowPreview.totalTax
+  const exitLoadNow = nowPreview.exitLoad
+  const totalSaved = Math.max(0, (taxNow + exitLoadNow) - (taxSplit + exitLoadSplit))
+
+  const reason =
+    totalSaved < 1
+      ? `Redeeming all ${nowPreview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${currentFyLabel} is already optimal (splitting to ${nextFyLabel} saves ₹0).`
+      : thisFyUnits <= 1e-6
+        ? `Waiting until ${nextFyStart} (${nextFyLabel}) saves ${Math.round(totalSaved).toLocaleString('en-IN')} in tax/exit load by using next year's fresh ₹1.25L exemption or LTCG/exit-load window.`
+        : `Redeem ${thisFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${currentFyLabel} (using your remaining exemption) and ${nextFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units in ${nextFyLabel} (from 1 Apr) to save ₹${Math.round(totalSaved).toLocaleString('en-IN')}.`
+
+  void nextFyPreview
+  return {
+    currentFyLabel,
+    nextFyLabel,
+    nextFyStart,
+    thisFyUnits: totalSaved < 1 ? nowPreview.units : thisFyUnits,
+    thisFyAmount: totalSaved < 1 ? nowPreview.value : thisFyUnits * price,
+    nextFyUnits: totalSaved < 1 ? 0 : nextFyUnits,
+    nextFyAmount: totalSaved < 1 ? 0 : nextFyUnits * price,
+    taxNow,
+    taxSplit: totalSaved < 1 ? taxNow : taxSplit,
+    exitLoadNow,
+    exitLoadSplit: totalSaved < 1 ? exitLoadNow : exitLoadSplit,
+    totalSaved,
+    reason,
   }
 }
 
