@@ -49,7 +49,7 @@ export function isStampDutyTx(description?: string | null): boolean {
 export function isRedemptionTx(description?: string | null, type?: unknown): boolean {
   const d = (description ?? '').toLowerCase()
   const t = typeof type === 'string' ? type.toLowerCase() : ''
-  return /redempt|switch[\s_-]*out|swp\b|\bsell\b|lateral\s*shift\s*out|withdrawal/.test(`${d} ${t}`)
+  return /redempt|switch[\s_-]*out|stp[\s_-]*out|systematic\s*transfer\s*out|swp\b|\bsell\b|lateral\s*shift\s*out|withdrawal/.test(`${d} ${t}`)
 }
 
 /**
@@ -108,7 +108,7 @@ function parseTx(raw: Record<string, unknown>): Tx | null {
   const description = typeof raw.description === 'string' ? raw.description : undefined
   if (!date || amount === null || isStampDutyTx(description)) return null
   let units = toNum(raw.units ?? raw.balance)
-  if (isRedemptionTx(description, raw.type)) {
+  if (isRedemptionTx(description, raw.type) || amount < 0 || (units != null && units < 0)) {
     amount = -Math.abs(amount)
     if (units != null) units = -Math.abs(units)
   }

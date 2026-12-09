@@ -514,10 +514,19 @@ export function GroupedBars({
     : Math.max(2, Math.min(22, (slot - Math.min(8, slot * 0.25) - barGap * (barCount - 1)) / barCount))
   const ticks = niceTicks(yMin, yMax, 3)
   const labelStep = Math.max(1, Math.ceil(groups.length / 6))
+  const selCx = sel != null ? padL + slot * sel + slot / 2 : null
+  const selOnLeft = selCx != null && selCx > w * 0.62
   return (
     <div>
-      <div ref={ref} className="w-full">
-        <svg width={w} height={height} role="img" aria-label="Bar chart — tap a month to see values" style={{ display: 'block' }}>
+      <div ref={ref} className="relative w-full">
+        <svg
+          width={w}
+          height={height}
+          onMouseLeave={() => setSel(null)}
+          role="img"
+          aria-label="Bar chart — hover or tap a month to see values"
+          style={{ display: 'block' }}
+        >
           {ticks.map((t) => (
             <g key={t}>
               <line x1={padL} x2={w - padR} y1={Y(t)} y2={Y(t)} stroke="var(--card-border)" strokeWidth="1" />
@@ -530,7 +539,14 @@ export function GroupedBars({
           {groups.map((g, gi) => {
             const cx = padL + slot * gi + slot / 2
             return (
-              <g key={g.label} onClick={() => setSel(sel === gi ? null : gi)} style={{ cursor: 'pointer' }}>
+              <g
+                key={g.label}
+                onClick={() => setSel(sel === gi ? null : gi)}
+                onMouseEnter={() => setSel(gi)}
+                style={{ cursor: 'pointer' }}
+              >
+                {/* Invisible full-height hit target so hovering anywhere in the month column works */}
+                <rect x={padL + slot * gi} y={padT} width={slot} height={height - padT - padB} fill="transparent" />
                 {g.bars.map((b, bi) => {
                   const totalGroupW = barCount * barW + (barCount - 1) * barGap
                   const x = cx - totalGroupW / 2 + bi * (barW + barGap)
@@ -564,14 +580,30 @@ export function GroupedBars({
             )
           })}
         </svg>
+        {sel != null && groups[sel] && selCx != null && (
+          <div
+            className="pointer-events-none absolute top-2 z-10 rounded-xl border px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+            style={{
+              left: selOnLeft ? undefined : Math.min(Math.max(8, selCx + 8), Math.max(8, w - 180)),
+              right: selOnLeft ? Math.max(8, w - selCx + 8) : undefined,
+              background: 'var(--bg-surface)',
+              borderColor: 'var(--border-strong)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <p className="font-bold">{groups[sel].label}</p>
+            {groups[sel].bars.map((b) => (
+              <p key={b.label} className="flex items-center justify-between gap-3">
+                <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-block h-2 w-2 rounded-full" style={{ background: b.color }} />
+                  {b.label}
+                </span>
+                <span className="font-semibold tabular-nums">{(tooltipYFmt ?? yFmt)(b.value)}</span>
+              </p>
+            ))}
+          </div>
+        )}
       </div>
-      {sel != null && groups[sel] && (
-        <p className="mt-1 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
-          <strong style={{ color: 'var(--text-primary)' }}>{groups[sel].label}</strong>
-          {' — '}
-          {groups[sel].bars.map((b) => `${b.label}: ${(tooltipYFmt ?? yFmt)(b.value)}`).join(' · ')}
-        </p>
-      )}
       {!hideLegend && (
         <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
           {groups[0]?.bars.map((b) => (
