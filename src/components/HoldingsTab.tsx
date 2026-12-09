@@ -449,7 +449,7 @@ export default function HoldingsTab({
               {showZeroValue ? `Hide ₹0 funds (${zeroValueCount})` : `Show ₹0 funds (${zeroValueCount})`}
             </button>
           )}
-          {duplicateGroupCount > 0 ? (
+          {duplicateGroupCount > 0 && (
             <button
               type="button"
               onClick={toggleCombineView}
@@ -461,7 +461,8 @@ export default function HoldingsTab({
                 ? 'Separate combined funds'
                 : `Combine same funds — ${duplicateGroupCount} ${duplicateGroupCount === 1 ? 'group' : 'groups'}`}
             </button>
-          ) : (cloudPreCombine || hasPreCombine) ? (
+          )}
+          {(cloudPreCombine || hasPreCombine) && (
             <button
               type="button"
               onClick={() => {
@@ -486,7 +487,7 @@ export default function HoldingsTab({
             >
               Separate combined funds (Undo)
             </button>
-          ) : null}
+          )}
           <button
             onClick={() => setShowAdd((v) => !v)}
             className="w-full rounded-lg px-4 py-2 text-sm font-semibold shadow-sm sm:w-auto" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}

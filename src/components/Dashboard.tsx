@@ -1637,17 +1637,17 @@ export default function Dashboard({
         {streakBanner}
       </div>
 
-      {/* Desktop two columns: chart + cashflow + holdings + SIPs | donut + rings + feed + insight. */}
+      {/* Desktop two columns: chart + cashflow + holdings | donut + rings + SIPs + feed + insight. */}
       <div className="hidden gap-6 lg:grid lg:grid-cols-2">
         <div className="min-w-0 space-y-6">
           {chartCard}
           {cashflowCard}
           {holdingsCard}
-          {sipsCard}
         </div>
         <div className="min-w-0 space-y-6">
           {donutCard}
           {ringsCard}
+          {sipsCard}
           {feedCard}
           {insightCard}
         </div>
