@@ -1489,8 +1489,9 @@ export default function Dashboard({
       {greetingHeader}
       {todayChip}
 
-      {/* Streak banner — both platforms. */}
-      {streakBanner}
+      {/* Mobile: Today insight at top; Desktop: Streak banner at top. */}
+      <div className="lg:hidden">{insightCard}</div>
+      <div className="hidden lg:block">{streakBanner}</div>
 
       {/* Goal-filter indicator — only when a goal chip is active. The KPIs
           below show that goal's slice only, so say so at the top (with the
@@ -1522,6 +1523,20 @@ export default function Dashboard({
       {/* KPI row — 2×2 on mobile, 4 across on desktop. */}
       {kpiGrid}
 
+      {/* Inflation strip + plain-words explainers at the top, right under the KPIs. */}
+      {inflationStrip}
+      <div className="flex flex-wrap gap-x-6">
+        <Explain label="What is XIRR?">
+          XIRR is your real yearly return — it looks at WHEN you put money in and took it out, not just
+          how much. If you invested early and the fund grew, your XIRR is higher than a simple gain %.
+          It needs your CAS transactions to calculate.
+        </Explain>
+        <Explain label="What is NAV?">
+          NAV is the price of one unit of a fund, set once a day (by ~11pm). Your holding&rsquo;s value is
+          your units × today&rsquo;s NAV. That&rsquo;s why values move once a day, not all day.
+        </Explain>
+      </div>
+
       {/* Goal chips — "All goals" first; switches the whole dashboard. */}
       {goals.length > 0 && chipsRow}
 
@@ -1536,7 +1551,7 @@ export default function Dashboard({
         {sipsCard}
         {donutCard}
         {ringsCard}
-        {insightCard}
+        {streakBanner}
       </div>
 
       {/* Desktop two columns: chart + cashflow + holdings + SIPs | donut + rings + feed + insight. */}
@@ -1555,19 +1570,7 @@ export default function Dashboard({
         </div>
       </div>
 
-      {/* Plain-words explainers + inflation strip + the standing disclaimer. */}
-      <div className="flex flex-wrap gap-x-6">
-        <Explain label="What is XIRR?">
-          XIRR is your real yearly return — it looks at WHEN you put money in and took it out, not just
-          how much. If you invested early and the fund grew, your XIRR is higher than a simple gain %.
-          It needs your CAS transactions to calculate.
-        </Explain>
-        <Explain label="What is NAV?">
-          NAV is the price of one unit of a fund, set once a day (by ~11pm). Your holding&rsquo;s value is
-          your units × today&rsquo;s NAV. That&rsquo;s why values move once a day, not all day.
-        </Explain>
-      </div>
-      {inflationStrip}
+      {/* Standing disclaimer. */}
       {!isEmpty && (
         <p
           className="rounded-xl border px-4 py-3 text-xs leading-relaxed"

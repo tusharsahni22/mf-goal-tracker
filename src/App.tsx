@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
-import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas } from './lib/types'
+import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas, Tx } from './lib/types'
 import { clearState, loadState, saveState } from './lib/store'
 import { emptyState, seedAllocations, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
@@ -508,11 +508,26 @@ export default function App() {
     [state.holdings, showZeroValue],
   )
 
-  // Live XIRR from CAS transactions, when present.
+  // Live XIRR from CAS transactions (or purchaseDate), excluding holdings without
+  // complete cashflow history so an opening-balance or undated holding never inflates XIRR.
   const liveXirr = useMemo(() => {
-    const txns = visibleHoldings.flatMap((h) => h.transactions ?? [])
-    if (txns.length === 0) return null
-    const total = visibleHoldings.reduce((s, h) => s + h.currentValue, 0)
+    const txns: Tx[] = []
+    let total = 0
+    for (const h of visibleHoldings) {
+      if (h.valuePending || Math.round(h.currentValue) <= 0) continue
+      const hTxns = h.transactions ?? []
+      if (hTxns.length > 0) {
+        const txUnitsSum = hTxns.reduce((s, t) => s + (t.units ?? 0), 0)
+        const hasOpeningGap = h.units != null && h.units > txUnitsSum + 0.05
+        if (hasOpeningGap) continue
+        txns.push(...hTxns)
+        total += h.currentValue
+      } else if (h.purchaseDate && h.invested > 0) {
+        txns.push({ date: h.purchaseDate, amount: h.invested })
+        total += h.currentValue
+      }
+    }
+    if (txns.length === 0 || total <= 0) return null
     return xirr(txns, total, localDateString())
   }, [visibleHoldings])
 
@@ -539,31 +554,54 @@ export default function App() {
     if (mode === 'replace') {
       holdings = incoming
     } else {
-      const mergeKey = (h: Holding) =>
-        h.folio
-          ? `${h.folio.trim().toLowerCase()}::${(h.isin || h.name).trim().toLowerCase()}`
-          : h.name.trim().toLowerCase()
+      const normFolio = (f?: string | null) => (f ?? '').replace(/\s+/g, '').replace(/\/0+$/, '').toLowerCase()
+      const normName = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, '')
+      const mergeKey = (h: Holding) => {
+        const f = normFolio(h.folio)
+        const idPart = h.isin ? h.isin.trim().toLowerCase() : normName(h.name)
+        return f ? `${f}::${idPart}` : idPart
+      }
+      const mergeTxns = (prev: Tx[] = [], next: Tx[] = []): Tx[] => {
+        if (prev.length === 0) return next
+        if (next.length === 0) return prev
+        const seen = new Set<string>()
+        const out: Tx[] = []
+        for (const t of [...prev, ...next]) {
+          const k = `${t.date}|${Math.round(t.amount * 100)}|${t.units != null ? t.units.toFixed(3) : ''}`
+          if (seen.has(k)) continue
+          seen.add(k)
+          out.push(t)
+        }
+        return out.sort((a, b) => a.date.localeCompare(b.date))
+      }
       const incomingByKey = new Map<string, Holding>()
       for (const x of incoming) incomingByKey.set(mergeKey(x), x)
-      const existingKeys = new Set(state.holdings.map(mergeKey))
-      const fresh = incoming.filter((h) => !existingKeys.has(mergeKey(h)))
+      const findMatch = (h: Holding) =>
+        incomingByKey.get(mergeKey(h)) ??
+        incoming.find(
+          (x) =>
+            normFolio(x.folio) === normFolio(h.folio) &&
+            (normName(x.name) === normName(h.name) || (x.isin && h.isin && x.isin.trim().toLowerCase() === h.isin.trim().toLowerCase())),
+        )
+      const matchedIncoming = new Set<Holding>()
       const updated = state.holdings.map((h) => {
-        const match = incomingByKey.get(mergeKey(h))
-        return match
-          ? {
-              ...h,
-              folio: match.folio ?? h.folio,
-              isin: match.isin ?? h.isin,
-              schemeCode: match.schemeCode ?? h.schemeCode,
-              units: match.units,
-              invested: match.invested,
-              transactions: match.transactions,
-              nav: match.nav ?? h.nav,
-              navDate: match.navDate ?? h.navDate,
-              currentValue: match.currentValue ?? h.currentValue,
-            }
-          : h
+        const match = findMatch(h)
+        if (!match) return h
+        matchedIncoming.add(match)
+        return {
+          ...h,
+          folio: match.folio ?? h.folio,
+          isin: match.isin ?? h.isin,
+          schemeCode: match.schemeCode ?? h.schemeCode,
+          units: match.units,
+          invested: match.invested,
+          transactions: mergeTxns(h.transactions, match.transactions),
+          nav: match.nav ?? h.nav,
+          navDate: match.navDate ?? h.navDate,
+          currentValue: match.currentValue ?? h.currentValue,
+        }
       })
+      const fresh = incoming.filter((h) => !matchedIncoming.has(h))
       holdings = [...updated, ...fresh]
     }
     // Buckets are the single routing layer: CAS-imported funds reach goals

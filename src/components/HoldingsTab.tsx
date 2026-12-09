@@ -422,7 +422,7 @@ export default function HoldingsTab({
               onClick={toggleZeroValue}
               aria-pressed={showZeroValue}
               disabled={zeroValueCount === 0}
-              className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-[var(--input-bg)] disabled:opacity-50"
+              className="w-full rounded-lg border px-3 py-2 text-center text-xs font-semibold transition hover:bg-[var(--input-bg)] disabled:opacity-50 sm:w-auto"
               style={
                 showZeroValue
                   ? { borderColor: 'var(--primary)', background: 'var(--accent-soft)', color: 'var(--primary)' }
@@ -436,7 +436,7 @@ export default function HoldingsTab({
             <button
               type="button"
               onClick={() => setConfirmCombine(true)}
-              className="rounded-lg border border-[var(--border-strong)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)] sm:w-auto"
             >
               Combine same funds — {duplicateGroupCount} {duplicateGroupCount === 1 ? 'group' : 'groups'}
             </button>
@@ -461,7 +461,7 @@ export default function HoldingsTab({
                   // ignore
                 }
               }}
-              className="rounded-lg border border-[var(--border-strong)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
+              className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)] sm:w-auto"
             >
               Separate combined funds (Undo)
             </button>

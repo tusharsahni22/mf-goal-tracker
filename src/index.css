@@ -122,6 +122,7 @@
 
 html {
   -webkit-text-size-adjust: 100%;
+  touch-action: manipulation;
   /* Sticky-header clearance: anchored/scrolled-to content never slides under
      the sticky glass header (audit issue). */
   scroll-padding-top: 76px;
