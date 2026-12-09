@@ -48,6 +48,8 @@ export default function HoldingsTab({
   focusHoldingId,
   onFocusConsumed,
   cloudPreCombine,
+  showZeroValue: showZeroValueProp,
+  onToggleZeroValue,
 }: {
   holdings: Holding[]
   goals: Goal[]
@@ -78,6 +80,8 @@ export default function HoldingsTab({
   focusHoldingId?: string | null
   onFocusConsumed?: () => void
   cloudPreCombine?: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null
+  showZeroValue?: boolean
+  onToggleZeroValue?: () => void
 }) {
   // First run (no holdings): show the add form straight away.
   const [showAdd, setShowAdd] = useState(holdings.length === 0)
@@ -168,7 +172,9 @@ export default function HoldingsTab({
   const [listType, setListType] = useState<'all' | 'equity' | 'debt' | 'metal' | 'bank'>('all')
   const [listLink, setListLink] = useState<'all' | 'linked' | 'unassigned'>('all')
   const [listSort, setListSort] = useState<'current' | 'gain' | 'gainPct' | 'invested' | 'name'>('current')
-  const [showZeroValue, setShowZeroValue] = useState(false)
+  const [localShowZeroValue, setLocalShowZeroValue] = useState(false)
+  const showZeroValue = showZeroValueProp ?? localShowZeroValue
+  const toggleZeroValue = onToggleZeroValue ?? (() => setLocalShowZeroValue((v) => !v))
 
   const zeroValueCount = useMemo(
     () => holdings.filter((h) => !h.valuePending && h.currentValue <= 0).length,
@@ -413,7 +419,7 @@ export default function HoldingsTab({
           {zeroValueCount > 0 && (
             <button
               type="button"
-              onClick={() => setShowZeroValue((v) => !v)}
+              onClick={toggleZeroValue}
               aria-pressed={showZeroValue}
               className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-[var(--input-bg)]"
               style={

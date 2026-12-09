@@ -502,18 +502,24 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  const [showZeroValue, setShowZeroValue] = useState(false)
+  const visibleHoldings = useMemo(
+    () => (showZeroValue ? state.holdings : state.holdings.filter((h) => h.valuePending || h.currentValue > 0)),
+    [state.holdings, showZeroValue],
+  )
+
   // Live XIRR from CAS transactions, when present.
   const liveXirr = useMemo(() => {
-    const txns = state.holdings.flatMap((h) => h.transactions ?? [])
+    const txns = visibleHoldings.flatMap((h) => h.transactions ?? [])
     if (txns.length === 0) return null
-    const total = state.holdings.reduce((s, h) => s + h.currentValue, 0)
+    const total = visibleHoldings.reduce((s, h) => s + h.currentValue, 0)
     return xirr(txns, total, localDateString())
-  }, [state.holdings])
+  }, [visibleHoldings])
 
   const dayChange = useMemo(() => {
     let amount = 0
     let known = false
-    for (const h of state.holdings) {
+    for (const h of visibleHoldings) {
       const dc = dayChangeForHolding(h)
       if (dc) {
         amount += dc.amount
@@ -521,11 +527,11 @@ export default function App() {
       }
     }
     return known ? amount : null
-  }, [state.holdings])
+  }, [visibleHoldings])
 
   // Header chip: today's portfolio change — only when EVERY priceable fund
   // has a NAV + previous NAV (complete). Falls back to the date chip otherwise.
-  const headerDayChange = useMemo(() => computeHeaderDayChange(state.holdings), [state.holdings])
+  const headerDayChange = useMemo(() => computeHeaderDayChange(visibleHoldings), [visibleHoldings])
 
   const applyParsed = (parsed: ParsedCas, mode: 'replace' | 'merge') => {
     const incoming = parsedToHoldings(parsed)
@@ -1254,7 +1260,7 @@ export default function App() {
         {tab === 'dashboard' && (
           <Dashboard
             user={user}
-            holdings={state.holdings}
+            holdings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
             selectedGoalId={selectedGoalId}
@@ -1302,6 +1308,8 @@ export default function App() {
         {tab === 'holdings' && (
           <HoldingsTab
             holdings={state.holdings}
+            showZeroValue={showZeroValue}
+            onToggleZeroValue={() => setShowZeroValue((v) => !v)}
             goals={state.goals}
             allocations={state.allocations}
             buckets={state.buckets ?? []}
