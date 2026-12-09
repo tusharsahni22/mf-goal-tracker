@@ -1357,9 +1357,7 @@ export default function Dashboard({
     </Card>
   )
 
-  const [avatarError, setAvatarError] = useState(false)
   const firstName = getUserFirstName(user)
-  const userInitials = getUserInitials(user)
 
   const greetingHeader = (
     <div className="flex items-center justify-between gap-4">
@@ -1372,23 +1370,6 @@ export default function Dashboard({
           {lastNavTime ? ` · NAV updated ${lastNavTime}` : ' · NAV not refreshed yet'}
         </p>
       </div>
-      {user?.photoURL && !avatarError ? (
-        <img
-          src={user.photoURL}
-          alt={user.displayName || 'Profile'}
-          onError={() => setAvatarError(true)}
-          className="h-10 w-10 shrink-0 rounded-full border object-cover lg:hidden"
-          style={{ borderColor: 'var(--card-border)' }}
-        />
-      ) : (
-        <span
-          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-sm font-bold lg:hidden"
-          style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-          aria-hidden
-        >
-          {userInitials}
-        </span>
-      )}
     </div>
   )
 
