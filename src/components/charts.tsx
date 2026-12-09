@@ -115,11 +115,16 @@ export function LineChart({
   // X-axis ticks: round to whole numbers when the domain is integer-valued
   // (months, years, timestamps) so labels never read "+34.666666666666664m".
   // nz() normalises -0 to 0 for float domains.
-  const xTicks = [0, 1, 2, 3].map((i) => {
-    const v = xMin + ((xMax - xMin) * i) / 3
-    if (Number.isInteger(xMin) && Number.isInteger(xMax)) return Math.round(v)
-    return v === 0 ? 0 : v
-  })
+  const tickSteps = Math.min(3, Math.max(1, Number.isInteger(xMin) && Number.isInteger(xMax) ? xMax - xMin : 3))
+  const xTicks = Array.from(
+    new Set(
+      Array.from({ length: tickSteps + 1 }, (_, i) => {
+        const v = xMin + ((xMax - xMin) * i) / tickSteps
+        if (Number.isInteger(xMin) && Number.isInteger(xMax)) return Math.round(v)
+        return v === 0 ? 0 : v
+      }),
+    ),
+  )
 
   const selectAtClientX = (svg: SVGSVGElement, clientX: number) => {
     const rect = svg.getBoundingClientRect()
@@ -513,7 +518,8 @@ export function GroupedBars({
     ? Math.max(2, Math.min(20, slot - 2))
     : Math.max(2, Math.min(22, (slot - Math.min(8, slot * 0.25) - barGap * (barCount - 1)) / barCount))
   const ticks = niceTicks(yMin, yMax, 3)
-  const labelStep = Math.max(1, Math.ceil(groups.length / 6))
+  const maxLabels = w < 420 ? 4 : 6
+  const labelStep = Math.max(1, Math.ceil(groups.length / maxLabels))
   const selCx = sel != null ? padL + slot * sel + slot / 2 : null
   const selOnLeft = selCx != null && selCx > w * 0.62
   return (
@@ -565,7 +571,7 @@ export function GroupedBars({
                     />
                   )
                 })}
-                {(groups.length <= 6 || gi % labelStep === 0) && (
+                {(groups.length <= maxLabels || gi % labelStep === 0) && (
                   <text
                     x={cx}
                     y={height - 8}

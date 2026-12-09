@@ -412,7 +412,7 @@ export default function Dashboard({
   const FLOW_MONTHS: Record<FlowRange, number | 'all'> = {
     '3M': 3,
     '6M': 6,
-    '1Y': 12,
+    '1Y': 13,
     '3Y': 36,
     '5Y': 60,
     All: 'all',
