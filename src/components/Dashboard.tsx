@@ -8,14 +8,14 @@ import {
   classifyHolding,
   dayChangeForHolding,
 } from '../lib/analysis'
-import { CHART_COLORS, portfolioValueSeries, toMs } from '../lib/charts'
+import { CHART_COLORS, monthlyCashflowSeries, portfolioValueSeries, toMs } from '../lib/charts'
 import { milestones, streak, todayInsight } from '../lib/insights'
 import { shortHoldingName } from '../lib/activity'
 import { useNavHistories } from '../lib/useNavHistory'
 import ActivityFeed from './ActivityFeed'
 import Explain from './Explain'
 import GoalSelector from './GoalSelector'
-import { LineChart } from './charts'
+import { GroupedBars, LineChart } from './charts'
 
 type PillTone = GoalStatusTone
 function pillStyle(tone: PillTone): React.CSSProperties {
@@ -408,6 +408,32 @@ export default function Dashboard({
   const hasTxns = holdings.some((h) => (h.transactions ?? []).length > 0)
   const [range, setRange] = useState<Range>('All')
   const [showInvested, setShowInvested] = useState(false)
+  type FlowRange = '3M' | '6M' | '1Y' | '3Y' | '5Y' | 'All'
+  const FLOW_MONTHS: Record<FlowRange, number | 'all'> = {
+    '3M': 3,
+    '6M': 6,
+    '1Y': 12,
+    '3Y': 36,
+    '5Y': 60,
+    All: 'all',
+  }
+  const [flowRange, setFlowRange] = useState<FlowRange>('1Y')
+  const [flowChartType, setFlowChartType] = useState<'bar' | 'line'>('bar')
+  const [showFlowInvested, setShowFlowInvested] = useState(true)
+  const [showFlowWithdrawn, setShowFlowWithdrawn] = useState(true)
+  const [showFlowTable, setShowFlowTable] = useState(false)
+  const cashflowSeries = useMemo(
+    () => monthlyCashflowSeries(chartHoldings, FLOW_MONTHS[flowRange]),
+    [chartHoldings, flowRange],
+  )
+  const cashflowTotals = useMemo(
+    () =>
+      cashflowSeries.reduce(
+        (acc, r) => ({ invested: acc.invested + r.invested, withdrawn: acc.withdrawn + r.withdrawn }),
+        { invested: 0, withdrawn: 0 },
+      ),
+    [cashflowSeries],
+  )
   const ranged = useMemo(() => {
     const cutoff = Date.now() - RANGE_DAYS[range] * 24 * 3600 * 1000
     return valueSeries.filter((p) => toMs(p.date) >= cutoff || range === 'All')
@@ -665,6 +691,176 @@ export default function Dashboard({
             )}
           </div>
         </>
+      )}
+    </Card>
+  )
+
+  const cashflowCard = !isEmpty && hasTxns && (
+    <Card>
+      <CardHead
+        title="Investments & withdrawals"
+        right={
+          <div className="flex rounded-full border p-0.5" role="group" aria-label="Chart type" style={{ borderColor: 'var(--card-border)' }}>
+            {(['bar', 'line'] as const).map((t) => (
+              <button
+                key={t}
+                type="button"
+                onClick={() => setFlowChartType(t)}
+                aria-pressed={flowChartType === t}
+                className="min-h-0 rounded-full px-2.5 py-1 text-xs font-semibold"
+                style={
+                  flowChartType === t
+                    ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                {t === 'bar' ? 'Bar' : 'Line'}
+              </button>
+            ))}
+          </div>
+        }
+      />
+      <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+        Invested <strong style={{ color: 'var(--success)' }}>{inr(cashflowTotals.invested)}</strong> · Withdrawn{' '}
+        <strong style={{ color: 'var(--error)' }}>{inr(cashflowTotals.withdrawn)}</strong>
+      </p>
+      {cashflowSeries.length === 0 ? (
+        <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
+          No transactions in this period.
+        </p>
+      ) : (
+        <div className="mt-4 min-w-0">
+          {flowChartType === 'bar' ? (
+            <GroupedBars
+              height={200}
+              hideLegend
+              yFmt={(n) => inrShort(n)}
+              tooltipYFmt={(n) => inr(n)}
+              groups={cashflowSeries.map((r) => ({
+                label: r.label,
+                bars: [
+                  ...(showFlowInvested ? [{ label: 'Invested', value: r.invested, color: 'var(--success)' }] : []),
+                  ...(showFlowWithdrawn ? [{ label: 'Withdrawn', value: r.withdrawn, color: 'var(--error)' }] : []),
+                ],
+              }))}
+            />
+          ) : (
+            <LineChart
+              height={200}
+              yZero
+              yFmt={(n) => inrShort(n)}
+              tooltipYFmt={(n) => inr(n)}
+              xFmt={(idx) => cashflowSeries[Math.round(idx)]?.label ?? ''}
+              series={[
+                ...(showFlowInvested
+                  ? [
+                      {
+                        label: 'Invested',
+                        color: 'var(--success)',
+                        points: cashflowSeries.map((r, i) => ({ x: i, y: r.invested })),
+                      },
+                    ]
+                  : []),
+                ...(showFlowWithdrawn
+                  ? [
+                      {
+                        label: 'Withdrawn',
+                        color: 'var(--error)',
+                        points: cashflowSeries.map((r, i) => ({ x: i, y: r.withdrawn })),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          )}
+          <div className="mt-2 flex flex-wrap justify-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (showFlowInvested && !showFlowWithdrawn) {
+                  setShowFlowWithdrawn(true)
+                } else {
+                  setShowFlowInvested((v) => !v)
+                }
+              }}
+              aria-pressed={showFlowInvested}
+              className="min-h-0 flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition"
+              style={
+                showFlowInvested
+                  ? { borderColor: 'var(--success)', background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--text-primary)' }
+                  : { borderColor: 'var(--card-border)', color: 'var(--text-muted)', opacity: 0.6 }
+              }
+            >
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--success)' }} />
+              Invested
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (showFlowWithdrawn && !showFlowInvested) {
+                  setShowFlowInvested(true)
+                } else {
+                  setShowFlowWithdrawn((v) => !v)
+                }
+              }}
+              aria-pressed={showFlowWithdrawn}
+              className="min-h-0 flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition"
+              style={
+                showFlowWithdrawn
+                  ? { borderColor: 'var(--error)', background: 'color-mix(in srgb, var(--error) 12%, transparent)', color: 'var(--text-primary)' }
+                  : { borderColor: 'var(--card-border)', color: 'var(--text-muted)', opacity: 0.6 }
+              }
+            >
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--error)' }} />
+              Withdrawn
+            </button>
+          </div>
+        </div>
+      )}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['3M', '6M', '1Y', '3Y', '5Y', 'All'] as FlowRange[]).map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setFlowRange(r)}
+              aria-pressed={flowRange === r}
+              className="min-h-0 rounded-full px-2.5 py-1 text-xs font-semibold"
+              style={
+                flowRange === r
+                  ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' }
+                  : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }
+              }
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+        {cashflowSeries.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowFlowTable((v) => !v)}
+            className="min-h-0 text-xs font-semibold underline"
+            style={{ color: 'var(--primary)' }}
+          >
+            {showFlowTable ? 'Hide monthly list' : 'Monthly list'}
+          </button>
+        )}
+      </div>
+      {showFlowTable && cashflowSeries.length > 0 && (
+        <div className="mt-3 max-h-56 overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
+          <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
+            {[...cashflowSeries].reverse().map((r) => (
+              <div key={r.ym} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
+                <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{r.label}</span>
+                <span className="flex items-center gap-3 tabular-nums">
+                  <span style={{ color: 'var(--success)' }}>+{inr(r.invested)}</span>
+                  <span style={{ color: r.withdrawn > 0 ? 'var(--error)' : 'var(--text-muted)' }}>−{inr(r.withdrawn)}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
       )}
     </Card>
   )
@@ -1310,6 +1506,7 @@ export default function Dashboard({
         {fundsMobileCard}
         {feedCard}
         {chartCard}
+        {cashflowCard}
         {holdingsCard}
         {sipsCard}
         {donutCard}
@@ -1317,10 +1514,11 @@ export default function Dashboard({
         {insightCard}
       </div>
 
-      {/* Desktop two columns: chart + holdings + SIPs | donut + rings + feed + insight. */}
+      {/* Desktop two columns: chart + cashflow + holdings + SIPs | donut + rings + feed + insight. */}
       <div className="hidden gap-6 lg:grid lg:grid-cols-2">
         <div className="min-w-0 space-y-6">
           {chartCard}
+          {cashflowCard}
           {holdingsCard}
           {sipsCard}
         </div>

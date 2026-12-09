@@ -245,6 +245,75 @@ export function monthlyFlowSeries(
   return monthsList.map((m) => ({ month: m, ...byMonth.get(m)! }))
 }
 
+export interface MonthlyCashflowPoint {
+  ym: string
+  label: string
+  invested: number
+  withdrawn: number
+}
+
+/**
+ * Per-month gross investment (buys/SIPs > 0) and withdrawal (redemptions < 0 as positive ₹)
+ * across the requested horizon (`months` count or `'all'` from earliest transaction).
+ */
+export function monthlyCashflowSeries(
+  holdings: Holding[],
+  months: number | 'all',
+  asOf = new Date(),
+): MonthlyCashflowPoint[] {
+  const byMonth = new Map<string, { invested: number; withdrawn: number }>()
+  let minYm = ''
+  let maxYm = `${asOf.getFullYear()}-${String(asOf.getMonth() + 1).padStart(2, '0')}`
+
+  for (const h of holdings) {
+    for (const t of h.transactions ?? []) {
+      const ym = t.date?.slice(0, 7)
+      if (!ym || ym.length !== 7) continue
+      if (!minYm || ym < minYm) minYm = ym
+      if (ym > maxYm) maxYm = ym
+      const row = byMonth.get(ym) ?? { invested: 0, withdrawn: 0 }
+      if (t.amount > 0) row.invested += t.amount
+      else if (t.amount < 0) row.withdrawn += Math.abs(t.amount)
+      byMonth.set(ym, row)
+    }
+  }
+
+  const ymList: string[] = []
+  if (months === 'all') {
+    if (!minYm) return []
+    const [sy, sm] = minYm.split('-').map(Number)
+    const [ey, em] = maxYm.split('-').map(Number)
+    let y = sy
+    let m = sm
+    while (y < ey || (y === ey && m <= em)) {
+      ymList.push(`${y}-${String(m).padStart(2, '0')}`)
+      m += 1
+      if (m > 12) {
+        m = 1
+        y += 1
+      }
+    }
+  } else {
+    for (let i = 0; i < months; i++) {
+      const d = new Date(asOf.getFullYear(), asOf.getMonth() - (months - 1 - i), 1)
+      ymList.push(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`)
+    }
+  }
+
+  return ymList.map((ym) => {
+    const [y, m] = ym.split('-').map(Number)
+    const d = new Date(y, m - 1, 1)
+    const label = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+    const row = byMonth.get(ym)
+    return {
+      ym,
+      label,
+      invested: row?.invested ?? 0,
+      withdrawn: row?.withdrawn ?? 0,
+    }
+  })
+}
+
 /** Normalise a series to 100 at its first point (for benchmark comparison). */
 export function normalizeTo100(points: SeriesPoint[]): SeriesPoint[] {
   if (points.length === 0 || points[0].y === 0) return points

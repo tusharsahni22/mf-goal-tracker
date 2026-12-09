@@ -480,15 +480,19 @@ export function GroupedBars({
   groups,
   height = 200,
   yFmt,
+  tooltipYFmt,
+  hideLegend = false,
 }: {
   groups: BarGroup[]
   height?: number
   yFmt: (n: number) => string
+  tooltipYFmt?: (n: number) => string
+  hideLegend?: boolean
 }) {
   const { ref, w } = useWidth()
   const [sel, setSel] = useState<number | null>(null)
   const padL = 46
-  const padR = 8
+  const padR = 12
   const padT = 10
   const padB = 26
   const vals = groups.flatMap((g) => g.bars.map((b) => b.value))
@@ -502,9 +506,14 @@ export function GroupedBars({
   const Y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * (height - padT - padB)
   const zeroY = Y(0)
   const slot = (w - padL - padR) / groups.length
-  const single = groups[0]?.bars.length === 1
-  const barW = single ? Math.max(3, Math.min(20, slot - 4)) : Math.min(22, (slot - 12) / 2)
+  const barCount = Math.max(1, groups[0]?.bars.length ?? 1)
+  const single = barCount === 1
+  const barGap = slot >= 12 ? 3 : 1
+  const barW = single
+    ? Math.max(2, Math.min(20, slot - 2))
+    : Math.max(2, Math.min(22, (slot - Math.min(8, slot * 0.25) - barGap * (barCount - 1)) / barCount))
   const ticks = niceTicks(yMin, yMax, 3)
+  const labelStep = Math.max(1, Math.ceil(groups.length / 6))
   return (
     <div>
       <div ref={ref} className="w-full">
@@ -523,7 +532,8 @@ export function GroupedBars({
             return (
               <g key={g.label} onClick={() => setSel(sel === gi ? null : gi)} style={{ cursor: 'pointer' }}>
                 {g.bars.map((b, bi) => {
-                  const x = single ? cx - barW / 2 : cx + (bi - 0.5) * (barW + 3) - barW / 2
+                  const totalGroupW = barCount * barW + (barCount - 1) * barGap
+                  const x = cx - totalGroupW / 2 + bi * (barW + barGap)
                   const y = b.value >= 0 ? Y(b.value) : zeroY
                   const h = Math.abs(Y(b.value) - zeroY)
                   return (
@@ -539,8 +549,14 @@ export function GroupedBars({
                     />
                   )
                 })}
-                {(groups.length <= 12 || gi % 5 === 0) && (
-                  <text x={cx} y={height - 8} textAnchor="middle" fontSize="10" fill="var(--text-muted)">
+                {(groups.length <= 6 || gi % labelStep === 0) && (
+                  <text
+                    x={cx}
+                    y={height - 8}
+                    textAnchor={gi === 0 ? 'start' : gi >= groups.length - labelStep ? 'end' : 'middle'}
+                    fontSize="10"
+                    fill="var(--text-muted)"
+                  >
                     {g.label}
                   </text>
                 )}
@@ -553,17 +569,19 @@ export function GroupedBars({
         <p className="mt-1 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
           <strong style={{ color: 'var(--text-primary)' }}>{groups[sel].label}</strong>
           {' — '}
-          {groups[sel].bars.map((b) => `${b.label}: ${yFmt(b.value)}`).join(' · ')}
+          {groups[sel].bars.map((b) => `${b.label}: ${(tooltipYFmt ?? yFmt)(b.value)}`).join(' · ')}
         </p>
       )}
-      <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
-        {groups[0]?.bars.map((b) => (
-          <span key={b.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: b.color }} />
-            {b.label}
-          </span>
-        ))}
-      </div>
+      {!hideLegend && (
+        <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
+          {groups[0]?.bars.map((b) => (
+            <span key={b.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: b.color }} />
+              {b.label}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
