@@ -1,4 +1,29 @@
-import type { Tx } from './types'
+import type { Holding, Tx } from './types'
+
+/**
+ * Collect dated cashflows and matching current value for portfolio XIRR / real XIRR.
+ * Excludes pending-NAV, ₹0-value, undated, and opening-balance-gap holdings so
+ * missing purchase cashflows never inflate XIRR.
+ */
+export function completeCashflowsForXirr(holdings: Holding[]): { txns: Tx[]; total: number } {
+  const txns: Tx[] = []
+  let total = 0
+  for (const h of holdings) {
+    if (h.valuePending || Math.round(h.currentValue) <= 0) continue
+    const hTxns = h.transactions ?? []
+    if (hTxns.length > 0) {
+      const txUnitsSum = hTxns.reduce((s, t) => s + (t.units ?? 0), 0)
+      const hasOpeningGap = h.units != null && h.units > txUnitsSum + 0.05
+      if (hasOpeningGap) continue
+      txns.push(...hTxns)
+      total += h.currentValue
+    } else if (h.purchaseDate && h.invested > 0) {
+      txns.push({ date: h.purchaseDate, amount: h.invested })
+      total += h.currentValue
+    }
+  }
+  return { txns, total }
+}
 
 /**
  * XIRR by Newton–Raphson on dated cash flows.

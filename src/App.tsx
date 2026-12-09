@@ -6,7 +6,7 @@ import { emptyState, seedAllocations, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
 import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
 import { metalCurrentValue } from './lib/assets'
-import { xirr } from './lib/xirr'
+import { completeCashflowsForXirr, xirr } from './lib/xirr'
 import { classifyHolding, dayChangeForHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
 import { computeGoalStats } from './lib/goals'
@@ -511,22 +511,7 @@ export default function App() {
   // Live XIRR from CAS transactions (or purchaseDate), excluding holdings without
   // complete cashflow history so an opening-balance or undated holding never inflates XIRR.
   const liveXirr = useMemo(() => {
-    const txns: Tx[] = []
-    let total = 0
-    for (const h of visibleHoldings) {
-      if (h.valuePending || Math.round(h.currentValue) <= 0) continue
-      const hTxns = h.transactions ?? []
-      if (hTxns.length > 0) {
-        const txUnitsSum = hTxns.reduce((s, t) => s + (t.units ?? 0), 0)
-        const hasOpeningGap = h.units != null && h.units > txUnitsSum + 0.05
-        if (hasOpeningGap) continue
-        txns.push(...hTxns)
-        total += h.currentValue
-      } else if (h.purchaseDate && h.invested > 0) {
-        txns.push({ date: h.purchaseDate, amount: h.invested })
-        total += h.currentValue
-      }
-    }
+    const { txns, total } = completeCashflowsForXirr(visibleHoldings)
     if (txns.length === 0 || total <= 0) return null
     return xirr(txns, total, localDateString())
   }, [visibleHoldings])

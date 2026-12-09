@@ -3,6 +3,7 @@ import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
 import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats, type GoalStatusTone } from '../lib/goals'
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
+import { completeCashflowsForXirr } from '../lib/xirr'
 import { extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
 import {
   classifyHolding,
@@ -1401,11 +1402,11 @@ export default function Dashboard({
   )
 
   const inflationStrip = !isEmpty && (() => {
-    const allTxns = holdings.flatMap((h) => h.transactions ?? [])
-    if (allTxns.length === 0) return null
+    const { txns: allTxns, total: realTotal } = completeCashflowsForXirr(holdings)
+    if (allTxns.length === 0 || realTotal <= 0) return null
     const today = localDateString()
-    const rXirr = realXirr(allTxns, current, today)
-    const rGain = realGain(allTxns, current, today)
+    const rXirr = realXirr(allTxns, realTotal, today)
+    const rGain = realGain(allTxns, realTotal, today)
     return (
       <div
         className="rounded-2xl border px-4 py-3 text-xs"
