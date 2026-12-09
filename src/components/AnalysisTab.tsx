@@ -216,6 +216,7 @@ export default function AnalysisTab({
   // NAV strip (one line + ⓘ + dismiss), rebalance "+1 more move" expander,
   // and the tax-saver split rowline — all collapsed by default.
   const [showNavStrip, setShowNavStrip] = useState(true)
+  const [vvRect, setVvRect] = useState<{ top: number; height: number } | null>(null)
   const [showAllMoves, setShowAllMoves] = useState(false)
   const [showSplit, setShowSplit] = useState(false)
 
@@ -230,7 +231,20 @@ export default function AnalysisTab({
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    const vv = window.visualViewport
+    const syncVv = () => {
+      if (!vv) return
+      setVvRect({ top: vv.offsetTop, height: vv.height })
+    }
+    syncVv()
+    vv?.addEventListener('resize', syncVv)
+    vv?.addEventListener('scroll', syncVv)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      vv?.removeEventListener('resize', syncVv)
+      vv?.removeEventListener('scroll', syncVv)
+      setVvRect(null)
+    }
   }, [bucketDraft != null])
 
   // --- Redeem preview state ---
@@ -1305,7 +1319,17 @@ export default function AnalysisTab({
 
                     <div
 
-                      className="fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
+                      className="fixed inset-x-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
+
+                      style={
+
+                        vvRect
+
+                          ? { top: `${vvRect.top}px`, height: `${vvRect.height}px` }
+
+                          : { top: 0, bottom: 0 }
+
+                      }
 
                       role="dialog"
 
@@ -1344,6 +1368,8 @@ export default function AnalysisTab({
                           borderColor: 'var(--border-strong)',
 
                           animation: 'sheetUp 0.25s var(--ease) both',
+
+                          maxHeight: vvRect ? `${Math.max(240, Math.floor(vvRect.height * 0.94))}px` : undefined,
 
                         }}
 
