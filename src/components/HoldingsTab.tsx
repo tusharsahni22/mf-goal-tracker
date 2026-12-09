@@ -168,10 +168,20 @@ export default function HoldingsTab({
   const [listType, setListType] = useState<'all' | 'equity' | 'debt' | 'metal' | 'bank'>('all')
   const [listLink, setListLink] = useState<'all' | 'linked' | 'unassigned'>('all')
   const [listSort, setListSort] = useState<'current' | 'gain' | 'gainPct' | 'invested' | 'name'>('current')
+  const [showZeroValue, setShowZeroValue] = useState(false)
+
+  const zeroValueCount = useMemo(
+    () => holdings.filter((h) => !h.valuePending && h.currentValue <= 0).length,
+    [holdings],
+  )
+  const activeHoldings = useMemo(
+    () => (showZeroValue ? holdings : holdings.filter((h) => h.valuePending || h.currentValue > 0)),
+    [holdings, showZeroValue],
+  )
 
   const filteredSortedHoldings = useMemo(() => {
     const q = listSearch.trim().toLowerCase()
-    const list = holdings.filter((h) => {
+    const list = activeHoldings.filter((h) => {
       if (listType === 'bank') {
         if (h.assetType !== 'bank') return false
       } else if (listType === 'metal') {
@@ -209,21 +219,22 @@ export default function HoldingsTab({
       }
       return b.currentValue - a.currentValue
     })
-  }, [holdings, buckets, listSearch, listType, listLink, listSort])
+  }, [activeHoldings, buckets, listSearch, listType, listLink, listSort])
 
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   // Totals mirror the Dashboard: pending-NAV holdings are excluded, and the
   // strip says so — never a total that silently mixes known + unknown values.
-  const investedTotal = holdings.reduce((s, h) => s + h.invested, 0)
-  const pendingInvested = holdings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
+  const investedTotal = activeHoldings.reduce((s, h) => s + h.invested, 0)
+  const pendingInvested = activeHoldings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
   const knownInvested = investedTotal - pendingInvested
-  const currentTotal = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
+  const currentTotal = activeHoldings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
   const gainTotal = currentTotal - knownInvested
   const gainTotalPct = knownInvested > 0 ? (gainTotal / knownInvested) * 100 : 0
-  const withUnits = holdings.filter((h) => h.units != null).length
+  const withUnits = activeHoldings.filter((h) => h.units != null).length
   // MF holdings whose units / purchase history only a CAS can supply.
-  const needsCasHoldings = holdings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.units == null)
+  const needsCasHoldings = activeHoldings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.units == null)
+  const duplicateGroupCount = countDuplicateGroups(activeHoldings)
 
   // "Add a fund" from the Dashboard opens this form straight away.
   useEffect(() => {
@@ -399,13 +410,28 @@ export default function HoldingsTab({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-[var(--text)]">Holdings &amp; goal linking</h2>
         <div className="flex flex-wrap items-center gap-2">
-          {countDuplicateGroups(holdings) > 0 ? (
+          {zeroValueCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowZeroValue((v) => !v)}
+              aria-pressed={showZeroValue}
+              className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-[var(--input-bg)]"
+              style={
+                showZeroValue
+                  ? { borderColor: 'var(--primary)', background: 'var(--accent-soft)', color: 'var(--primary)' }
+                  : { borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
+              }
+            >
+              {showZeroValue ? `Hide ₹0 funds (${zeroValueCount})` : `Show ₹0 funds (${zeroValueCount})`}
+            </button>
+          )}
+          {duplicateGroupCount > 0 ? (
             <button
               type="button"
               onClick={() => setConfirmCombine(true)}
               className="rounded-lg border border-[var(--border-strong)] px-3 py-2 text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
             >
-              Combine same funds — {countDuplicateGroups(holdings)} {countDuplicateGroups(holdings) === 1 ? 'group' : 'groups'}
+              Combine same funds — {duplicateGroupCount} {duplicateGroupCount === 1 ? 'group' : 'groups'}
             </button>
           ) : (cloudPreCombine || hasPreCombine) ? (
             <button
@@ -465,7 +491,7 @@ export default function HoldingsTab({
         </div>
       )}
 
-      {holdings.length > 0 && (
+      {activeHoldings.length > 0 && (
         <div
           className="grid grid-cols-3 gap-2 rounded-2xl px-4 py-3"
           style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
@@ -479,7 +505,7 @@ export default function HoldingsTab({
             <p className="truncate text-sm font-bold" style={{ color: 'var(--text)' }}>{inr(currentTotal)}</p>
             {pendingInvested > 0 && (
               <p className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--amber)' }}>
-                Known value only — {inr(pendingInvested)} pending NAV ({withUnits} of {holdings.length} have units)
+                Known value only — {inr(pendingInvested)} pending NAV ({withUnits} of {activeHoldings.length} have units)
               </p>
             )}
           </div>
@@ -900,7 +926,7 @@ export default function HoldingsTab({
         </div>
       )}
 
-      {holdings.length > 0 && (
+      {activeHoldings.length > 0 && (
         <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
           {/* Mobile compact bar: search + Filters toggle + count */}
           <div className="flex items-center gap-2 sm:hidden">
@@ -920,7 +946,7 @@ export default function HoldingsTab({
               Filters{(listType !== 'all' || listLink !== 'all') ? ` (${(listType !== 'all' ? 1 : 0) + (listLink !== 'all' ? 1 : 0)})` : ''} {filtersOpen ? '▴' : '▾'}
             </button>
             <span className="shrink-0 text-[11px] text-[var(--muted)]">
-              {filteredSortedHoldings.length} of {holdings.length} funds
+              {filteredSortedHoldings.length} of {activeHoldings.length} funds
             </span>
           </div>
 
@@ -989,14 +1015,14 @@ export default function HoldingsTab({
                 ariaLabel="Sort holdings"
               />
               <span className="hidden text-[11px] text-[var(--muted)] sm:inline">
-                {filteredSortedHoldings.length} of {holdings.length} funds
+                {filteredSortedHoldings.length} of {activeHoldings.length} funds
               </span>
             </div>
           </div>
         </div>
       )}
 
-      {holdings.length > 0 && filteredSortedHoldings.length === 0 && (
+      {activeHoldings.length > 0 && filteredSortedHoldings.length === 0 && (
         <p className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-8 text-center text-sm text-[var(--muted)]">
           No holdings match your search or filter.
         </p>
@@ -1034,7 +1060,7 @@ export default function HoldingsTab({
                     <span className="flex items-baseline justify-between gap-2">
                       <span className="min-w-0 flex-1 font-semibold text-[var(--text)]">
                         {shortName(h.name)}
-                        {holdings.filter((x) => x.name === h.name).length > 1 && h.folio && (
+                        {activeHoldings.filter((x) => x.name === h.name).length > 1 && h.folio && (
                           <span className="ml-1.5 inline-block rounded-full border border-[var(--border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
                             Folio …{h.folio.replace(/\s+/g, '').slice(-4)}
                           </span>
