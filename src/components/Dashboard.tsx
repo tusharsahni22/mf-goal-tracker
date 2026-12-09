@@ -4,7 +4,7 @@ import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats, type GoalStatusTone } from '../lib/goals'
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
 import { completeCashflowsForXirr } from '../lib/xirr'
-import { extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
+import { analyzeRefreshReminder, extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
 import {
   classifyHolding,
   dayChangeForHolding,
@@ -470,6 +470,27 @@ export default function Dashboard({
     () => (valueSeries.length > 0 ? Math.max(...valueSeries.map((p) => p.value)) : null),
     [valueSeries],
   )
+
+  const refreshReminder = useMemo(
+    () => analyzeRefreshReminder(holdings, lastNavRefresh),
+    [holdings, lastNavRefresh],
+  )
+  const [dismissedReminderDate, setDismissedReminderDate] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mf-goal-tracker-refresh-reminder-dismissed') ?? ''
+    } catch {
+      return ''
+    }
+  })
+  const dismissReminderToday = () => {
+    const today = localDateString()
+    setDismissedReminderDate(today)
+    try {
+      localStorage.setItem('mf-goal-tracker-refresh-reminder-dismissed', today)
+    } catch {
+      // ignore
+    }
+  }
 
   const st = streak(checkIns)
   const threshold = largestCrossed(current)
@@ -1409,6 +1430,92 @@ export default function Dashboard({
     )
   })()
 
+  const refreshReminderBanner =
+    !isEmpty &&
+    refreshReminder.shouldShow &&
+    dismissedReminderDate !== localDateString() ? (
+      <div
+        role="region"
+        aria-label="Holding refresh reminder"
+        className="flex flex-col gap-3 rounded-2xl border px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+        style={{
+          borderColor: 'color-mix(in srgb, var(--warning) 45%, transparent)',
+          background: 'color-mix(in srgb, var(--warning) 9%, var(--card-bg))',
+        }}
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className="rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide"
+              style={{
+                background: 'color-mix(in srgb, var(--warning) 20%, transparent)',
+                color: 'var(--warning)',
+              }}
+            >
+              {refreshReminder.frequency !== 'none'
+                ? `${refreshReminder.frequencyLabel} order cadence`
+                : 'Live prices'}
+            </span>
+            <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              {refreshReminder.navStale
+                ? 'Refresh holdings for live prices'
+                : `Time to update your ${refreshReminder.frequencyLabel} holdings`}
+            </p>
+          </div>
+          <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            {refreshReminder.frequency !== 'none' && refreshReminder.orderPossiblyDue ? (
+              <>
+                Your order history shows <strong>{refreshReminder.frequencyLabel}</strong> purchases
+                {refreshReminder.latestOrderDate ? ` (last order ${fmtDate(refreshReminder.latestOrderDate)})` : ''}.
+                A new order may have settled — refresh live NAV prices or import your latest CAS.
+              </>
+            ) : refreshReminder.frequency !== 'none' ? (
+              <>
+                Based on your <strong>{refreshReminder.frequencyLabel}</strong> order frequency
+                {refreshReminder.latestOrderDate ? ` (last order ${fmtDate(refreshReminder.latestOrderDate)})` : ''},
+                refresh your holdings to fetch today&rsquo;s live NAV &amp; spot prices.
+              </>
+            ) : (
+              <>
+                Your holding prices haven&rsquo;t been refreshed today. Refresh now to fetch the latest live NAV &amp; spot prices.
+              </>
+            )}
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={onRefreshNav}
+            className="min-h-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-60"
+            style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+          >
+            {refreshing ? 'Refreshing…' : 'Refresh live prices'}
+          </button>
+          {refreshReminder.orderPossiblyDue && (
+            <button
+              type="button"
+              onClick={onImportCas}
+              className="min-h-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition hover:bg-[var(--input-bg)]"
+              style={{ borderColor: 'var(--card-border)', color: 'var(--text-primary)' }}
+            >
+              Import CAS
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={dismissReminderToday}
+            aria-label="Dismiss reminder for today"
+            title="Dismiss for today"
+            className="min-h-0 rounded-full px-2 py-1 text-xs font-semibold transition hover:bg-[var(--input-bg)]"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            ✕
+          </button>
+        </div>
+      </div>
+    ) : null
+
   return (
     <div className="space-y-6">
       {isEmpty && (
@@ -1461,6 +1568,9 @@ export default function Dashboard({
       {/* Responsive greeting (mobile + web). */}
       {greetingHeader}
 
+      {/* Smart refresh reminder based on order history frequency & NAV freshness. */}
+      {refreshReminderBanner}
+
       {/* Mobile: Today insight at top; Desktop: Streak banner at top. */}
       <div className="lg:hidden">{insightCard}</div>
       <div className="hidden lg:block">{streakBanner}</div>
@@ -1477,16 +1587,17 @@ export default function Dashboard({
           style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}
           aria-label={`Showing ${selectedStat.goal.name} only — tap to show all goals`}
         >
-          <span className="min-w-0 leading-snug">
-            <span className="font-semibold" style={{ color: 'var(--primary)' }}>
+          <span className="flex min-w-0 flex-col gap-0.5 leading-snug">
+            <span className="truncate font-semibold" style={{ color: 'var(--primary)' }}>
               Showing {selectedStat.goal.name} only
             </span>
-            {' · '}
-            {selectedStat.invested > 0
-              ? `${inr(selectedStat.invested)} linked to this goal`
-              : '₹0 linked to this goal yet — no funds assigned'}
+            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+              {selectedStat.invested > 0
+                ? `${inr(selectedStat.invested)} linked to this goal`
+                : '₹0 linked to this goal yet — no funds assigned'}
+            </span>
           </span>
-          <span className="shrink-0 font-semibold underline" style={{ color: 'var(--primary)' }}>
+          <span className="shrink-0 whitespace-nowrap text-xs font-semibold underline sm:text-sm" style={{ color: 'var(--primary)' }}>
             Show all goals
           </span>
         </button>

@@ -91,3 +91,147 @@ export function upcomingSipsNext30Days(sips: SipEntry[], fromDate = new Date()):
   }
   return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
 }
+
+export type OrderFrequency = 'daily' | 'weekly' | 'fortnightly' | 'monthly' | 'quarterly' | 'none'
+
+export interface RefreshReminderInfo {
+  frequency: OrderFrequency
+  frequencyLabel: string
+  matchingHoldingsCount: number
+  latestOrderDate: string | null
+  orderPossiblyDue: boolean
+  navStale: boolean
+  shouldShow: boolean
+}
+
+const FREQ_META: Record<Exclude<OrderFrequency, 'none'>, { rank: number; intervalDays: number; label: string }> = {
+  daily: { rank: 1, intervalDays: 1, label: 'daily' },
+  weekly: { rank: 2, intervalDays: 7, label: 'weekly' },
+  fortnightly: { rank: 3, intervalDays: 14, label: 'fortnightly' },
+  monthly: { rank: 4, intervalDays: 31, label: 'monthly' },
+  quarterly: { rank: 5, intervalDays: 92, label: 'quarterly' },
+}
+
+function classifyGapDays(medianGap: number): OrderFrequency {
+  if (medianGap <= 2) return 'daily'
+  if (medianGap <= 10) return 'weekly'
+  if (medianGap <= 18) return 'fortnightly'
+  if (medianGap <= 40) return 'monthly'
+  if (medianGap <= 105) return 'quarterly'
+  return 'none'
+}
+
+function daysBetweenIso(fromIso: string, toIso: string): number {
+  const a = new Date(`${fromIso}T00:00:00`).getTime()
+  const b = new Date(`${toIso}T00:00:00`).getTime()
+  return Math.round((b - a) / 86_400_000)
+}
+
+/**
+ * Inspect order history across holdings to detect recurring purchase frequency
+ * (daily / weekly / fortnightly / monthly / quarterly) and determine whether
+ * live NAV prices or a fresh CAS/order sync should be prompted on Home.
+ */
+export function analyzeRefreshReminder(
+  holdings: Holding[],
+  lastNavRefresh?: string | null,
+  asOfDate = new Date(),
+): RefreshReminderInfo {
+  if (holdings.length === 0) {
+    return {
+      frequency: 'none',
+      frequencyLabel: '',
+      matchingHoldingsCount: 0,
+      latestOrderDate: null,
+      orderPossiblyDue: false,
+      navStale: false,
+      shouldShow: false,
+    }
+  }
+
+  const todayIso = localDateString(asOfDate)
+  const cutoff = new Date(asOfDate)
+  cutoff.setDate(cutoff.getDate() - 365)
+  const cutoffIso = localDateString(cutoff)
+
+  let bestFreq: OrderFrequency = 'none'
+  let matchingHoldingsCount = 0
+  let latestCadenceOrderDate: string | null = null
+  let overallLatestOrderDate: string | null = null
+
+  for (const h of holdings) {
+    const buys = (h.transactions ?? [])
+      .filter((t) => t.amount > 0)
+      .sort((a, b) => a.date.localeCompare(b.date))
+    if (buys.length === 0) continue
+
+    const lastBuyDate = buys[buys.length - 1].date
+    if (!overallLatestOrderDate || lastBuyDate > overallLatestOrderDate) {
+      overallLatestOrderDate = lastBuyDate
+    }
+
+    const recentDates = Array.from(
+      new Set(buys.filter((t) => t.date >= cutoffIso).map((t) => t.date)),
+    ).slice(-6)
+
+    let detected: OrderFrequency = 'none'
+    if (recentDates.length >= 2) {
+      const gaps: number[] = []
+      for (let i = 1; i < recentDates.length; i++) {
+        const gap = daysBetweenIso(recentDates[i - 1], recentDates[i])
+        if (gap > 0) gaps.push(gap)
+      }
+      if (gaps.length > 0) {
+        gaps.sort((a, b) => a - b)
+        const mid = Math.floor(gaps.length / 2)
+        const median = gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2
+        detected = classifyGapDays(median)
+      }
+    } else if (buys.some((t) => /systematic|sip/i.test(t.description ?? ''))) {
+      detected = 'monthly'
+    }
+
+    if (detected === 'none') continue
+    matchingHoldingsCount++
+
+    if (
+      bestFreq === 'none' ||
+      FREQ_META[detected].rank < FREQ_META[bestFreq].rank
+    ) {
+      bestFreq = detected
+      latestCadenceOrderDate = lastBuyDate
+    } else if (
+      detected === bestFreq &&
+      (!latestCadenceOrderDate || lastBuyDate > latestCadenceOrderDate)
+    ) {
+      latestCadenceOrderDate = lastBuyDate
+    }
+  }
+
+  const latestOrderDate = latestCadenceOrderDate ?? overallLatestOrderDate
+  const orderPossiblyDue =
+    bestFreq !== 'none' &&
+    latestCadenceOrderDate != null &&
+    daysBetweenIso(latestCadenceOrderDate, todayIso) >= FREQ_META[bestFreq].intervalDays
+
+  let navStale = !lastNavRefresh
+  if (lastNavRefresh) {
+    const parsed = new Date(lastNavRefresh)
+    if (Number.isNaN(parsed.getTime()) || localDateString(parsed) !== todayIso) {
+      navStale = true
+    }
+  }
+  if (holdings.some((h) => h.valuePending === true)) {
+    navStale = true
+  }
+
+  return {
+    frequency: bestFreq,
+    frequencyLabel: bestFreq === 'none' ? '' : FREQ_META[bestFreq].label,
+    matchingHoldingsCount,
+    latestOrderDate,
+    orderPossiblyDue,
+    navStale,
+    shouldShow: navStale || orderPossiblyDue,
+  }
+}

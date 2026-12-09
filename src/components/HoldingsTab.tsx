@@ -122,7 +122,13 @@ export default function HoldingsTab({
   })
   // In-app confirms (no window.confirm — native dialogs are auto-dismissed by automated browsers).
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
-  const [confirmCombine, setConfirmCombine] = useState(false)
+  const [combineView, setCombineView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('mf-goal-tracker-funds-combine-view') === 'true'
+    } catch {
+      return false
+    }
+  })
   const [retryingId, setRetryingId] = useState<string | null>(null)
   const [assetType, setAssetType] = useState<AssetType>('mf')
   const [assetName, setAssetName] = useState('')
@@ -185,9 +191,26 @@ export default function HoldingsTab({
     [holdings, showZeroValue],
   )
 
+  const duplicateGroupCount = useMemo(() => countDuplicateGroups(activeHoldings), [activeHoldings])
+  const combinedPreview = useMemo(
+    () => (combineView && duplicateGroupCount > 0 ? combineSameHoldings(activeHoldings, allocations, goals) : null),
+    [combineView, duplicateGroupCount, activeHoldings, allocations, goals],
+  )
+  const displayHoldings = combinedPreview ? combinedPreview.holdings : activeHoldings
+  const sourceIdsByPrimaryId = useMemo(() => {
+    const map = new Map<string, string[]>()
+    if (!combinedPreview) return map
+    for (const [origId, primaryId] of Object.entries(combinedPreview.idMap)) {
+      const list = map.get(primaryId) ?? []
+      list.push(origId)
+      map.set(primaryId, list)
+    }
+    return map
+  }, [combinedPreview])
+
   const filteredSortedHoldings = useMemo(() => {
     const q = listSearch.trim().toLowerCase()
-    const list = activeHoldings.filter((h) => {
+    const list = displayHoldings.filter((h) => {
       if (listType === 'bank') {
         if (h.assetType !== 'bank') return false
       } else if (listType === 'metal') {
@@ -198,8 +221,9 @@ export default function HoldingsTab({
         if (classifyHolding(h) !== 'equity') return false
       }
       if (listLink !== 'all') {
+        const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
         const linkedPct = buckets.reduce(
-          (s, b) => s + b.members.filter((m) => m.holdingId === h.id).reduce((ms, m) => ms + m.percent, 0),
+          (s, b) => s + b.members.filter((m) => sourceIds.includes(m.holdingId)).reduce((ms, m) => ms + m.percent, 0),
           0,
         )
         if (listLink === 'linked' && linkedPct <= 0) return false
@@ -225,7 +249,7 @@ export default function HoldingsTab({
       }
       return b.currentValue - a.currentValue
     })
-  }, [activeHoldings, buckets, listSearch, listType, listLink, listSort])
+  }, [displayHoldings, sourceIdsByPrimaryId, buckets, listSearch, listType, listLink, listSort])
 
   const [filtersOpen, setFiltersOpen] = useState(false)
 
@@ -240,7 +264,6 @@ export default function HoldingsTab({
   const withUnits = activeHoldings.filter((h) => h.units != null).length
   // MF holdings whose units / purchase history only a CAS can supply.
   const needsCasHoldings = activeHoldings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.units == null)
-  const duplicateGroupCount = countDuplicateGroups(activeHoldings)
 
   // "Add a fund" from the Dashboard opens this form straight away.
   useEffect(() => {
@@ -262,23 +285,17 @@ export default function HoldingsTab({
     onFocusConsumed?.()
   }, [focusHoldingId, onFocusConsumed])
 
-  const doCombine = () => {
-    const prevSnap = { holdings, allocations, buckets }
-    try {
-      localStorage.setItem('mf-goal-tracker-pre-combine', JSON.stringify(prevSnap))
-      setHasPreCombine(true)
-    } catch {
-      // ignore storage quota errors
-    }
-    const merged = combineSameHoldings(holdings, allocations, goals)
-    if (onCombineHoldings) {
-      onCombineHoldings(merged.holdings, merged.allocations, prevSnap, merged.idMap)
-    } else {
-      onUpdateHoldings(merged.holdings)
-      onUpdateAllocations?.(merged.allocations)
-    }
-    setConfirmCombine(false)
-    haptics.success()
+  const toggleCombineView = () => {
+    setCombineView((prev) => {
+      const next = !prev
+      try {
+        localStorage.setItem('mf-goal-tracker-funds-combine-view', String(next))
+      } catch {
+        // ignore storage quota errors
+      }
+      return next
+    })
+    haptics.tap()
   }
 
   const doSearch = async (q: string, forLink: string | null) => {
@@ -435,10 +452,14 @@ export default function HoldingsTab({
           {duplicateGroupCount > 0 ? (
             <button
               type="button"
-              onClick={() => setConfirmCombine(true)}
+              onClick={toggleCombineView}
+              aria-pressed={combineView}
               className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)] sm:w-auto"
+              style={combineView ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : undefined}
             >
-              Combine same funds — {duplicateGroupCount} {duplicateGroupCount === 1 ? 'group' : 'groups'}
+              {combineView
+                ? 'Separate combined funds'
+                : `Combine same funds — ${duplicateGroupCount} ${duplicateGroupCount === 1 ? 'group' : 'groups'}`}
             </button>
           ) : (cloudPreCombine || hasPreCombine) ? (
             <button
@@ -953,7 +974,7 @@ export default function HoldingsTab({
               Filters{(listType !== 'all' || listLink !== 'all') ? ` (${(listType !== 'all' ? 1 : 0) + (listLink !== 'all' ? 1 : 0)})` : ''} {filtersOpen ? '▴' : '▾'}
             </button>
             <span className="shrink-0 text-[11px] text-[var(--muted)]">
-              {filteredSortedHoldings.length} of {activeHoldings.length} funds
+              {filteredSortedHoldings.length} of {displayHoldings.length} funds
             </span>
           </div>
 
@@ -1051,9 +1072,11 @@ export default function HoldingsTab({
                 ? [{ date: h.purchaseDate, amount: h.invested }]
                 : []
           const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
+          const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
+          const isCombinedRow = combineView && sourceIds.length > 1
           // Read-only bucket slices for this holding (buckets are the routing layer).
           const slices = buckets.flatMap((b) =>
-            b.members.filter((m) => m.holdingId === h.id).map((m) => ({ bucket: b, percent: m.percent })),
+            b.members.filter((m) => sourceIds.includes(m.holdingId)).map((m) => ({ bucket: b, percent: m.percent })),
           )
           return (
             <div key={h.id} id={`holding-card-${h.id}`}>
@@ -1067,7 +1090,7 @@ export default function HoldingsTab({
                     <span className="flex items-baseline justify-between gap-2">
                       <span className="min-w-0 flex-1 font-semibold text-[var(--text)]">
                         {shortName(h.name)}
-                        {activeHoldings.filter((x) => x.name === h.name).length > 1 && h.folio && (
+                        {displayHoldings.filter((x) => x.name === h.name).length > 1 && h.folio && (
                           <span className="ml-1.5 inline-block rounded-full border border-[var(--border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
                             Folio …{h.folio.replace(/\s+/g, '').slice(-4)}
                           </span>
@@ -1204,39 +1227,48 @@ export default function HoldingsTab({
                       ? 'Hide orders'
                       : `Orders & monthly (${(h.transactions ?? []).length})`}
                   </button>
-                  <button
-                    onClick={() => {
-                      if (editingHoldingId === h.id) {
-                        setEditingHoldingId(null)
-                      } else {
-                        setEditingHoldingId(h.id)
-                        setEditDraft({
-                          name: h.name,
-                          invested: String(h.invested),
-                          currentValue: String(h.currentValue),
-                          units: h.units != null ? String(h.units) : '',
-                        })
-                      }
-                    }}
-                    className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
-                  >
-                    {editingHoldingId === h.id ? 'Cancel edit' : 'Edit asset'}
-                  </button>
-                  {!h.schemeCode && (
-                    <button
-                      onClick={() => { setLinkingId(isLinking ? null : h.id); setLinkResults([]); setLinkQuery('') }}
-                      className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
-                    >
-                      Link NAV scheme
-                    </button>
+                  {!isCombinedRow && (
+                    <>
+                      <button
+                        onClick={() => {
+                          if (editingHoldingId === h.id) {
+                            setEditingHoldingId(null)
+                          } else {
+                            setEditingHoldingId(h.id)
+                            setEditDraft({
+                              name: h.name,
+                              invested: String(h.invested),
+                              currentValue: String(h.currentValue),
+                              units: h.units != null ? String(h.units) : '',
+                            })
+                          }
+                        }}
+                        className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
+                      >
+                        {editingHoldingId === h.id ? 'Cancel edit' : 'Edit asset'}
+                      </button>
+                      {!h.schemeCode && (
+                        <button
+                          onClick={() => { setLinkingId(isLinking ? null : h.id); setLinkResults([]); setLinkQuery('') }}
+                          className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
+                        >
+                          Link NAV scheme
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setConfirmRemoveId(h.id)}
+                        className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--rose-soft)]" style={{ borderColor: 'color-mix(in srgb, var(--error) 45%, transparent)', color: 'var(--error)' }}
+                      >
+                        Remove
+                      </button>
+                    </>
                   )}
-                  <button
-                    onClick={() => setConfirmRemoveId(h.id)}
-                    className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--rose-soft)]" style={{ borderColor: 'color-mix(in srgb, var(--error) 45%, transparent)', color: 'var(--error)' }}
-                  >
-                    Remove
-                  </button>
                 </div>
+                {isCombinedRow && (
+                  <p className="mt-2 text-xs text-[var(--muted)]">
+                    Combined view ({sourceIds.length} folios) — tap &ldquo;Separate combined funds&rdquo; above to edit or remove individual folios. Goal &amp; bucket allocations stay separate per folio.
+                  </p>
+                )}
 
               {editingHoldingId === h.id && (
                 <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-3">
@@ -1748,16 +1780,6 @@ export default function HoldingsTab({
             setConfirmRemoveId(null)
           }}
           onCancel={() => setConfirmRemoveId(null)}
-        />
-      )}
-      {confirmCombine && (
-        <ConfirmSheet
-          open
-          title="Combine duplicate folios?"
-          body="Combine duplicate folios (Demat + Non-Demat) of the same fund into one summed holding? You can undo this afterwards from the same button."
-          confirmLabel="Combine funds"
-          onConfirm={doCombine}
-          onCancel={() => setConfirmCombine(false)}
         />
       )}
     </div>
