@@ -144,6 +144,7 @@ export default function AnalysisTab({
   onUpdateBuckets,
   redeemHoldingId,
   focusBucketsNonce,
+  focusBucketId,
   onImportCas,
 }: {
   holdings: Holding[]
@@ -153,6 +154,7 @@ export default function AnalysisTab({
   onUpdateBuckets: (b: Bucket[]) => void
   redeemHoldingId?: string | null
   focusBucketsNonce?: number
+  focusBucketId?: string | null
   /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
   onImportCas?: () => void
 }) {
@@ -178,15 +180,28 @@ export default function AnalysisTab({
   const [openGroup, setOpenGroup] = useState<'actions' | 'performance' | 'tax' | null>(
     (focusBucketsNonce ?? 0) > 0 ? 'tax' : 'actions',
   )
+  const [expandedBuckets, setExpandedBuckets] = useState<Record<string, boolean>>(() =>
+    focusBucketId ? { [focusBucketId]: true } : {},
+  )
   const bucketsSectionRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!focusBucketsNonce) return
     setOpenGroup('tax')
+    if (focusBucketId) {
+      setExpandedBuckets({ [focusBucketId]: true })
+    }
     const id = requestAnimationFrame(() => {
+      if (focusBucketId) {
+        const el = document.getElementById(`bucket-card-${focusBucketId}`)
+        if (el) {
+          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+          return
+        }
+      }
       bucketsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     })
     return () => cancelAnimationFrame(id)
-  }, [focusBucketsNonce])
+  }, [focusBucketsNonce, focusBucketId])
   const toggleGroup = (g: 'actions' | 'performance' | 'tax') =>
     setOpenGroup((cur) => (cur === g ? null : g))
   // Redeem preview: the summary rowline is always visible; the full editor
@@ -1477,18 +1492,33 @@ export default function AnalysisTab({
                       const goal = goals.find((g) => g.id === b.goalId)
                       const target = b.targetAmount ?? goal?.targetAmount
                       const prog = target != null && target > 0 ? (v.current / target) * 100 : null
+                      const isBucketOpen = Boolean(expandedBuckets[b.id])
+                      const activeMembers = (b.members ?? []).filter((m) => m.percent > 0)
                       return (
-                        <div key={b.id} className="rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
-                              <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{b.name}</p>
-                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                                {goal ? `Feeds ${goal.name}` : 'No goal — just a group'}
-                                {target != null ? ` · target ${inr(target)}` : ''}
-                                {prog != null ? ` · ${pct(prog)} reached` : ''}
+                        <div
+                          key={b.id}
+                          id={`bucket-card-${b.id}`}
+                          className="rounded-xl border p-4 min-w-0"
+                          style={{
+                            borderColor: focusBucketId === b.id ? 'var(--primary)' : 'var(--card-border)',
+                            background: 'var(--bg-surface)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                haptics.tap()
+                                setExpandedBuckets((prev) => ({ ...prev, [b.id]: !prev[b.id] }))
+                              }}
+                              aria-expanded={isBucketOpen}
+                              className="min-w-0 flex-1 text-left min-h-0"
+                            >
+                              <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                {b.name} <span aria-hidden className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>{isBucketOpen ? '▴' : '▾'}</span>
                               </p>
-                            </div>
-                            <div className="flex shrink-0 gap-2">
+                            </button>
+                            <div className="flex shrink-0 items-center gap-3">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1500,7 +1530,7 @@ export default function AnalysisTab({
                                     members: Object.fromEntries((b.members ?? []).map((m) => [m.holdingId, m.percent])),
                                   })
                                 }
-                                className="text-xs font-medium"
+                                className="min-h-0 text-xs font-medium"
                                 style={{ color: 'var(--primary)' }}
                               >
                                 Edit
@@ -1508,48 +1538,73 @@ export default function AnalysisTab({
                               <button
                                 type="button"
                                 onClick={() => setDeleteBucketId(b.id)}
-                                className="text-xs font-medium"
+                                className="min-h-0 text-xs font-medium"
                                 style={{ color: 'var(--error)' }}
                               >
                                 Delete
                               </button>
                             </div>
                           </div>
-                          <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(v.current)}</p>
-                          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
-                          <p className="mt-1 text-xs font-medium" style={{ color: v.day >= 0 ? 'var(--success)' : 'var(--error)' }}>
-                            1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
-                          </p>
-                          {v.pendingInvested > 0 && (
-                            <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warning)' }}>
-                              {inr(v.pendingInvested)} pending NAV — not counted above yet.
+                          <button
+                            type="button"
+                            onClick={() => {
+                              haptics.tap()
+                              setExpandedBuckets((prev) => ({ ...prev, [b.id]: !prev[b.id] }))
+                            }}
+                            className="mt-1 block w-full min-h-0 text-left"
+                          >
+                            <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                              {inr(v.current)}
+                              {prog != null && (
+                                <span className="ml-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
+                                  · {pct(prog)} of {inr(target as number)}
+                                </span>
+                              )}
                             </p>
+                            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                              {goal ? `Feeds ${goal.name}` : 'No goal — just a group'}
+                              {` · ${activeMembers.length} fund${activeMembers.length === 1 ? '' : 's'}`}
+                            </p>
+                          </button>
+                          {isBucketOpen && (
+                            <>
+                              <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(v.current)}</p>
+                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
+                              <p className="mt-1 text-xs font-medium" style={{ color: v.day >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                                1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
+                              </p>
+                              {v.pendingInvested > 0 && (
+                                <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warning)' }}>
+                                  {inr(v.pendingInvested)} pending NAV — not counted above yet.
+                                </p>
+                              )}
+                              {prog != null && (
+                                <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-surface)' }}>
+                                  <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }} />
+                                </div>
+                              )}
+                              <ul className="mt-2 space-y-1 text-xs">
+                                {activeMembers.map((m) => {
+                                  const h = holdings.find((x) => x.id === m.holdingId)
+                                  const broker = h ? brokerDisplayName(h.broker) : ''
+                                  const meta = [h?.folio ? `Folio ${h.folio}` : '', broker || '']
+                                    .filter(Boolean)
+                                    .join(' · ')
+                                  return (
+                                    <li key={m.holdingId} className="flex items-start justify-between gap-2">
+                                      <span className="min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
+                                        <span className="block truncate">{h?.name ?? 'Removed fund'}</span>
+                                        {meta && <span className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>{meta}</span>}
+                                      </span>
+                                      <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                        {m.percent}% · {h ? inr((h.currentValue * m.percent) / 100) : '—'}
+                                      </span>
+                                    </li>
+                                  )
+                                })}
+                              </ul>
+                            </>
                           )}
-                          {prog != null && (
-                            <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-surface)' }}>
-                              <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }} />
-                            </div>
-                          )}
-                          <ul className="mt-2 space-y-1 text-xs">
-                            {(b.members ?? []).filter((m) => m.percent > 0).map((m) => {
-                              const h = holdings.find((x) => x.id === m.holdingId)
-                              const broker = h ? brokerDisplayName(h.broker) : ''
-                              const meta = [h?.folio ? `Folio ${h.folio}` : '', broker || '']
-                                .filter(Boolean)
-                                .join(' · ')
-                              return (
-                                <li key={m.holdingId} className="flex items-start justify-between gap-2">
-                                  <span className="min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
-                                    <span className="block truncate">{h?.name ?? 'Removed fund'}</span>
-                                    {meta && <span className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>{meta}</span>}
-                                  </span>
-                                  <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                                    {m.percent}% · {h ? inr((h.currentValue * m.percent) / 100) : '—'}
-                                  </span>
-                                </li>
-                              )
-                            })}
-                          </ul>
                         </div>
                       )
                     })}

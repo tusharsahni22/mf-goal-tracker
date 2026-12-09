@@ -215,7 +215,7 @@ export default function GoalsTab({
   onUpdateMcAssumptions: (next: MonteCarloAssumptions) => void
   onUpdateGoals: (goals: Goal[]) => void
   /** Jump to the Analysis tab's buckets. */
-  onManageBuckets?: () => void
+  onManageBuckets?: (bucketId?: string) => void
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -223,6 +223,8 @@ export default function GoalsTab({
   const [editError, setEditError] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
   const [showMcSettings, setShowMcSettings] = useState(false)
+  const [bucketsOpenByGoal, setBucketsOpenByGoal] = useState<Record<string, boolean>>({})
+  const [landsOpenByGoal, setLandsOpenByGoal] = useState<Record<string, boolean>>({})
   const [goalSearch, setGoalSearch] = useState('')
   const [goalStatus, setGoalStatus] = useState<'all' | 'in_progress' | 'reached' | 'unfunded'>('all')
   const [goalSort, setGoalSort] = useState<'date' | 'progress' | 'current' | 'target' | 'name'>('date')
@@ -468,6 +470,24 @@ export default function GoalsTab({
 
     return (
       <div className="space-y-4 pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => startEdit(g)}
+            className="min-h-0 rounded-lg border px-3 py-1.5 text-xs font-semibold"
+            style={{ borderColor: 'var(--card-border)', color: 'var(--text-primary)', background: 'var(--card-bg)' }}
+          >
+            Edit target
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfirmDeleteId(g.id)}
+            className="min-h-0 rounded-lg border px-3 py-1.5 text-xs font-semibold"
+            style={{ borderColor: 'var(--error)', color: 'var(--error)' }}
+          >
+            Delete
+          </button>
+        </div>
         <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
           <Rowline
             label="Per-goal XIRR · 1-day change"
@@ -505,11 +525,21 @@ export default function GoalsTab({
           />
         </div>
 
-        <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}>
+        <div className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>
-              Buckets feeding this goal
-            </p>
+            <button
+              type="button"
+              onClick={() => {
+                haptics.tap()
+                setBucketsOpenByGoal((prev) => ({ ...prev, [g.id]: !(prev[g.id] ?? true) }))
+              }}
+              aria-expanded={bucketsOpenByGoal[g.id] ?? true}
+              className="flex min-h-0 items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wide"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <span>Buckets feeding this goal ({goalBuckets.length})</span>
+              <span aria-hidden>{(bucketsOpenByGoal[g.id] ?? true) ? '▴' : '▾'}</span>
+            </button>
             {onManageBuckets && (
               <button
                 type="button"
@@ -517,46 +547,72 @@ export default function GoalsTab({
                   haptics.tap()
                   onManageBuckets()
                 }}
-                className="rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                className="min-h-0 rounded-lg border px-2.5 py-1 text-xs font-semibold"
                 style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
               >
                 Manage buckets →
               </button>
             )}
           </div>
-          {goalBuckets.length === 0 ? (
-            <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              No buckets feed this goal yet — create one on the Analysis tab and link
-              it here, or add a fund and pick this goal.
-            </p>
-          ) : (
-            <ul className="mt-2 space-y-2">
-              {goalBuckets.map((b) => {
-                const v = bucketValue(b, holdings)
-                const target = b.targetAmount ?? g.targetAmount
-                const prog = target > 0 ? (v.current / target) * 100 : 0
-                return (
-                  <li key={b.id} className="rounded-lg border px-2.5 py-2" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
-                    <p className="flex items-baseline justify-between gap-2 text-sm">
-                      <span className="font-medium" style={{ color: 'var(--text-primary)' }}>{b.name}</span>
-                      <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {inr(v.current)} · {pct(prog)} of {inrShort(target)}
-                      </span>
-                    </p>
-                    <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      {v.count} fund{v.count === 1 ? '' : 's'} · invested {inr(v.invested)}
-                      {v.pendingInvested > 0 ? ` · ${inr(v.pendingInvested)} pending NAV` : ''}
-                    </p>
-                    <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                      <div
-                        className="h-full rounded-full"
-                        style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }}
-                      />
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
+          {(bucketsOpenByGoal[g.id] ?? true) && (
+            goalBuckets.length === 0 ? (
+              <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+                No buckets feed this goal yet — create one on the Analysis tab and link
+                it here, or add a fund and pick this goal.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-2">
+                {goalBuckets.map((b) => {
+                  const v = bucketValue(b, holdings)
+                  const target = b.targetAmount ?? g.targetAmount
+                  const prog = target > 0 ? (v.current / target) * 100 : 0
+                  const memberNames = (b.members ?? [])
+                    .filter((m) => m.percent > 0)
+                    .map((m) => {
+                      const h = holdings.find((x) => x.id === m.holdingId)
+                      return h ? `${h.name} (${m.percent}%)` : null
+                    })
+                    .filter(Boolean)
+                  return (
+                    <li key={b.id}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptics.tap()
+                          onManageBuckets?.(b.id)
+                        }}
+                        className="block w-full rounded-lg border px-2.5 py-2 text-left transition hover:opacity-85"
+                        style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}
+                      >
+                        <p className="flex items-baseline justify-between gap-2 text-sm">
+                          <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                            {b.name} →
+                          </span>
+                          <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {inr(v.current)} · {pct(prog)} of {inrShort(target)}
+                          </span>
+                        </p>
+                        <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {v.count} fund{v.count === 1 ? '' : 's'} · invested {inr(v.invested)}
+                          {v.pendingInvested > 0 ? ` · ${inr(v.pendingInvested)} pending NAV` : ''}
+                        </p>
+                        {memberNames.length > 0 && (
+                          <p className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {memberNames.join(' · ')}
+                          </p>
+                        )}
+                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
+                          <div
+                            className="h-full rounded-full"
+                            style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }}
+                          />
+                        </div>
+                      </button>
+                    </li>
+                  )
+                })}
+              </ul>
+            )
           )}
           {s.pendingInvested > 0 && (
             <p className="mt-2 text-xs" style={{ color: 'var(--amber)' }}>
@@ -566,45 +622,59 @@ export default function GoalsTab({
           )}
         </div>
 
-        <div className="rounded-xl p-3" style={{ background: 'var(--input-bg)' }}>
-          <p className="text-xs font-semibold uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>
-            Where it lands by {fmtDate(g.targetDate)} — at {sip > 0 ? `${inr(sip)}/mo SIP` : 'no SIP'}
-          </p>
-          <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
-            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Conservative · 8%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.conservative)}</p></div>
-            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Expected · 11%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.expected)}</p></div>
-            <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Optimistic · 14%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.optimistic)}</p></div>
-          </div>
-          <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--card-border)' }}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                Monte Carlo probability: <span>{pct(mc.probabilityPct, mc.probabilityPct > 0 && mc.probabilityPct < 1 ? 1 : 0)}</span>
+        <div className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
+          <button
+            type="button"
+            onClick={() => {
+              haptics.tap()
+              setLandsOpenByGoal((prev) => ({ ...prev, [g.id]: !prev[g.id] }))
+            }}
+            aria-expanded={Boolean(landsOpenByGoal[g.id])}
+            className="flex w-full min-h-0 items-center justify-between gap-2 text-left text-xs font-semibold uppercase tracking-wide"
+            style={{ color: 'var(--text-secondary)' }}
+          >
+            <span>Where it lands by {fmtDate(g.targetDate)} — at {sip > 0 ? `${inr(sip)}/mo SIP` : 'no SIP'}</span>
+            <span aria-hidden className="shrink-0">{landsOpenByGoal[g.id] ? '▴' : '▾'}</span>
+          </button>
+          {landsOpenByGoal[g.id] && (
+            <>
+              <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
+                <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Conservative · 8%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.conservative)}</p></div>
+                <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Expected · 11%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.expected)}</p></div>
+                <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Optimistic · 14%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.optimistic)}</p></div>
+              </div>
+              <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--card-border)' }}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Monte Carlo probability: <span>{pct(mc.probabilityPct, mc.probabilityPct > 0 && mc.probabilityPct < 1 ? 1 : 0)}</span>
+                  </p>
+                  <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{mc.plainWords}</span>
+                </div>
+                <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
+                  <div>
+                    <p style={{ color: 'var(--text-secondary)' }}>10th pct (bad luck)</p>
+                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p10)}</p>
+                  </div>
+                  <div>
+                    <p style={{ color: 'var(--text-secondary)' }}>50th pct (median)</p>
+                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p50)}</p>
+                  </div>
+                  <div>
+                    <p style={{ color: 'var(--text-secondary)' }}>90th pct (good luck)</p>
+                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p90)}</p>
+                  </div>
+                </div>
+                <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Assumes {inputs.returnPct.toFixed(1)}% return, {inputs.volPct.toFixed(1)}% swings across 10,000 simulated paths.
+                </p>
+              </div>
+              <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Glide path (de-risking): target equity {equityTarget}% with {s.monthsLeft} months left —
+                equity falls to 30% in the final year and 10% at the target date. See the Analysis tab for
+                drift vs this glide path.
               </p>
-              <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{mc.plainWords}</span>
-            </div>
-            <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
-              <div>
-                <p style={{ color: 'var(--text-secondary)' }}>10th pct (bad luck)</p>
-                <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p10)}</p>
-              </div>
-              <div>
-                <p style={{ color: 'var(--text-secondary)' }}>50th pct (median)</p>
-                <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p50)}</p>
-              </div>
-              <div>
-                <p style={{ color: 'var(--text-secondary)' }}>90th pct (good luck)</p>
-                <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p90)}</p>
-              </div>
-            </div>
-            <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-              Assumes {inputs.returnPct.toFixed(1)}% return, {inputs.volPct.toFixed(1)}% swings across 10,000 simulated paths.
-            </p>
-          </div>
-          <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Glide path (de-risking): target equity {equityTarget}% with {s.monthsLeft} months left —
-            equity falls to 30% in the final year and 10% at the target date. See the Analysis tab for
-            drift vs this glide path.
-          </p>
+            </>
+          )}
         </div>
 
         <div>
@@ -619,22 +689,6 @@ export default function GoalsTab({
         </div>
 
         {g.note && <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{g.note}</p>}
-        <div className="flex gap-2">
-          <button
-            onClick={() => startEdit(g)}
-            className="rounded-lg border px-3 py-1.5 text-sm font-medium"
-            style={{ borderColor: 'var(--card-border)', color: 'var(--text-primary)', background: 'var(--card-bg)' }}
-          >
-            Edit target
-          </button>
-          <button
-            onClick={() => setConfirmDeleteId(g.id)}
-            className="rounded-lg border px-3 py-1.5 text-sm font-medium"
-            style={{ borderColor: 'var(--error)', color: 'var(--error)' }}
-          >
-            Delete
-          </button>
-        </div>
 
         <GoalCharts goal={g} current={s.current} idPrefix="-inline" />
       </div>
@@ -647,7 +701,14 @@ export default function GoalsTab({
     const open = expandedGoalId === g.id
     const pill = goalStatusPill(s)
     return (
-      <div key={g.id} className="px-4 py-3">
+      <div
+        key={g.id}
+        className="rounded-3xl border px-4 py-3.5 shadow-sm transition-colors"
+        style={{
+          background: 'var(--card-bg)',
+          borderColor: open ? 'var(--primary)' : 'var(--card-border)',
+        }}
+      >
         <button
           type="button"
           onClick={() => toggleGoal(g.id)}
@@ -782,13 +843,16 @@ export default function GoalsTab({
           No goals match your search or filter.
         </p>
       ) : (
-        <div className="divide-y rounded-3xl border shadow-sm" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}>
+        <div className="space-y-3">
           {topStats.map((s) => renderGoalRow(s))}
           {showGrouped && (
             groupedStats.length === 1 ? (
               renderGoalRow(groupedStats[0])
             ) : (
-              <div className="px-4 py-3">
+              <div
+                className="rounded-3xl border px-4 py-3.5 shadow-sm"
+                style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+              >
                 <button
                   type="button"
                   onClick={() => {

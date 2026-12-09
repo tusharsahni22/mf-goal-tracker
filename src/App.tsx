@@ -92,6 +92,7 @@ export default function App() {
   const [focusHoldingId, setFocusHoldingId] = useState<string | null>(null)
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
   const [focusBucketsNonce, setFocusBucketsNonce] = useState(0)
+  const [focusBucketId, setFocusBucketId] = useState<string | null>(null)
   const [chipSheetOpen, setChipSheetOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
@@ -1275,7 +1276,8 @@ export default function App() {
               mcAssumptions={mcAssumptions}
               onUpdateMcAssumptions={setMcAssumptions}
               onUpdateGoals={setGoals}
-              onManageBuckets={() => {
+              onManageBuckets={(bucketId) => {
+                setFocusBucketId(bucketId ?? null)
                 setFocusBucketsNonce((n) => n + 1)
                 goTab('analysis')
               }}
@@ -1358,6 +1360,7 @@ export default function App() {
             onUpdateBuckets={setBuckets}
             redeemHoldingId={redeemHoldingId}
             focusBucketsNonce={focusBucketsNonce}
+            focusBucketId={focusBucketId}
             onImportCas={() => goTab('cas', 'primary')}
           />
         )}

@@ -5,11 +5,32 @@ import { finishDateISO, glideEquityPct, monthsToReach, projectValue } from '../l
 import { LineChart } from './charts'
 
 function Card({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false)
   return (
-    <section className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm">
-      <h3 className="text-base font-bold text-slate-900">{title}</h3>
-      {sub && <p className="mt-0.5 text-sm leading-relaxed text-slate-500">{sub}</p>}
-      <div className="mt-4">{children}</div>
+    <section
+      className="rounded-xl border p-3"
+      style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}
+    >
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="flex w-full min-h-0 items-center justify-between gap-2 text-left text-xs font-semibold uppercase tracking-wide"
+        style={{ color: 'var(--text-secondary)' }}
+      >
+        <span>{title}</span>
+        <span aria-hidden className="shrink-0">{open ? '▴' : '▾'}</span>
+      </button>
+      {open && (
+        <div className="mt-2.5">
+          {sub && (
+            <p className="mb-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              {sub}
+            </p>
+          )}
+          {children}
+        </div>
+      )}
     </section>
   )
 }
@@ -59,7 +80,7 @@ export default function GoalCharts({
   const monthsSaved = Math.max(0, baseFinishMonths - newFinishMonths)
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3">
       <Card
         title={`${goal.name} — projection`}
         sub="Three growth lines (8% / 11% / 14% a year, illustrative — not a promise) against your target. Tap the chart to read values."
