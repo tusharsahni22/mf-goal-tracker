@@ -62,6 +62,8 @@ export default function DayChangeSheet({
 
   useEffect(() => {
     if (!open) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         haptics.tap()
@@ -69,7 +71,10 @@ export default function DayChangeSheet({
       }
     }
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      window.removeEventListener('keydown', onKey)
+    }
   }, [open, onClose])
 
   if (!open) return null
@@ -99,10 +104,10 @@ export default function DayChangeSheet({
           <div className="mx-auto mb-2.5 h-1 w-10 rounded-full sm:hidden" style={{ background: 'var(--border-strong)' }} aria-hidden />
           <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="text-base font-bold sm:text-lg" style={{ color: 'var(--text)' }}>
+              <h2 className="text-sm font-bold sm:text-base" style={{ color: 'var(--text)' }}>
                 Today&rsquo;s change
               </h2>
-              <p className="mt-0.5 text-xs leading-snug sm:text-sm" style={{ color: 'var(--muted)' }}>
+              <p className="mt-0.5 text-[11px] leading-snug sm:text-xs" style={{ color: 'var(--muted)' }}>
                 vs previous published NAV (~11pm IST, not intraday live).
               </p>
             </div>
@@ -141,20 +146,20 @@ export default function DayChangeSheet({
         ) : (
           <>
             {dayChange.complete ? (
-              <div className="rounded-2xl border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-                <p className="text-sm" style={{ color: 'var(--muted)' }}>
+              <div className="rounded-2xl border px-3.5 py-2.5" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>
                   Your funds are worth
                 </p>
-                <p className="mt-1 text-2xl font-bold" style={{ color: d.color }}>
+                <p className="mt-0.5 text-lg font-bold sm:text-xl" style={{ color: d.color }}>
                   {d.symbol} {signedInr(dayChange.totalChange)} · {signedPct(dayChange.pct)} today
                 </p>
-                <p className="mt-1 text-sm" style={{ color: 'var(--muted)' }}>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
                   vs yesterday&rsquo;s value of {inr(dayChange.yesterdayValue)}.
                 </p>
               </div>
             ) : (
-              <div className="rounded-2xl border px-4 py-4" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-                <p className="text-sm" style={{ color: 'var(--text-2)' }}>
+              <div className="rounded-2xl border px-3.5 py-2.5" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
+                <p className="text-xs" style={{ color: 'var(--text-2)' }}>
                   Today&rsquo;s total is not shown — {dayChange.missing.length} fund
                   {dayChange.missing.length === 1 ? '' : 's'} below {dayChange.missing.length === 1 ? 'is' : 'are'} missing
                   NAV history, so a total would be incomplete. The funds that did update are listed below.
@@ -209,7 +214,7 @@ export default function DayChangeSheet({
               </div>
             )}
 
-            <ul className="mt-3 space-y-2">
+            <ul className="mt-2.5 space-y-1.5">
               {filteredFunds.map((f) => {
                 const fd = direction(f.change)
                 const broker = brokerDisplayName(f.holding.broker)
@@ -222,24 +227,24 @@ export default function DayChangeSheet({
                         onClose()
                         onSelectHolding?.(f.holding.id)
                       }}
-                      className="flex w-full items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition hover:opacity-85"
+                      className="flex w-full items-start justify-between gap-2 rounded-2xl border px-2.5 py-2 text-left transition hover:opacity-85 sm:gap-2.5 sm:px-3 sm:py-2.5"
                       style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
                     >
                       <div className="min-w-0">
-                        <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                        <p className="text-xs font-semibold leading-snug sm:text-[13px]" style={{ color: 'var(--text)' }}>
                           {shortName(f.holding.name)}
                         </p>
-                        <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                        <p className="mt-0.5 text-[10px] leading-snug sm:text-[11px]" style={{ color: 'var(--muted)' }}>
                           NAV {inrPrecise(f.nav)} · {f.navDate ? fmtDate(f.navDate) : '—'}
                           {broker ? ` · via ${broker}` : ''}
                           {f.holding.folio ? ` · Folio ${f.holding.folio}` : ''}
                         </p>
                       </div>
                       <div className="shrink-0 text-right">
-                        <p className="text-sm font-bold" style={{ color: fd.color }}>
+                        <p className="text-xs font-bold sm:text-[13px]" style={{ color: fd.color }}>
                           {fd.symbol} {signedInr(f.change)}
                         </p>
-                        <p className="mt-0.5 text-xs font-semibold" style={{ color: fd.color }}>
+                        <p className="mt-0.5 text-[10px] font-semibold sm:text-[11px]" style={{ color: fd.color }}>
                           {signedPct(f.changePct)}
                         </p>
                       </div>
@@ -256,18 +261,18 @@ export default function DayChangeSheet({
                       onClose()
                       onSelectHolding?.(h.id)
                     }}
-                    className="flex w-full items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition hover:opacity-85"
+                    className="flex w-full items-start justify-between gap-2 rounded-2xl border px-2.5 py-2 text-left transition hover:opacity-85 sm:gap-2.5 sm:px-3 sm:py-2.5"
                     style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                      <p className="text-xs font-semibold leading-snug sm:text-[13px]" style={{ color: 'var(--text)' }}>
                         {shortName(h.name)}
                       </p>
-                      <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                      <p className="mt-0.5 text-[10px] sm:text-[11px]" style={{ color: 'var(--muted)' }}>
                         NAV history unavailable — tap to view fund in Holdings.
                       </p>
                     </div>
-                    <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
+                    <p className="shrink-0 text-xs font-bold sm:text-[13px]" style={{ color: 'var(--muted)' }}>
                       —
                     </p>
                   </button>
@@ -282,18 +287,18 @@ export default function DayChangeSheet({
                       onClose()
                       onSelectHolding?.(h.id)
                     }}
-                    className="flex w-full items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition hover:opacity-85"
+                    className="flex w-full items-start justify-between gap-2 rounded-2xl border px-2.5 py-2 text-left transition hover:opacity-85 sm:gap-2.5 sm:px-3 sm:py-2.5"
                     style={{ borderColor: 'var(--border)', background: 'var(--card)' }}
                   >
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
+                      <p className="text-xs font-semibold leading-snug sm:text-[13px]" style={{ color: 'var(--text)' }}>
                         {shortName(h.name)}
                       </p>
-                      <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
+                      <p className="mt-0.5 text-[10px] sm:text-[11px]" style={{ color: 'var(--muted)' }}>
                         No scheme code linked — tap to link or view in Holdings.
                       </p>
                     </div>
-                    <p className="shrink-0 text-sm font-bold" style={{ color: 'var(--muted)' }}>
+                    <p className="shrink-0 text-xs font-bold sm:text-[13px]" style={{ color: 'var(--muted)' }}>
                       —
                     </p>
                   </button>
@@ -303,7 +308,7 @@ export default function DayChangeSheet({
           </>
         )}
 
-        <p className="mt-4 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
+        <p className="mt-3 text-[11px] leading-relaxed sm:text-xs" style={{ color: 'var(--muted)' }}>
           {refreshLabel
             ? `Refreshed ${refreshLabel} · ${
                 dayChange ? `${dayChange.updatedCount}/${dayChange.pricedCount} funds updated` : 'no funds to update'
@@ -314,7 +319,7 @@ export default function DayChangeSheet({
             : ''}
         </p>
         {dayChange && dayChange.funds.length > 0 && (
-          <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
+          <p className="mt-1 text-[11px] sm:text-xs" style={{ color: 'var(--muted)' }}>
             Cross-check: the fund changes above add up to{' '}
             {signedInr(dayChange.funds.reduce((s, f) => s + f.change, 0))} ({pct(dayChange.pct, 2)}).
           </p>

@@ -1854,10 +1854,14 @@ export default function AnalysisTab({
                                     </div>
                                     <div className="shrink-0 text-right">
                                       <p className="text-sm font-bold" style={{ color: isActive ? 'var(--primary)' : 'var(--text)' }}>
-                                        {isFullyLocked ? '—' : inr((h.currentValue * cur) / 100)}
+                                        {isFullyLocked && !isActive ? '—' : inr((h.currentValue * cur) / 100)}
                                       </p>
-                                      <p className="text-[11px] font-semibold" style={{ color: 'var(--muted)' }}>
-                                        {isFullyLocked ? '100% used' : `${cur}% selected`}
+                                      <p className="text-[11px] font-semibold" style={{ color: isFullyLocked && isActive ? 'var(--error)' : 'var(--muted)' }}>
+                                        {isFullyLocked
+                                          ? isActive
+                                            ? `${cur}% here (over 100% cap)`
+                                            : '100% used'
+                                          : `${cur}% selected`}
                                       </p>
                                     </div>
                                   </div>
@@ -1878,7 +1882,7 @@ export default function AnalysisTab({
                                     )}
                                   </div>
 
-                                  {!isFullyLocked && (
+                                  {(!isFullyLocked || cur > 0) && (
                                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                                       <div className="flex flex-wrap items-center gap-1.5">
                                         {cur > 0 && (
@@ -1892,12 +1896,12 @@ export default function AnalysisTab({
                                               })
                                             }}
                                             className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
-                                            style={{ borderColor: 'var(--border-strong)', color: 'var(--muted)' }}
+                                            style={{ borderColor: 'var(--border-strong)', color: isFullyLocked ? 'var(--error)' : 'var(--muted)' }}
                                           >
-                                            Clear
+                                            {isFullyLocked ? 'Remove from this bucket' : 'Clear'}
                                           </button>
                                         )}
-                                        {[25, 50, 75, 100].map((preset) => {
+                                        {!isFullyLocked && [25, 50, 75, 100].map((preset) => {
                                           const val = Math.min(free, preset)
                                           if (val <= 0) return null
                                           if (preset === 100 && free < 100 && [25, 50, 75].includes(free)) return null
@@ -1926,8 +1930,9 @@ export default function AnalysisTab({
                                           )
                                         })}
                                       </div>
-                                      <div className="flex items-center gap-1.5">
-                                        <span className="text-[11px]" style={{ color: 'var(--muted)' }}>Custom</span>
+                                      {!isFullyLocked && (
+                                        <div className="flex items-center gap-1.5">
+                                          <span className="text-[11px]" style={{ color: 'var(--muted)' }}>Custom</span>
                                         <input
                                           type="number"
                                           min={0}
@@ -1947,6 +1952,7 @@ export default function AnalysisTab({
                                         />
                                         <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>%</span>
                                       </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>
