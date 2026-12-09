@@ -903,6 +903,18 @@ export default function App() {
           </div>
           <button
             type="button"
+            className="gt-icon-btn gt-help-btn"
+            onClick={() => {
+              haptics.tap()
+              setHelpOpen(true)
+            }}
+            aria-label="Help"
+            title="Help"
+          >
+            ?
+          </button>
+          <button
+            type="button"
             className="gt-icon-btn"
             onClick={() => {
               haptics.tap()

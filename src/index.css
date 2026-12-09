@@ -1526,6 +1526,154 @@ nav.bottom-nav,
   background: var(--green-soft);
   color: var(--green);
 }
+.gt-btn.danger {
+  background: var(--red);
+  color: #fff;
+}
+.gt-goal-item {
+  border-top: 1px solid var(--border);
+}
+.gt-goal-item:first-child {
+  border-top: 0;
+}
+.gt-goal-item .gt-row {
+  border-top: 0;
+  padding-bottom: 4px;
+}
+.gt-goal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 2px 0 14px;
+}
+.gt-mini-btn {
+  border: 1px solid var(--border);
+  background: var(--row);
+  border-radius: 999px !important;
+  padding: 8px 18px;
+  font-weight: 700;
+  font-size: 13px;
+  min-height: 38px;
+  color: var(--text);
+}
+.gt-mini-btn.danger {
+  background: var(--red-soft);
+  color: var(--red);
+  border-color: transparent;
+}
+.gt-insight {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  background: var(--primary-soft);
+  border-radius: 24px !important;
+  padding: 14px 16px;
+  margin: 2px 0 18px;
+}
+.gt-insight .insight-main {
+  flex: 1;
+  min-width: 0;
+}
+.gt-insight .insight-toggle {
+  display: block;
+  width: 100%;
+  text-align: left;
+  padding: 2px 0;
+  min-height: 36px;
+}
+.gt-insight .insight-toggle b {
+  font-size: 14px;
+  line-height: 1.45;
+  display: block;
+  color: var(--text);
+}
+.gt-insight .gt-pill {
+  margin-top: 2px;
+}
+.gt-insight .gt-icon-btn {
+  background: var(--surface);
+}
+.gt-help-btn {
+  font-size: 17px;
+  font-weight: 800;
+}
+.gt-redeem-avail {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: var(--primary-soft);
+  border-radius: 24px !important;
+  padding: 14px 16px;
+  margin-top: 16px;
+}
+.gt-redeem-avail .main {
+  flex: 1;
+  min-width: 0;
+}
+.gt-redeem-avail .main b {
+  font-size: 14.5px;
+  display: block;
+  line-height: 1.35;
+  color: var(--text);
+}
+.gt-redeem-avail .main span {
+  color: var(--text2);
+  font-size: 12.5px;
+  display: block;
+  margin-top: 2px;
+  line-height: 1.45;
+}
+.gt-redeem-avail .amt {
+  text-align: right;
+  flex: 0 0 auto;
+}
+.gt-redeem-avail .amt b {
+  font-size: 17px;
+  display: block;
+  letter-spacing: -0.01em;
+  color: var(--text);
+}
+.gt-redeem-avail .amt span {
+  color: var(--text2);
+  font-size: 12px;
+  display: block;
+  margin-top: 2px;
+}
+.gt-redeem-input-row {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  margin-top: 16px;
+}
+.gt-redeem-input-row .gt-amount-input {
+  flex: 1;
+  min-width: 0;
+  margin-top: 0;
+}
+.gt-redeem-all {
+  flex: 0 0 auto;
+  border: 1px solid var(--border);
+  background: var(--primary-soft);
+  color: var(--primary);
+  border-radius: 999px !important;
+  padding: 0 18px;
+  font-weight: 800;
+  font-size: 13.5px;
+  white-space: nowrap;
+  min-height: 48px;
+}
+.gt-redeem-equiv {
+  margin: 10px 4px 0;
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 600;
+}
+.gt-redeem-cap {
+  margin: 6px 4px 0;
+  font-size: 13px;
+  color: var(--amber);
+  font-weight: 700;
+}
 .gt-btn.small {
   width: auto;
   padding: 10px 18px;

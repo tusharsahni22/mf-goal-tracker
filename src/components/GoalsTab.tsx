@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats } from '../lib/goals'
 import GoalCharts from './GoalCharts'
@@ -226,6 +227,14 @@ export default function GoalsTab({
   const [draft, setDraft] = useState<Goal | null>(null)
   const [editError, setEditError] = useState('')
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
+  const [extraSipByGoal, setExtraSipByGoal] = useState<Record<string, number>>({})
+  const [toastMsg, setToastMsg] = useState<string | null>(null)
+  const toastTimerRef = useRef<number | null>(null)
+  const showToast = (msg: string) => {
+    setToastMsg(msg)
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current)
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600)
+  }
   const [showMcSettings, setShowMcSettings] = useState(false)
   const [bucketsOpenByGoal, setBucketsOpenByGoal] = useState<Record<string, boolean>>({})
   const [landsOpenByGoal, setLandsOpenByGoal] = useState<Record<string, boolean>>({})
@@ -319,11 +328,14 @@ export default function GoalsTab({
       setEditError('Fill in a name, a target amount above ₹0, and a target date.')
       return
     }
+    const clean = { ...draft, name: draft.name.trim() }
     if (creating) {
       // New goal is only added to the list now that its details are filled in.
-      onUpdateGoals([...goals, draft])
+      onUpdateGoals([...goals, clean])
+      showToast(`Goal created: ${clean.name}`)
     } else {
-      onUpdateGoals(goals.map((g) => (g.id === draft.id ? draft : g)))
+      onUpdateGoals(goals.map((g) => (g.id === clean.id ? clean : g)))
+      showToast(`Goal updated: ${clean.name}`)
     }
     setEditingId(null)
     setCreating(false)
@@ -333,13 +345,14 @@ export default function GoalsTab({
   const addGoal = () => {
     // Ask for the details FIRST — no blank goal is added to the list until
     // the user fills the form and saves. Cancelling creates nothing.
-    // New goals default to NOT safe (safe is left unset).
+    // New goals default to NOT safe (safe is false).
     setDraft({
       id: uid('goal'),
       name: '',
       targetAmount: 0,
       targetDate: '',
       monthlySip: 0,
+      safe: false,
       note: '',
     })
     setEditingId(null)
@@ -347,8 +360,11 @@ export default function GoalsTab({
     setEditError('')
   }
   const deleteGoal = (id: string) => {
-    onUpdateGoals(goals.filter((g) => g.id !== id))
+    const g = goals.find((x) => x.id === id)
+    onUpdateGoals(goals.filter((x) => x.id !== id))
     setConfirmDeleteId(null)
+    if (expandedGoalId === id) setExpandedGoalId(null)
+    if (g) showToast(`${g.name} deleted`)
   }
 
   // Shared Monte Carlo editor UI — shown once, inside the expanded goal's
@@ -657,6 +673,55 @@ export default function GoalsTab({
           </div>
         </div>
 
+        {/* Extra SIP slider (prototype extraSipHtml) */}
+        <div>
+          <div className="gt-sec-head">
+            <h3>Extra SIP</h3>
+          </div>
+          {s.gap <= 0 ? (
+            <div className="gt-banner green" style={{ marginTop: 8 }}>
+              <b>Goal already reached — no extra SIP needed.</b>
+            </div>
+          ) : (() => {
+            const extra = extraSipByGoal[g.id] ?? 0
+            const growthRate = g.safe ? 0.06 : 0.12
+            const baseMonths = monthsToReach(s.current, g.targetAmount, sip, growthRate)
+            const withExtraMonths = monthsToReach(s.current, g.targetAmount, sip + extra, growthRate)
+            const soonerMonths = Number.isFinite(baseMonths) && Number.isFinite(withExtraMonths)
+              ? Math.max(0, Math.round(baseMonths - withExtraMonths))
+              : null
+            const soonerText = extra === 0
+              ? 'Slide to see how much sooner this goal finishes.'
+              : !Number.isFinite(baseMonths)
+                ? Number.isFinite(withExtraMonths)
+                  ? `This extra SIP gets the goal started — it finishes in about ${Math.round(withExtraMonths)} months.`
+                  : 'Keep sliding to reach your target.'
+                : soonerMonths === 0
+                  ? 'Finishes less than a month sooner at this extra SIP.'
+                  : `This goal finishes ${soonerMonths} month${soonerMonths === 1 ? '' : 's'} sooner.`
+            return (
+              <div className="gt-mc-card">
+                <b style={{ fontSize: 17, color: 'var(--text)' }}>Extra SIP: {inr(extra)}/month</b>
+                <input
+                  type="range"
+                  min={0}
+                  max={10000}
+                  step={500}
+                  value={extra}
+                  onChange={(e) =>
+                    setExtraSipByGoal((prev) => ({ ...prev, [g.id]: Number(e.target.value) }))
+                  }
+                  aria-label="Extra SIP per month"
+                />
+                <p className="gt-sub" style={{ margin: '4px 0 0' }}>{soonerText}</p>
+                <p className="gt-sub" style={{ margin: '6px 0 0' }}>
+                  On top of the current {sip > 0 ? `${inr(sip)}/month SIP` : '₹0 SIP'} · assumes {g.safe ? '6' : '12'}%/yr growth.
+                </p>
+              </div>
+            )
+          })()}
+        </div>
+
         {/* Linked funds / buckets */}
         <div>
           <div className="gt-sec-head">
@@ -721,7 +786,7 @@ export default function GoalsTab({
         <div className="text-center">
           <button
             type="button"
-            onClick={() => deleteGoal(g.id)}
+            onClick={() => setConfirmDeleteId(g.id)}
             className="text-xs font-semibold"
             style={{ color: 'var(--red)', minHeight: 36 }}
           >
@@ -760,7 +825,7 @@ export default function GoalsTab({
     const open = expandedGoalId === g.id
     const iconMeta = goalIconMeta(g.name)
     return (
-      <div key={g.id} className="border-t first:border-t-0" style={{ borderColor: 'var(--border)' }}>
+      <div key={g.id} className="gt-goal-item">
         <button
           type="button"
           onClick={() => toggleGoal(g.id)}
@@ -803,13 +868,189 @@ export default function GoalsTab({
             </svg>
           </span>
         </button>
+        <div className="gt-goal-actions">
+          <button
+            type="button"
+            className="gt-mini-btn"
+            onClick={() => {
+              haptics.tap()
+              startEdit(g)
+            }}
+            aria-label={`Edit ${g.name}`}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className="gt-mini-btn danger"
+            onClick={() => {
+              haptics.tap()
+              setConfirmDeleteId(g.id)
+            }}
+            aria-label={`Delete ${g.name}`}
+          >
+            Delete
+          </button>
+        </div>
       </div>
     )
   }
 
+  const goalFormSheet = draft
+    ? createPortal(
+        <div
+          className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label={creating ? 'Add goal' : 'Edit goal'}
+        >
+          <div
+            className="fixed inset-0"
+            style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+            onClick={() => {
+              haptics.tap()
+              cancelForm()
+            }}
+            aria-hidden
+          />
+          <div
+            className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+            style={{
+              background: 'var(--surface)',
+              borderColor: 'var(--border)',
+              maxHeight: '88dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div
+              className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden"
+              style={{ background: 'var(--border)' }}
+              aria-hidden
+            />
+            <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+              {creating ? 'Add goal' : 'Edit goal'}
+            </h3>
+            <p className="gt-sub mt-1">
+              {creating
+                ? 'Name it, set a target — link funds to it afterwards.'
+                : `Update ${draft.name || 'this goal'} — projections update everywhere.`}
+            </p>
+            <div className="gt-field">
+              <label htmlFor="gfName">Goal name</label>
+              <input
+                id="gfName"
+                placeholder="e.g. Home down payment"
+                value={draft.name}
+                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                autoComplete="off"
+              />
+            </div>
+            <div className="gt-field">
+              <label htmlFor="gfTarget">Target amount (₹)</label>
+              <input
+                id="gfTarget"
+                inputMode="numeric"
+                placeholder="10,00,000"
+                value={draft.targetAmount > 0 ? draft.targetAmount.toLocaleString('en-IN') : ''}
+                onChange={(e) => {
+                  const n = parseInt(e.target.value.replace(/[^0-9]/g, ''), 10) || 0
+                  setDraft({ ...draft, targetAmount: n })
+                }}
+              />
+            </div>
+            <div className="gt-field">
+              <label htmlFor="gfDate">Target date</label>
+              <input
+                id="gfDate"
+                type="date"
+                value={draft.targetDate}
+                onChange={(e) => setDraft({ ...draft, targetDate: e.target.value })}
+              />
+            </div>
+            <div className="gt-field">
+              <label htmlFor="gfSip">Monthly SIP (₹)</label>
+              <input
+                id="gfSip"
+                inputMode="numeric"
+                placeholder="10,000"
+                value={draft.monthlySip && draft.monthlySip > 0 ? draft.monthlySip.toLocaleString('en-IN') : ''}
+                onChange={(e) => {
+                  const n = parseInt(e.target.value.replace(/[^0-9]/g, ''), 10) || 0
+                  setDraft({ ...draft, monthlySip: n })
+                }}
+              />
+            </div>
+            <div className="gt-rows" style={{ marginTop: 8 }}>
+              <div className="gt-row">
+                <span className="main">
+                  <b>Safe goal</b>
+                  <span>Keep this goal in liquid / safe funds</span>
+                </span>
+                <button
+                  type="button"
+                  id="gfSafe"
+                  className={`gt-toggle ${draft.safe ? 'on' : ''}`}
+                  aria-label="Safe goal"
+                  aria-pressed={Boolean(draft.safe)}
+                  onClick={() => {
+                    haptics.tap()
+                    setDraft({ ...draft, safe: !draft.safe })
+                  }}
+                />
+              </div>
+            </div>
+            {editError && (
+              <p className="mt-3 text-xs font-semibold" style={{ color: 'var(--red)' }}>
+                {editError}
+              </p>
+            )}
+            <button type="button" className="gt-btn" onClick={saveEdit}>
+              {creating ? 'Create goal' : 'Save changes'}
+            </button>
+            <button type="button" className="gt-btn ghost" onClick={cancelForm}>
+              Cancel
+            </button>
+          </div>
+        </div>,
+        document.body,
+      )
+    : null
+
+  const deleteConfirmSheet = confirmDeleteId ? (
+    <ConfirmSheet
+      open
+      title="Delete this goal?"
+      body={`${goals.find((g) => g.id === confirmDeleteId)?.name ?? 'This goal'} will be removed from your goals. Your holdings stay untouched.`}
+      confirmLabel="Delete"
+      danger
+      onConfirm={() => deleteGoal(confirmDeleteId)}
+      onCancel={() => setConfirmDeleteId(null)}
+    />
+  ) : null
+
+  const toastPortal = toastMsg
+    ? createPortal(
+        <div
+          className="fixed bottom-24 left-1/2 z-[120] -translate-x-1/2 rounded-full px-5 py-3 text-sm font-bold shadow-lg"
+          style={{ background: 'var(--text)', color: 'var(--bg)' }}
+          role="status"
+        >
+          {toastMsg}
+        </div>,
+        document.body,
+      )
+    : null
+
   const activeDetailStat = expandedGoalId ? stats.find((s) => s.goal.id === expandedGoalId) ?? null : null
   if (activeDetailStat && !creating) {
-    return renderGoalDetail(activeDetailStat)
+    return (
+      <>
+        {renderGoalDetail(activeDetailStat)}
+        {goalFormSheet}
+        {deleteConfirmSheet}
+        {toastPortal}
+      </>
+    )
   }
 
   if (goals.length === 0) {
@@ -962,10 +1203,7 @@ export default function GoalsTab({
         }}
         className="gt-btn"
       >
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M12 5v14M5 12h14" />
-        </svg>
-        Add a goal
+        + Add goal
       </button>
       {onManageBuckets && (
         <button type="button" onClick={() => onManageBuckets()} className="gt-btn ghost" style={{ marginTop: 10 }}>
@@ -980,33 +1218,6 @@ export default function GoalsTab({
         on that path.
       </Explain>
 
-      {/* Add-goal form — always visible below the list; nothing is created
-          until Save is tapped. */}
-      <div ref={formRef} className="scroll-mt-20 rounded-3xl border p-5 shadow-sm" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}>
-        <b className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-          {editingId ? 'Edit goal' : 'Add a goal'}
-        </b>
-        <p className="mt-1 text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-          The form comes first — nothing is created until you tap Save. No blank goals.
-        </p>
-        <div className="mt-4">
-          {draft ? (
-            <GoalForm
-              draft={draft}
-              setDraft={setDraft}
-              error={editError}
-              onSave={saveEdit}
-              onCancel={cancelForm}
-              saveLabel={creating ? 'Save goal' : 'Save'}
-            />
-          ) : (
-            <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-              Tap “+ Add goal” above to fill in the details.
-            </p>
-          )}
-        </div>
-      </div>
-
       <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
         * SIP needed assumes a 10% p.a. return and equal monthly SIPs — illustrative only, not a guarantee.
         Projections use 8% / 11% / 14% p.a. on the current value plus the planned SIP; they are not
@@ -1017,17 +1228,9 @@ export default function GoalsTab({
           : ' — it shows “—” until a Detailed CAS is uploaded.'}
       </p>
 
-      {confirmDeleteId && (
-        <ConfirmSheet
-          open
-          title="Delete this goal?"
-          body="Buckets feeding this goal will lose their goal link (their funds stay in the buckets, unassigned). Holdings linked to it will become unallocated."
-          confirmLabel="Delete goal"
-          danger
-          onConfirm={() => deleteGoal(confirmDeleteId)}
-          onCancel={() => setConfirmDeleteId(null)}
-        />
-      )}
+      {goalFormSheet}
+      {deleteConfirmSheet}
+      {toastPortal}
     </div>
   )
 }

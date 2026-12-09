@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { haptics } from '../lib/haptics'
 import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
 import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats, type GoalStatusTone } from '../lib/goals'
@@ -594,9 +595,36 @@ export default function Dashboard({
     return items.sort((a, b) => b.date.localeCompare(a.date))
   }, [lastNavRefresh, dayChange, st.days, threshold, valueSeries, allTimeHigh, current, holdings, goalEvents])
   const [feedExpanded, setFeedExpanded] = useState(false)
+  const [insightOpen, setInsightOpen] = useState(false)
+  const [insightIdx, setInsightIdx] = useState(0)
   const visibleFeed = feedExpanded ? feedItems : feedItems.slice(0, 3)
 
   const insight = todayInsight(holdings, goals, allocations)
+  const insightItems = useMemo(() => {
+    const list: { text: string; explain: string; cta?: string; onCta?: () => void }[] = []
+    const nearestDue = [...stats]
+      .filter((s) => s.progressPct < 100 && s.monthsLeft > 0)
+      .sort((a, b) => a.monthsLeft - b.monthsLeft)[0]
+    if (nearestDue) {
+      const dueMon = new Date(nearestDue.goal.targetDate + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long' })
+      list.push({
+        text: `${nearestDue.goal.name} is due in ${dueMon} — ${inr(nearestDue.gap)} still to find`,
+        explain: `${inr(nearestDue.current)} is ready of the ${inr(nearestDue.goal.targetAmount)} target (${pct(nearestDue.progressPct, 0)} funded).`,
+        cta: 'Open goal',
+        onCta: () => onSelectGoal(nearestDue.goal.id),
+      })
+    }
+    if (insight) {
+      list.push({
+        text: insight,
+        explain: 'Calculated live from your holdings, transactions, and latest NAVs on this device.',
+        cta: 'Open today’s break-up',
+        onCta: onOpenDaySheet,
+      })
+    }
+    return list
+  }, [stats, insight, onSelectGoal, onOpenDaySheet])
+  const activeInsight = insightItems.length > 0 ? insightItems[insightIdx % insightItems.length] : null
   const miles = milestones(holdings, goals, allocations, current, allTimeHigh)
 
   const chipLabel = selectedStat ? selectedStat.goal.name : 'All goals'
@@ -1593,6 +1621,62 @@ export default function Dashboard({
         </div>
       ) : (
         <>
+          {/* Prototype: Today-insight card */}
+          {activeInsight && (
+            <div className="gt-insight">
+              <span className="gt-pill gold">Today</span>
+              <div className="insight-main">
+                <button
+                  type="button"
+                  className="insight-toggle"
+                  aria-expanded={insightOpen}
+                  aria-label="Today insight — tap for explanation"
+                  onClick={() => {
+                    haptics.tap()
+                    setInsightOpen((v) => !v)
+                  }}
+                >
+                  <b>{activeInsight.text}</b>
+                </button>
+                {insightOpen && (
+                  <>
+                    <p className="gt-sub" style={{ margin: '6px 0 0' }}>
+                      {activeInsight.explain}
+                    </p>
+                    {activeInsight.cta && activeInsight.onCta && (
+                      <button
+                        type="button"
+                        className="gt-btn small"
+                        style={{ marginTop: 12 }}
+                        onClick={() => {
+                          haptics.tap()
+                          activeInsight.onCta?.()
+                        }}
+                      >
+                        {activeInsight.cta}
+                      </button>
+                    )}
+                  </>
+                )}
+              </div>
+              {insightItems.length > 1 && (
+                <button
+                  type="button"
+                  className="gt-icon-btn"
+                  aria-label="Next insight"
+                  onClick={() => {
+                    haptics.tap()
+                    setInsightIdx((i) => (i + 1) % insightItems.length)
+                  }}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
+                  </svg>
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Prototype Hero (tapping opens Today's change) */}
           <div>
             <button

@@ -223,6 +223,8 @@ export default function AnalysisTab({
   const [vvRect, setVvRect] = useState<{ top: number; height: number } | null>(null)
   const [showAllMoves, setShowAllMoves] = useState(false)
   const [showSplit, setShowSplit] = useState(false)
+  const [redeemSheetOpen, setRedeemSheetOpen] = useState(false)
+  const [redeemCapped, setRedeemCapped] = useState(false)
 
   useEffect(() => {
     if (!bucketDraft) return
@@ -926,7 +928,11 @@ export default function AnalysisTab({
         <button
           type="button"
           className="gt-btn"
-          onClick={() => setOpenGroup('actions')}
+          onClick={() => {
+            haptics.tap()
+            setRedeemMode('amount')
+            setRedeemSheetOpen(true)
+          }}
         >
           Redeem preview calculator
         </button>
@@ -2894,6 +2900,307 @@ export default function AnalysisTab({
             </div>
           </div>,
           document.body,
+        )
+      })()}
+
+      {/* Prototype: Redeem preview + Tax-saver split bottom sheet */}
+      {redeemSheetOpen && redeemHolding && (() => {
+        const navPrice = priceOf(redeemHolding)
+        const availUnits = redeemHolding.units != null && redeemHolding.units > 0
+          ? redeemHolding.units
+          : navPrice > 0
+            ? redeemHolding.currentValue / navPrice
+            : 0
+        const maxVal = redeemHolding.currentValue
+        const fmtU = (u: number) => u.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
+        const parsedNum = parseFloat(redeemInput) || 0
+        const equivText = navPrice > 0
+          ? redeemMode === 'units'
+            ? `≈ ${inr(Math.min(parsedNum * navPrice, maxVal))} at NAV ₹${navPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            : `≈ ${fmtU(Math.min(parsedNum, maxVal) / navPrice)} units at NAV ₹${navPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+          : ''
+
+        return createPortal(
+        <div
+          className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Redeem preview"
+        >
+          <div
+            className="fixed inset-0"
+            style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+            onClick={() => {
+              haptics.tap()
+              setRedeemSheetOpen(false)
+            }}
+            aria-hidden
+          />
+          <div
+            className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+            style={{
+              background: 'var(--surface)',
+              borderColor: 'var(--border)',
+              maxHeight: '88dvh',
+              overflowY: 'auto',
+            }}
+          >
+            <div
+              className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden"
+              style={{ background: 'var(--border)' }}
+              aria-hidden
+            />
+            <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+              Redeem preview
+            </h3>
+            <p className="gt-sub mt-1">
+              Oldest units are sold first (FIFO). Pick a fund, then an amount or units, to see the tax before you redeem.
+            </p>
+            <div className="gt-field">
+              <label htmlFor="redeemFundSel">Fund</label>
+              <select
+                id="redeemFundSel"
+                value={redeemHolding.id}
+                onChange={(e) => {
+                  const next = holdings.find((h) => h.id === e.target.value)
+                  setRedeemId(e.target.value)
+                  setRedeemMode('amount')
+                  setRedeemCapped(false)
+                  if (next && (parseFloat(redeemInput) || 0) > next.currentValue) {
+                    setRedeemInput(String(Math.round(next.currentValue)))
+                    setRedeemCapped(true)
+                  }
+                }}
+              >
+                {holdings.filter((h) => (h.transactions ?? []).length > 0).map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name}{h.folio ? ` · ${h.folio}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="gt-redeem-avail">
+              <span className="main">
+                <b>Available to redeem</b>
+                <span>{redeemHolding.name}{redeemHolding.folio ? ` ${redeemHolding.folio}` : ''}</span>
+              </span>
+              <span className="amt">
+                <b>{inr(maxVal)}</b>
+                <span>
+                  {availUnits > 0
+                    ? `${fmtU(availUnits)} units${navPrice > 0 ? ` · NAV ₹${navPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}` : ''}`
+                    : 'Units not available'}
+                </span>
+              </span>
+            </div>
+            <div className="gt-seg" role="group" aria-label="Redeem by amount or units">
+              <button
+                type="button"
+                className={redeemMode === 'amount' ? 'on' : ''}
+                aria-pressed={redeemMode === 'amount'}
+                onClick={() => {
+                  haptics.tap()
+                  if (redeemMode === 'units' && navPrice > 0) {
+                    const amt = Math.min((parseFloat(redeemInput) || 0) * navPrice, maxVal)
+                    setRedeemInput(String(Math.round(amt)))
+                  }
+                  setRedeemMode('amount')
+                  setRedeemCapped(false)
+                }}
+              >
+                Amount ₹
+              </button>
+              <button
+                type="button"
+                className={redeemMode === 'units' ? 'on' : ''}
+                aria-pressed={redeemMode === 'units'}
+                onClick={() => {
+                  haptics.tap()
+                  if (availUnits <= 0 || navPrice <= 0) return
+                  if (redeemMode === 'amount') {
+                    const u = Math.min((parseFloat(redeemInput) || 0) / navPrice, availUnits)
+                    setRedeemInput(u.toFixed(3))
+                  }
+                  setRedeemMode('units')
+                  setRedeemCapped(false)
+                }}
+              >
+                Units
+              </button>
+            </div>
+            <div className="gt-redeem-input-row">
+              <div className="gt-amount-input">
+                <span>{redeemMode === 'units' ? '' : '₹'}</span>
+                <input
+                  id="redeemAmt"
+                  inputMode={redeemMode === 'units' ? 'decimal' : 'numeric'}
+                  value={redeemInput}
+                  onChange={(e) => {
+                    const clean = e.target.value.replace(/[^0-9.]/g, '')
+                    const n = parseFloat(clean) || 0
+                    if (redeemMode === 'units' && availUnits > 0) {
+                      if (n > availUnits) {
+                        setRedeemInput(availUnits.toFixed(3))
+                        setRedeemCapped(true)
+                      } else {
+                        setRedeemInput(clean)
+                        setRedeemCapped(false)
+                      }
+                    } else if (n > maxVal) {
+                      setRedeemInput(String(Math.round(maxVal)))
+                      setRedeemCapped(true)
+                    } else {
+                      setRedeemInput(clean)
+                      setRedeemCapped(false)
+                    }
+                  }}
+                  aria-label={redeemMode === 'units' ? 'Redeem units' : 'Redeem amount'}
+                />
+              </div>
+              <button
+                type="button"
+                className="gt-redeem-all"
+                onClick={() => {
+                  haptics.tap()
+                  setRedeemCapped(false)
+                  setRedeemInput(
+                    redeemMode === 'units' && availUnits > 0
+                      ? availUnits.toFixed(3)
+                      : String(Math.round(maxVal)),
+                  )
+                }}
+              >
+                Redeem all
+              </button>
+            </div>
+            {equivText && <p className="gt-redeem-equiv">{equivText}</p>}
+            {redeemCapped && <p className="gt-redeem-cap">Capped at your available balance</p>}
+            {preview ? (
+              <div className="gt-rows" style={{ marginTop: 14 }}>
+                <div className="gt-row">
+                  <span className="main">
+                    <b>You redeem</b>
+                    <span>{redeemHolding.name}{redeemHolding.folio ? ` · ${redeemHolding.folio}` : ''}</span>
+                  </span>
+                  <span className="amt"><b>{inr(preview.value)}</b></span>
+                </div>
+                <div className="gt-row">
+                  <span className="main">
+                    <b>Gain booked (FIFO)</b>
+                    <span>
+                      {preview.type === 'debt'
+                        ? `Debt — taxed at ${Math.round(slabRate * 100)}% slab`
+                        : `Equity / Gold LTCG — ${inr(exemptionRemaining)} exemption left`}
+                    </span>
+                  </span>
+                  <span className="amt"><b>{inr(preview.totalGain)}</b></span>
+                </div>
+                <div className="gt-row">
+                  <span className="main"><b>Estimated tax</b></span>
+                  <span className="amt"><b>{inr(preview.totalTax)}</b></span>
+                </div>
+                <div className="gt-row">
+                  <span className="main">
+                    <b>Net in bank</b>
+                    <span>Settles in 1–3 working days</span>
+                  </span>
+                  <span className="amt"><b>{inr(preview.net)}</b></span>
+                </div>
+                {splitPlan && (
+                  <>
+                    <button
+                      type="button"
+                      className="gt-row"
+                      aria-expanded={showSplit}
+                      onClick={() => {
+                        haptics.tap()
+                        setShowSplit((v) => !v)
+                      }}
+                    >
+                      <span className="main">
+                        <b>Tax-saver split</b>
+                        <span>Split across {splitPlan.currentFyLabel} vs {splitPlan.nextFyLabel}</span>
+                      </span>
+                      <span className="amt">
+                        <b>Saves {inr(splitPlan.totalSaved)}</b>
+                        <span>Tap to {showSplit ? 'hide' : 'see split'}</span>
+                      </span>
+                      <span className="chev" aria-hidden>
+                        <svg
+                          width="18"
+                          height="18"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.9"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          style={{ transform: showSplit ? 'rotate(90deg)' : 'none', transition: 'transform .2s' }}
+                        >
+                          <path d="m9 5 7 7-7 7" />
+                        </svg>
+                      </span>
+                    </button>
+                    {showSplit && (
+                      <>
+                        <div className="gt-row">
+                          <span className="main">
+                            <b>This FY · {splitPlan.currentFyLabel}</b>
+                            <span>Redeem before 31 March</span>
+                          </span>
+                          <span className="amt">
+                            <b>{inr(splitPlan.thisFyAmount)}</b>
+                            <span>{splitPlan.thisFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</span>
+                          </span>
+                        </div>
+                        <div className="gt-row">
+                          <span className="main">
+                            <b>Next FY · {splitPlan.nextFyLabel}</b>
+                            <span>Redeem from 1 April</span>
+                          </span>
+                          <span className="amt">
+                            <b>{inr(splitPlan.nextFyAmount)}</b>
+                            <span>{splitPlan.nextFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</span>
+                          </span>
+                        </div>
+                        <div className="gt-row">
+                          <span className="main">
+                            <b>Amount saved by splitting</b>
+                            <span>{splitPlan.reason}</span>
+                          </span>
+                          <span className="amt"><b>{inr(splitPlan.totalSaved)}</b></span>
+                        </div>
+                      </>
+                    )}
+                  </>
+                )}
+              </div>
+            ) : (
+              <p className="gt-sub mt-4">Enter a redemption amount above ₹0 to preview FIFO gains and tax.</p>
+            )}
+            <button
+              type="button"
+              className="gt-btn"
+              onClick={() => {
+                haptics.tap()
+                setRedeemSheetOpen(false)
+              }}
+            >
+              Looks good
+            </button>
+            <button
+              type="button"
+              className="gt-btn ghost"
+              onClick={() => {
+                haptics.tap()
+                setRedeemSheetOpen(false)
+              }}
+            >
+              Close
+            </button>
+          </div>
+        </div>,
+        document.body,
         )
       })()}
     </div>
