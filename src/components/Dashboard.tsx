@@ -233,7 +233,7 @@ function GoalRing({ name, progressPct, color }: { name: string; progressPct: num
   const C = 2 * Math.PI * 15.5
   const p = Math.min(100, Math.max(0, progressPct))
   return (
-    <span className="w-[68px] text-center text-xs">
+    <span className="w-[88px] text-center text-xs sm:w-[96px]">
       <svg width="52" height="52" viewBox="0 0 36 36" className="mx-auto">
         <circle cx="18" cy="18" r="15.5" fill="none" stroke="var(--input-bg)" strokeWidth="4" />
         <circle
@@ -252,7 +252,7 @@ function GoalRing({ name, progressPct, color }: { name: string; progressPct: num
           {pct(p, 0)}
         </text>
       </svg>
-      <span className="mt-1 block truncate" style={{ color: 'var(--text-secondary)' }}>{name}</span>
+      <span className="mt-1 block line-clamp-2 break-words leading-tight" style={{ color: 'var(--text-secondary)' }}>{name}</span>
     </span>
   )
 }

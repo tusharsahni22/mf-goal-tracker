@@ -123,9 +123,15 @@
 html {
   -webkit-text-size-adjust: 100%;
   touch-action: manipulation;
+  overscroll-behavior-y: contain;
   /* Sticky-header clearance: anchored/scrolled-to content never slides under
      the sticky glass header (audit issue). */
   scroll-padding-top: 76px;
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
 }
 
 body {

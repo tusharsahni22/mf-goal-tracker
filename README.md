@@ -24,7 +24,7 @@ Your portfolio works completely offline in `localStorage` out of the box, with o
 - **SIPs & Activity Feed (`ActivityFeed.tsx`)**:
   - Upcoming/active monthly SIPs per fund and folio, plus recent buy/redeem/goal activity.
 - **Header & Navigation**:
-  - Solid header with sync status, 1-day portfolio change pill (opens fund-by-fund NAV sheet), manual **Refresh NAV** trigger, Light/Dark theme toggle, and Household member switcher.
+  - Solid header with sync status, 1-day portfolio change pill (opens fund-by-fund NAV sheet), manual **Refresh NAV** trigger, and Light/Dark theme toggle.
   - Mobile bottom dock (`Home`, `Goals`, `Funds`, `Analysis`, `More`) and Desktop top bar.
 
 ### 2. Goals (`src/components/GoalsTab.tsx`, `src/components/GoalCharts.tsx`)
@@ -36,7 +36,7 @@ Your portfolio works completely offline in `localStorage` out of the box, with o
 - **Accordion Sections (collapsed by default except Buckets)**:
   - **Buckets feeding this goal**: Lists linked buckets with invested/current value, % of target, and constituent funds; tapping a bucket jumps directly to that bucket in **Analysis → Tax & Buckets**.
   - **Where it lands**: Conservative / Expected / Optimistic (`8% / 11% / 14%`) landing values and **Monte Carlo** P10 / P50 / P90 outcomes + success probability.
-  - **Projection Chart**: Growth lines (`8% / 11% / 14%`) plotted to the goal's real target horizon.
+  - **Projection Chart**: Growth lines (`8% / 11% / 14%`) against your target amount.
   - **Glide Path**: De-risking Equity vs Liquid/Safe target curve matching the remaining time horizon.
   - **What extra SIP does**: Interactive slider showing how additional monthly SIP pulls the projected finish date forward.
 
@@ -89,7 +89,6 @@ Organized into three collapsible sections:
 - **JSON Backup**: Export full portfolio state to JSON and restore with a pre-restore summary confirmation.
 - **Reset & Demo Data**: Reset to a clean empty state or load opt-in sample data for exploration.
 - **Cloud Sync (Optional)**: Firebase Authentication + Netlify Functions (`netlify/functions/`) backed by MongoDB for syncing state across devices.
-- **Household Support (`src/lib/household.ts`)**: Manage multiple family member profiles/views.
 - **Preferences**: Light/Dark theme toggle and haptic feedback toggle (`navigator.vibrate`).
 
 ---

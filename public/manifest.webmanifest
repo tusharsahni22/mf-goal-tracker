@@ -1,0 +1,59 @@
+{
+  "name": "Goal Tracker — Mutual Funds",
+  "short_name": "Goal Tracker",
+  "description": "Personal mutual-fund goal tracker with CAS import, buckets, Monte Carlo projections, and daily NAV refresh.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "display_override": ["window-controls-overlay", "standalone"],
+  "orientation": "any",
+  "background_color": "#0B1526",
+  "theme_color": "#0B1526",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Goals",
+      "short_name": "Goals",
+      "url": "/?tab=goals",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Funds",
+      "short_name": "Funds",
+      "url": "/?tab=holdings",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Import CAS",
+      "short_name": "Import CAS",
+      "url": "/?tab=cas",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Analysis",
+      "short_name": "Analysis",
+      "url": "/?tab=analysis",
+      "icons": [{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ]
+}

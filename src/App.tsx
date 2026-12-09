@@ -82,7 +82,16 @@ function loadTheme(): Theme {
 
 export default function App() {
   const [state, setState] = useState<AppState>(() => loadState())
-  const [tab, setTab] = useState<Tab>('dashboard')
+  const [tab, setTab] = useState<Tab>(() => {
+    try {
+      const q = new URLSearchParams(window.location.search).get('tab') as Tab | null
+      if (q && TABS.some((t) => t.id === q)) return q
+    } catch {
+      // ignore
+    }
+    return 'dashboard'
+  })
+  const [installPrompt, setInstallPrompt] = useState<(Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }) | null>(null)
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreClosing, setMoreClosing] = useState(false)
@@ -200,7 +209,9 @@ export default function App() {
   })
   const [inflationPct, setInflationPct] = useState<number>(() => {
     try {
-      const v = Number(localStorage.getItem('mf-goal-tracker-inflation-pct'))
+      const raw = localStorage.getItem('mf-goal-tracker-inflation-pct')
+      if (raw == null || raw.trim() === '') return 6
+      const v = Number(raw)
       return Number.isFinite(v) && v >= 0 && v <= 15 ? v : 6
     } catch {
       return 6
@@ -303,7 +314,23 @@ export default function App() {
   }, [])
 
   useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault()
+      setInstallPrompt(e as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> })
+    }
+    const onAppInstalled = () => setInstallPrompt(null)
+    window.addEventListener('beforeinstallprompt', onBeforeInstall)
+    window.addEventListener('appinstalled', onAppInstalled)
+    return () => {
+      window.removeEventListener('beforeinstallprompt', onBeforeInstall)
+      window.removeEventListener('appinstalled', onAppInstalled)
+    }
+  }, [])
+
+  useEffect(() => {
     document.documentElement.dataset.theme = theme
+    const metaTheme = document.querySelector('meta[name="theme-color"]')
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#fbf5f4' : '#0B1526')
     try {
       localStorage.setItem('mf-goal-tracker-theme', theme)
     } catch {
@@ -721,11 +748,43 @@ export default function App() {
     window.setTimeout(() => goTab(t), 180)
   }
 
-  const moreIcon = (t: Tab): string =>
-    t === 'cas' ? '↑' : t === 'holdings' ? '▤' : t === 'expenses' ? '₹' : t === 'retirement' ? '◐' : '⤓'
-
-  const navIcon = (t: Tab): string =>
-    t === 'dashboard' ? '⌂' : t === 'goals' ? '◎' : t === 'holdings' ? '▤' : t === 'cas' ? '+' : t === 'analysis' ? '▦' : t === 'expenses' ? '₹' : '⋯'
+  const moreIconSvg = (t: Tab) => {
+    const props = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
+    if (t === 'cas') {
+      return (
+        <svg {...props}>
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+      )
+    }
+    if (t === 'expenses') {
+      return (
+        <svg {...props}>
+          <path d="M6 4h11" />
+          <path d="M6 9h11" />
+          <path d="M6 14l7 6" />
+          <path d="M6 14h4a4 4 0 0 0 0-8" />
+        </svg>
+      )
+    }
+    if (t === 'retirement') {
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="4" />
+          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
+        </svg>
+      )
+    }
+    return (
+      <svg {...props}>
+        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
+        <polyline points="17 21 17 13 7 13 7 21" />
+        <polyline points="7 3 7 8 15 8" />
+      </svg>
+    )
+  }
 
   /** Inline SVG dock icons (21px via CSS) — the draft's dock uses drawn
    *  icons, not text glyphs. Kept separate from navIcon() so the desktop
@@ -785,9 +844,11 @@ export default function App() {
       <header className="header-solid sticky top-0 z-40 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
         <div className="flex w-full items-center justify-between gap-2">
           <button onClick={() => goTab('dashboard')} className="flex min-w-0 items-center gap-2.5 text-left" aria-label="Goal Tracker — home">
-            <span className="gt-logo-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-sm font-black text-white sm:h-10 sm:w-10 sm:text-lg" style={{ background: 'var(--gradient-brand)', boxShadow: 'var(--shadow-glow)' }}>
-              GT
-            </span>
+            <img
+              src="/logo.png"
+              alt="Goal Tracker"
+              className="gt-logo-mark h-9 w-9 shrink-0 object-contain sm:h-10 sm:w-10"
+            />
             <span className="min-w-0 truncate leading-tight sm:hidden">
               <span className="block truncate text-sm font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
                 {TABS.find((t) => t.id === tab)?.label ?? 'Home'}
@@ -856,7 +917,9 @@ export default function App() {
                   : undefined
               }
             >
-              {headerDayChange?.complete ? (
+              {refreshing ? (
+                <span style={{ color: 'var(--text-secondary)' }}>Updating…</span>
+              ) : headerDayChange?.complete ? (
                 <>
                   <span className="sm:hidden">
                     {headerDayChange.totalChange > 0 ? '▲' : headerDayChange.totalChange < 0 ? '▼' : '—'}{' '}
@@ -891,13 +954,36 @@ export default function App() {
                 handleRefreshNav()
               }}
               disabled={refreshing}
-              className="flex h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-sm font-bold sm:h-10 sm:w-10"
+              className="flex h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold sm:h-10 sm:w-auto sm:gap-1.5 sm:px-3"
               style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)' }}
-              aria-label={refreshing ? 'Refreshing NAV' : 'Refresh NAV'}
-              title={refreshing ? 'Refreshing NAV…' : 'Refresh NAV'}
+              aria-label={refreshing ? 'Updating NAV' : 'Refresh NAV'}
+              title={refreshing ? 'Updating NAV…' : 'Refresh NAV'}
             >
               <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
+              <span className="hidden sm:inline">{refreshing ? 'Updating…' : 'Refresh'}</span>
             </button>
+            {installPrompt && (
+              <button
+                type="button"
+                onClick={async () => {
+                  haptics.tap()
+                  try {
+                    await installPrompt.prompt()
+                    const choice = await installPrompt.userChoice
+                    if (choice.outcome === 'accepted') setInstallPrompt(null)
+                  } catch {
+                    setInstallPrompt(null)
+                  }
+                }}
+                className="flex h-9 min-h-0 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold sm:h-10 sm:px-3"
+                style={{ borderColor: 'var(--primary)', color: 'var(--primary)', background: 'var(--accent-soft)' }}
+                aria-label="Install app"
+                title="Install Goal Tracker app"
+              >
+                <span aria-hidden>⬇</span>
+                <span className="hidden sm:inline">Install</span>
+              </button>
+            )}
             <button
               onClick={() => {
                 haptics.tap()
@@ -1221,7 +1307,7 @@ export default function App() {
                           : { color: 'var(--text)' }
                       }
                     >
-                      <span aria-hidden>{navIcon(t)}</span>
+                      <span aria-hidden>{moreIconSvg(t)}</span>
                       {meta.label}
                     </button>
                   )
@@ -1480,7 +1566,7 @@ export default function App() {
                   className={`more-item${tab === t ? ' active' : ''}`}
                   aria-current={tab === t ? 'page' : undefined}
                 >
-                  <span className="more-icon" aria-hidden>{moreIcon(t)}</span>
+                  <span className="more-icon" aria-hidden>{moreIconSvg(t)}</span>
                   <span className="more-label">{meta.label}</span>
                 </button>
               )

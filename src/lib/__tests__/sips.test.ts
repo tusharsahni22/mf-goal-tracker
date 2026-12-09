@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { analyzeRefreshReminder } from '../sips'
+import { analyzeRefreshReminder, extractSipsFromHoldings } from '../sips'
 import type { Holding } from '../types'
 
 function makeHolding(id: string, dates: string[]): Holding {
@@ -48,5 +48,24 @@ describe('analyzeRefreshReminder', () => {
     expect(res.frequency).toBe('monthly')
     expect(res.navStale).toBe(true)
     expect(res.shouldShow).toBe(true)
+  })
+})
+
+describe('extractSipsFromHoldings', () => {
+  it('does not treat two irregular equal-amount transfers as a monthly SIP', () => {
+    const h: Holding = {
+      id: 'liq',
+      name: 'HDFC Liquid Fund',
+      invested: 99996,
+      currentValue: 100500,
+      units: 20,
+      snapshotDate: '2026-12-01',
+      source: 'cas',
+      transactions: [
+        { date: '2026-11-10', amount: 49998, description: 'Purchase' },
+        { date: '2026-11-13', amount: 49998, description: 'Purchase' },
+      ],
+    }
+    expect(extractSipsFromHoldings([h], new Date('2026-12-09T12:00:00'))).toEqual([])
   })
 })

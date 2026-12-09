@@ -237,11 +237,13 @@ export function runGoalMonteCarlo({
   const plainWords =
     probabilityPct >= 99.5
       ? `10 in 10 chance of reaching ${inrShort(target)}`
-      : probabilityPct < 1
-        ? `Less than 1 in 100 chance of reaching ${inrShort(target)}`
-        : probabilityPct < 5
-          ? `Less than 1 in 20 chance of reaching ${inrShort(target)}`
-          : `${inTen} in 10 chance of reaching ${inrShort(target)}`
+      : probabilityPct <= 0
+        ? `0% chance of reaching ${inrShort(target)} at this SIP`
+        : probabilityPct < 1
+          ? `Less than 1 in 100 chance of reaching ${inrShort(target)}`
+          : probabilityPct < 5
+            ? `Less than 1 in 20 chance of reaching ${inrShort(target)}`
+            : `${inTen} in 10 chance of reaching ${inrShort(target)}`
 
   return {
     paths,

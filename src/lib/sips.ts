@@ -33,16 +33,34 @@ export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date
       continue
     }
 
-    // Fallback: two+ purchases of the exact same amount in the last 120 days
-    const counts = new Map<number, { count: number; lastDate: string }>()
+    // Fallback: repeated equal-amount purchases that follow a regular SIP-like cadence
+    // (either 3+ purchases with median gap 5-35 days, or 2 purchases ~1 month apart [25-35 days]).
+    // This avoids mistaking two irregular lump-sum transfers (e.g. ₹49,998) for a monthly SIP.
+    const byAmt = new Map<number, string[]>()
     for (const t of txns) {
       const amt = Math.round(t.amount)
-      const cur = counts.get(amt)
-      counts.set(amt, { count: (cur?.count ?? 0) + 1, lastDate: t.date })
+      if (amt <= 0) continue
+      const dates = byAmt.get(amt) ?? []
+      dates.push(t.date)
+      byAmt.set(amt, dates)
     }
-    for (const [amt, info] of counts.entries()) {
-      if (info.count >= 2 && amt > 0) {
-        const day = parseInt(info.lastDate.slice(8, 10), 10) || 1
+    for (const [amt, rawDates] of byAmt.entries()) {
+      const uniqueDates = Array.from(new Set(rawDates)).sort()
+      if (uniqueDates.length < 2) continue
+      const gaps: number[] = []
+      for (let i = 1; i < uniqueDates.length; i++) {
+        gaps.push(daysBetweenIso(uniqueDates[i - 1], uniqueDates[i]))
+      }
+      gaps.sort((a, b) => a - b)
+      const mid = Math.floor(gaps.length / 2)
+      const medianGap = gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2
+      const looksLikeSip =
+        uniqueDates.length >= 3
+          ? medianGap >= 5 && medianGap <= 35
+          : medianGap >= 25 && medianGap <= 35
+      if (looksLikeSip) {
+        const lastDate = uniqueDates[uniqueDates.length - 1]
+        const day = parseInt(lastDate.slice(8, 10), 10) || 1
         out.push({
           id: uid('sip'),
           holdingId: h.id,

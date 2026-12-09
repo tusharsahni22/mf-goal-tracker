@@ -126,12 +126,17 @@ export function rebalanceRecommendation(opts: {
   if (Math.abs(drift) < 5) {
     return { targetEquityPct, currentEquityPct: opts.currentEquityPct, drift, moveAmount: 0, action: 'on-track' }
   }
+  const action: RebalanceAction = drift > 0 ? 'equity-to-safe' : 'safe-to-equity'
+  // Never recommend moving money into equity when a goal is under 12 months away.
+  if (action === 'safe-to-equity' && opts.monthsLeft < 12) {
+    return { targetEquityPct, currentEquityPct: opts.currentEquityPct, drift, moveAmount: 0, action: 'on-track' }
+  }
   return {
     targetEquityPct,
     currentEquityPct: opts.currentEquityPct,
     drift,
     moveAmount,
-    action: drift > 0 ? 'equity-to-safe' : 'safe-to-equity',
+    action,
   }
 }
 

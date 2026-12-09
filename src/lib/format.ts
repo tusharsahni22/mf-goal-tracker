@@ -72,11 +72,9 @@ export function fmtDate(iso: string): string {
 export function monthsUntil(targetDate: string, from = new Date()): number {
   const t = new Date(targetDate + 'T00:00:00')
   if (Number.isNaN(t.getTime())) return 0
-  const months =
-    (t.getFullYear() - from.getFullYear()) * 12 +
-    (t.getMonth() - from.getMonth()) +
-    (t.getDate() >= from.getDate() ? 0 : -1)
-  return Math.max(0, months)
+  const start = new Date(from.getFullYear(), from.getMonth(), from.getDate())
+  const days = (t.getTime() - start.getTime()) / 86_400_000
+  return Math.max(0, Math.round(days / 30.4375))
 }
 
 /**
