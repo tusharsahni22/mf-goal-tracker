@@ -177,11 +177,11 @@ export default function HoldingsTab({
   const toggleZeroValue = onToggleZeroValue ?? (() => setLocalShowZeroValue((v) => !v))
 
   const zeroValueCount = useMemo(
-    () => holdings.filter((h) => !h.valuePending && h.currentValue <= 0).length,
+    () => holdings.filter((h) => !h.valuePending && Math.round(h.currentValue) <= 0).length,
     [holdings],
   )
   const activeHoldings = useMemo(
-    () => (showZeroValue ? holdings : holdings.filter((h) => h.valuePending || h.currentValue > 0)),
+    () => (showZeroValue ? holdings : holdings.filter((h) => h.valuePending || Math.round(h.currentValue) > 0)),
     [holdings, showZeroValue],
   )
 
@@ -415,13 +415,14 @@ export default function HoldingsTab({
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-base font-semibold text-[var(--text)]">Holdings &amp; goal linking</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          {zeroValueCount > 0 && (
+        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+          {holdings.length > 0 && (
             <button
               type="button"
               onClick={toggleZeroValue}
               aria-pressed={showZeroValue}
-              className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-[var(--input-bg)]"
+              disabled={zeroValueCount === 0}
+              className="rounded-lg border px-3 py-2 text-xs font-semibold transition hover:bg-[var(--input-bg)] disabled:opacity-50"
               style={
                 showZeroValue
                   ? { borderColor: 'var(--primary)', background: 'var(--accent-soft)', color: 'var(--primary)' }

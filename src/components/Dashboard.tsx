@@ -303,6 +303,7 @@ function getUserInitials(user: DashboardUser | null | undefined): string {
 export default function Dashboard({
   user,
   holdings,
+  allHoldings,
   goals,
   allocations,
   selectedGoalId,
@@ -326,6 +327,8 @@ export default function Dashboard({
 }: {
   user?: DashboardUser | null
   holdings: Holding[]
+  /** Unfiltered holdings (including ₹0-value exited funds) for historical cashflow charts. */
+  allHoldings?: Holding[]
   goals: Goal[]
   allocations: Allocations
   selectedGoalId: string | null
@@ -422,9 +425,30 @@ export default function Dashboard({
   const [showFlowInvested, setShowFlowInvested] = useState(true)
   const [showFlowWithdrawn, setShowFlowWithdrawn] = useState(true)
   const [showFlowTable, setShowFlowTable] = useState(false)
+  const cashflowHoldings = useMemo(() => {
+    const base = allHoldings ?? holdings
+    if (!selectedStat) return base
+    const gid = selectedStat.goal.id
+    return base
+      .filter((h) => (allocations[h.id]?.[gid] ?? 0) > 0)
+      .map((h) => {
+        const p = (allocations[h.id]?.[gid] ?? 0) / 100
+        return {
+          ...h,
+          units: (h.units ?? 0) * p,
+          invested: h.invested * p,
+          currentValue: h.currentValue * p,
+          transactions: (h.transactions ?? []).map((t) => ({
+            ...t,
+            amount: t.amount * p,
+            units: t.units != null ? t.units * p : undefined,
+          })),
+        }
+      })
+  }, [allHoldings, holdings, allocations, selectedStat])
   const cashflowSeries = useMemo(
-    () => monthlyCashflowSeries(chartHoldings, FLOW_MONTHS[flowRange]),
-    [chartHoldings, flowRange],
+    () => monthlyCashflowSeries(cashflowHoldings, FLOW_MONTHS[flowRange]),
+    [cashflowHoldings, flowRange],
   )
   const cashflowTotals = useMemo(
     () =>
@@ -695,7 +719,8 @@ export default function Dashboard({
     </Card>
   )
 
-  const cashflowCard = !isEmpty && hasTxns && (
+  const hasFlowTxns = cashflowHoldings.some((h) => (h.transactions ?? []).length > 0)
+  const cashflowCard = hasFlowTxns && (
     <Card>
       <CardHead
         title="Investments & withdrawals"

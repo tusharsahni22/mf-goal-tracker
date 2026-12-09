@@ -504,7 +504,7 @@ export default function App() {
 
   const [showZeroValue, setShowZeroValue] = useState(false)
   const visibleHoldings = useMemo(
-    () => (showZeroValue ? state.holdings : state.holdings.filter((h) => h.valuePending || h.currentValue > 0)),
+    () => (showZeroValue ? state.holdings : state.holdings.filter((h) => h.valuePending || Math.round(h.currentValue) > 0)),
     [state.holdings, showZeroValue],
   )
 
@@ -1261,6 +1261,7 @@ export default function App() {
           <Dashboard
             user={user}
             holdings={visibleHoldings}
+            allHoldings={state.holdings}
             goals={state.goals}
             allocations={state.allocations}
             selectedGoalId={selectedGoalId}
