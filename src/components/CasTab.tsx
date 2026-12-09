@@ -5,6 +5,7 @@ import { parseCasPdf } from '../lib/cas'
 import { fmtDate, inr, pct, uid, localDateString} from '../lib/format'
 import { xirr } from '../lib/xirr'
 import { haptics } from '../lib/haptics'
+import CasAutoImportCard from './CasAutoImportCard'
 import {
   deleteCasSnapshot,
   fetchCasHistory,
@@ -55,8 +56,8 @@ export default function CasTab({
     fetchCasHistory()
       .then((res) => {
         if (cancelled) return
-        setSnapshots(res.snapshots)
-        setArchivedAssets(res.archivedAssets)
+        setSnapshots(Array.isArray(res?.snapshots) ? res.snapshots : [])
+        setArchivedAssets(Array.isArray(res?.archivedAssets) ? res.archivedAssets : [])
       })
       .catch((err) => {
         if (cancelled) return
@@ -145,27 +146,21 @@ export default function CasTab({
   }
 
   return (
-    <div className="space-y-6">
-      <div className="card p-5">
-        <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Import a Detailed CAS</h2>
-        <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
+    <div className="space-y-4">
+      <CasAutoImportCard />
+      <div>
+        <div className="gt-sec-head">
+          <h3>Manual upload</h3>
+        </div>
+        <p className="gt-sub">
           Download a <strong>Detailed CAS</strong> from{' '}
           <a href="https://www.mfcentral.com" target="_blank" rel="noreferrer" className="font-medium underline" style={{ color: 'var(--primary)' }}>
             mfcentral.com
           </a>{' '}
-          (PAN + OTP login → Statements → Detailed CAS). The PDF is parsed <strong>entirely in your
-          browser</strong> with the open-source casparser library — nothing is uploaded, and your password
-          is never stored. This gives the tracker real units and every transaction, which is what makes the
-          XIRR live and the NAV refresh able to revalue each holding.
+          (CAMS / KFintech). Parsed <strong>entirely in your browser</strong> — nothing is uploaded, and your password is never stored.
         </p>
-        <ol className="mt-3 list-decimal space-y-1 pl-5 text-sm" style={{ color: 'var(--text-2)' }}>
-          <li>Download the Detailed CAS from MFCentral (CAMS / KFintech).</li>
-          <li>Choose the PDF below. If it asks for a password, enter your PAN — most MFCentral files need none.</li>
-          <li>Review the parsed holdings, then Replace or Merge them into your tracker.</li>
-          <li>Re-import monthly, or whenever a new SIP lands — units only change when money moves.</li>
-        </ol>
 
-        <div className="mt-5 space-y-3">
+        <div>
           <label
             onDragOver={(e) => {
               e.preventDefault()
@@ -177,10 +172,10 @@ export default function CasTab({
               setIsDragOver(false)
               takeFile(e.dataTransfer.files?.[0] ?? null)
             }}
-            className="block cursor-pointer rounded-2xl border-2 border-dashed px-4 py-6 text-center transition"
+            className="gt-dropzone cursor-pointer"
             style={{
-              borderColor: isDragOver ? 'var(--primary)' : 'var(--border-strong)',
-              background: isDragOver ? 'var(--accent-soft)' : 'var(--card)',
+              borderColor: isDragOver ? 'var(--primary)' : 'var(--border)',
+              background: isDragOver ? 'var(--primary-soft)' : 'transparent',
             }}
           >
             <input
@@ -189,59 +184,53 @@ export default function CasTab({
               className="sr-only"
               onChange={(e) => takeFile(e.target.files?.[0] ?? null)}
             />
-            <span className="mt-1 block text-sm font-semibold" style={{ color: 'var(--text)' }}>
-              {isDragOver ? 'Drop the PDF to parse it' : 'Drop your Detailed CAS PDF here'}
+            <span className="ic" aria-hidden style={{ width: 56, height: 56, borderRadius: '50%', background: 'var(--primary-soft)', color: 'var(--primary)', display: 'grid', placeItems: 'center', margin: '0 auto 14px' }}>
+              <svg width="26" height="26" style={{ width: 26, height: 26 }} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 16V4m0 0 4 4m-4-4L8 8M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+              </svg>
             </span>
-            <span className="mt-0.5 block text-xs" style={{ color: 'var(--muted)' }}>
-              or tap to choose a file · PDF only, parsed in your browser
-            </span>
-            {file && (
-              <span className="mt-2 block text-xs font-semibold" style={{ color: 'var(--primary)' }}>
-                Chosen: {file.name} ({Math.max(1, Math.round(file.size / 1024)).toLocaleString('en-IN')} KB)
-              </span>
-            )}
+            <b>
+              {file
+                ? `${file.name} (${Math.max(1, Math.round(file.size / 1024)).toLocaleString('en-IN')} KB)`
+                : isDragOver
+                  ? 'Drop the PDF to parse it'
+                  : 'Drop a CAS PDF here'}
+            </b>
+            <p>CAMS or KFintech consolidated statement. Parsed on this device.</p>
           </label>
-          <label className="block">
-            <span className="text-xs font-medium" style={{ color: 'var(--muted)' }}>
-              CAS password — only if the file is protected (usually PAN) · never stored
-            </span>
+          <div className="gt-field">
+            <label htmlFor="cas-pw-input">PDF password (if any)</label>
             <input
+              id="cas-pw-input"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              placeholder="e.g. ABCDE1234F — leave blank for most MFCentral files"
+              placeholder="Usually your PAN"
               autoComplete="off"
-              className="mt-1 block w-full rounded-lg border px-3 py-2 text-sm"
-              style={{
-                borderColor: needsPassword ? 'var(--rose)' : 'var(--border-strong)',
-                background: 'var(--input-bg)',
-                color: 'var(--text)',
-              }}
+              style={{ borderColor: needsPassword ? 'var(--red)' : 'var(--border)' }}
             />
-          </label>
-          <div>
-            <button
-              onClick={() => {
-                haptics.primary()
-                void runParse()
-              }}
-              disabled={!file || parsing}
-              title={!file ? 'Choose a file first' : undefined}
-              className="btn-primary w-full text-sm sm:w-auto"
-            >
-              {parsing ? 'Parsing in your browser…' : 'Parse CAS'}
-            </button>
-            {!file && !parsing && (
-              <p className="mt-2 text-xs" style={{ color: 'var(--muted)' }}>
-                Choose a file first — drop your Detailed CAS PDF above, or tap the box to pick one.
-              </p>
-            )}
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              haptics.primary()
+              void runParse()
+            }}
+            disabled={!file || parsing}
+            title={!file ? 'Choose a file first' : undefined}
+            className="gt-btn"
+            style={{ opacity: !file || parsing ? 0.5 : 1 }}
+          >
+            {parsing ? 'Parsing in your browser…' : 'Parse CAS'}
+          </button>
           {error && (
-            <p className="rounded-xl border px-4 py-3 text-sm" style={{ borderColor: 'var(--rose)', background: 'var(--rose-soft)', color: 'var(--rose)' }}>{error}</p>
+            <div className="gt-banner red">
+              <b>Could not parse PDF</b>
+              <p>{error}</p>
+            </div>
           )}
           {parsing && (
-            <div className="space-y-2" aria-label="Parsing your CAS file…">
+            <div className="mt-3 space-y-2" aria-label="Parsing your CAS file…">
               <div className="shimmer h-4 w-2/3 rounded" />
               <div className="shimmer h-4 w-1/2 rounded" />
               <div className="shimmer h-4 w-3/5 rounded" />

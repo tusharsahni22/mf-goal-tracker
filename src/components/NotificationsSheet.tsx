@@ -1,0 +1,191 @@
+import { useEffect } from 'react'
+import { extractSipsFromHoldings } from '../lib/sips'
+import { detectMissedSips, getExcludedSipIds } from '../lib/sipMissed'
+import { harvestOpportunity } from '../lib/harvest'
+import { fmtDate, inr, pct } from '../lib/format'
+import type { Holding } from '../lib/types'
+
+export interface NotificationItem {
+  id: string
+  tone: 'amber' | 'gold' | 'blue' | 'green'
+  icon: 'cal' | 'pct' | 'refresh' | 'file'
+  title: string
+  body: string
+  when: string
+}
+
+export function buildNotifications(
+  holdings: Holding[],
+  lastNavRefresh: string | null | undefined,
+  xirrPct: number | null,
+): NotificationItem[] {
+  const items: NotificationItem[] = []
+  const excluded = getExcludedSipIds()
+  const sips = extractSipsFromHoldings(holdings).filter(
+    (s) => !s.holdingId || !excluded.includes(s.holdingId),
+  )
+  const missed = detectMissedSips(holdings, sips)
+  for (const m of missed.missed.slice(0, 2)) {
+    items.push({
+      id: `missed-${m.sip.id}`,
+      tone: 'amber',
+      icon: 'cal',
+      title: `SIP missed — ${m.sip.name}`,
+      body: `Due ${fmtDate(m.expectedDate)} (${inr(m.sip.amount)}), no matching transaction in your latest CAS.`,
+      when: 'Today',
+    })
+  }
+
+  const harvest = harvestOpportunity(holdings)
+  if (harvest.hasWorthwhileHarvest) {
+    items.push({
+      id: 'harvest',
+      tone: 'gold',
+      icon: 'pct',
+      title: `${inr(harvest.exemptionRemaining)} LTCG exemption unused`,
+      body: `Harvest before 31 March (${harvest.bestCandidate?.name ?? 'equity holdings'}) or it lapses.`,
+      when: 'This FY',
+    })
+  }
+
+  if (lastNavRefresh) {
+    const dt = new Date(lastNavRefresh).toLocaleDateString('en-IN', {
+      day: 'numeric',
+      month: 'short',
+    })
+    items.push({
+      id: 'nav',
+      tone: 'blue',
+      icon: 'refresh',
+      title: 'NAV refreshed',
+      body: xirrPct != null
+        ? `Prices as of ${dt}. Portfolio XIRR ${pct(xirrPct, 2)}.`
+        : `Prices updated on ${dt}.`,
+      when: dt,
+    })
+  }
+
+  const txnCount = holdings.reduce((s, h) => s + (h.transactions?.length ?? 0), 0)
+  if (txnCount > 0) {
+    items.push({
+      id: 'cas',
+      tone: 'green',
+      icon: 'file',
+      title: 'CAS imported',
+      body: `${txnCount} transactions loaded across ${holdings.length} holdings.`,
+      when: 'On device',
+    })
+  }
+
+  return items
+}
+
+function NotifSvg({ kind }: { kind: NotificationItem['icon'] }) {
+  if (kind === 'cal') {
+    return (
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4" />
+      </svg>
+    )
+  }
+  if (kind === 'pct') {
+    return (
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M19 5 5 19M7.5 9a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm9 11a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
+      </svg>
+    )
+  }
+  if (kind === 'refresh') {
+    return (
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
+      </svg>
+    )
+  }
+  return (
+    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7 3h7l5 5v12a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v5h5" />
+    </svg>
+  )
+}
+
+export default function NotificationsSheet({
+  open,
+  onClose,
+  items,
+}: {
+  open: boolean
+  onClose: () => void
+  items: NotificationItem[]
+}) {
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, onClose])
+
+  if (!open) return null
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center">
+      <div
+        className="fixed inset-0"
+        style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+        onClick={onClose}
+        aria-hidden
+      />
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Notifications"
+        className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+        style={{
+          background: 'var(--surface)',
+          borderColor: 'var(--border)',
+          maxHeight: '85dvh',
+          overflowY: 'auto',
+        }}
+      >
+        <div
+          className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden"
+          style={{ background: 'var(--border)' }}
+        />
+        <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+          Notifications
+        </h3>
+        <p className="gt-sub mt-1">Time-sensitive money events, newest first.</p>
+
+        {items.length === 0 ? (
+          <div className="gt-empty">
+            <b>All caught up</b>
+            <p className="gt-sub">No pending SIPs, tax alerts, or NAV updates.</p>
+          </div>
+        ) : (
+          <div className="gt-rows mt-2">
+            {items.map((n) => (
+              <div key={n.id} className="gt-row">
+                <span className={`ic gt-ic-${n.tone}`} aria-hidden>
+                  <NotifSvg kind={n.icon} />
+                </span>
+                <span className="main">
+                  <b>{n.title}</b>
+                  <span>{n.body}</span>
+                </span>
+                <span className="amt">
+                  <span>{n.when}</span>
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+
+        <button type="button" className="gt-btn" onClick={onClose}>
+          Done
+        </button>
+      </div>
+    </div>
+  )
+}

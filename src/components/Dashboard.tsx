@@ -5,6 +5,11 @@ import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
 import { completeCashflowsForXirr } from '../lib/xirr'
 import { analyzeRefreshReminder, extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
+import { monthlyBuyList } from '../lib/buyList'
+import { harvestOpportunity } from '../lib/harvest'
+import { computeSafeToSpend } from '../lib/safeToSpend'
+import { detectMissedSips, getExcludedSipIds } from '../lib/sipMissed'
+import { monthsUntil } from '../lib/format'
 import {
   classifyHolding,
   dayChangeForHolding,
@@ -78,8 +83,8 @@ function Card({
 }) {
   return (
     <section
-      className={`rounded-3xl border p-5 shadow-sm ${className}`}
-      style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
+      className={`rounded-[24px] border p-4 ${className}`}
+      style={{ background: 'var(--row)', borderColor: 'var(--border)' }}
     >
       {children}
     </section>
@@ -328,6 +333,12 @@ export default function Dashboard({
   onGoFunds,
   onSelectGoal,
   onOpenDaySheet,
+  onOpenBuyList,
+  onOpenSips,
+  onOpenExpenses,
+  onOpenTaxHarvest,
+  onOpenYearReview,
+  onOpenKpiSheet,
 }: {
   user?: DashboardUser | null
   holdings: Holding[]
@@ -354,6 +365,12 @@ export default function Dashboard({
   onGoFunds?: () => void
   onSelectGoal: (id: string | null) => void
   onOpenDaySheet: () => void
+  onOpenBuyList?: () => void
+  onOpenSips?: () => void
+  onOpenExpenses?: () => void
+  onOpenTaxHarvest?: () => void
+  onOpenYearReview?: () => void
+  onOpenKpiSheet?: (kind: 'xirr' | 'invested') => void
 }) {
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
   const pendingInvested = holdings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
@@ -415,6 +432,7 @@ export default function Dashboard({
   const hasTxns = holdings.some((h) => (h.transactions ?? []).length > 0)
   const [range, setRange] = useState<Range>('All')
   const [showInvested, setShowInvested] = useState(false)
+  const [hideHome, setHideHome] = useState(false)
   type FlowRange = '3M' | '6M' | '1Y' | '3Y' | '5Y' | 'All'
   const FLOW_MONTHS: Record<FlowRange, number | 'all'> = {
     '3M': 3,
@@ -1017,15 +1035,34 @@ export default function Dashboard({
 
   const sipsCard = !isEmpty
     ? (() => {
-        const detectedSips = extractSipsFromHoldings(holdings)
+        const excluded = getExcludedSipIds()
+        const detectedSips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
         if (detectedSips.length === 0) return null
         const totalSip = totalMonthlySip(detectedSips)
         const upcoming = upcomingSipsNext30Days(detectedSips)
+        const missedInfo = detectMissedSips(holdings, detectedSips, { excludedHoldingIds: excluded })
         return (
           <Card>
-            <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-              Active &amp; Upcoming SIPs (Next 30 Days)
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                Active &amp; Upcoming SIPs (Next 30 Days)
+              </h3>
+              {onOpenSips && (
+                <button type="button" onClick={onOpenSips} className="text-xs font-bold" style={{ color: 'var(--primary)' }}>
+                  See all →
+                </button>
+              )}
+            </div>
+            {missedInfo.missed.length > 0 && (
+              <button
+                type="button"
+                onClick={onOpenSips}
+                className="gt-banner amber mt-2"
+              >
+                <b>{missedInfo.missed[0].sip.name} SIP missed</b>
+                <p>Tap to plan catch-up of {inr(missedInfo.missed[0].catchUpLumpSum)}.</p>
+              </button>
+            )}
             <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
               Detected from your CAS systematic rows · Total monthly SIP commitment:{' '}
               <strong style={{ color: 'var(--text-primary)' }}>{inr(totalSip)}/mo</strong>
@@ -1517,153 +1554,508 @@ export default function Dashboard({
     ) : null
 
   return (
-    <div className="space-y-6">
-      {isEmpty && (
-        <div
-          className="rounded-3xl border p-6 text-center shadow-sm sm:p-8"
-          style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
-        >
+    <div className="space-y-4">
+      {isEmpty ? (
+        <div className="gt-empty">
           <div
             className="mx-auto mb-3 flex h-14 w-14 items-center justify-center rounded-full text-2xl"
-            style={{ background: 'var(--accent-soft)', color: 'var(--primary)' }}
+            style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}
             aria-hidden
           >
             ↑
           </div>
-          <p className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Start your tracker</p>
-          <p className="mx-auto mt-1 max-w-md text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          <b>Start your tracker</b>
+          <p className="gt-sub mx-auto mt-1 max-w-md">
             Upload your Detailed CAS or add a fund to start — nothing is pre-filled. Your holdings,
             goals and returns will appear here once you add them.
           </p>
-          <div className="mt-4">
-            <button
-              onClick={onImportCas}
-              className="w-full rounded-lg px-4 py-2 text-sm font-semibold sm:w-auto"
-              style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-            >
-              Import CAS
+          <button type="button" onClick={onImportCas} className="gt-btn">
+            Import CAS
+          </button>
+          <p className="mt-3 text-sm" style={{ color: 'var(--muted)' }}>
+            or{' '}
+            <button onClick={onAddFund} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
+              add a fund manually
             </button>
-            <p className="mt-3 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              or{' '}
-              <button onClick={onAddFund} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
-                add a fund manually
-              </button>
-              {' '}·{' '}
-              <button onClick={onCreateGoal} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
-                create a goal first
-              </button>
-              {onRestoreBackup && (
-                <>
-                  {' '}·{' '}
-                  <button onClick={onRestoreBackup} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
-                    restore from a backup
-                  </button>
-                </>
-              )}
+            {' '}·{' '}
+            <button onClick={onCreateGoal} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
+              create a goal first
+            </button>
+            {onRestoreBackup && (
+              <>
+                {' '}·{' '}
+                <button onClick={onRestoreBackup} className="font-semibold underline" style={{ color: 'var(--primary)' }}>
+                  restore from a backup
+                </button>
+              </>
+            )}
+          </p>
+        </div>
+      ) : (
+        <>
+          {/* Prototype Hero (tapping opens Today's change) */}
+          <div>
+            <button
+              type="button"
+              onClick={onOpenDaySheet}
+              style={{ display: 'block', textAlign: 'left', padding: 0, width: '100%' }}
+              aria-label="Current value — open today's change"
+            >
+              <span className="gt-hero-label" style={{ display: 'block' }}>
+                {selectedStat ? `${selectedStat.goal.name} · ` : ''}Current value · {holdings.length} holding{holdings.length === 1 ? '' : 's'} · {folioCount} folio{folioCount === 1 ? '' : 's'}
+              </span>
+              <span className={`gt-hero-num ${hideHome ? 'gt-blur-amt' : ''}`} style={{ display: 'block' }}>
+                {inr(kpi.current)}
+              </span>
+            </button>
+            <p className="gt-sub" style={{ marginTop: 8 }}>
+              Invested <span className={hideHome ? 'gt-blur-amt' : ''}>{inr(kpi.invested)}</span> ·{' '}
+              <span
+                className={hideHome ? 'gt-blur-amt' : ''}
+                style={{ color: kpi.gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}
+              >
+                {kpi.gain >= 0 ? '+' : '−'}{inr(Math.abs(kpi.gain))} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)})
+              </span>{' '}
+              · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'}
             </p>
+            <div className="gt-chips">
+              <button type="button" onClick={onRefreshNav} disabled={refreshing}>
+                {refreshing
+                  ? 'Refreshing NAV…'
+                  : lastNavRefresh
+                    ? `NAV updated · ${new Date(lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
+                    : 'Refresh NAV'}
+              </button>
+              <button type="button" onClick={() => setHideHome((v) => !v)}>
+                {hideHome ? 'Show amounts' : 'Hide amounts'}
+              </button>
+              {selectedStat && (
+                <button type="button" className="on" onClick={() => onSelectGoal(null)}>
+                  {selectedStat.goal.name} ×
+                </button>
+              )}
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <span className="gt-pill gt-pill-gold">
+                {st.days > 0 ? `Check-in streak · Day ${st.days}` : 'Check-in streak · Day 1'}
+              </span>
+            </div>
           </div>
-        </div>
-      )}
 
-      {/* Responsive greeting (mobile + web). */}
-      {greetingHeader}
+          {/* 2×2 KPI Grid (prototype .kpi-pair — all 4 clickable) */}
+          <div className="gt-kpi-pair">
+            <button type="button" className="gt-kpi" onClick={onOpenDaySheet}>
+              <span>Current value · Today</span>
+              <b
+                className={hideHome ? 'gt-blur-amt' : ''}
+                style={{ color: dayChange != null ? (dayChange >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text)' }}
+              >
+                {dayChange != null ? `${dayChange >= 0 ? '+' : '−'}${inr(Math.abs(dayChange))}` : '—'}
+              </b>
+              <small>{kpi.currentSub} · tap for break-up</small>
+            </button>
+            <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('xirr')}>
+              <span>Portfolio XIRR</span>
+              <b>{kpi.xirr != null ? pct(kpi.xirr, 2) : '—'}</b>
+              <small>{kpi.xirrSub} · tap to compare</small>
+            </button>
+            <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('invested')}>
+              <span>Invested</span>
+              <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(kpi.invested)}</b>
+              <small>{kpi.investedSub}</small>
+            </button>
+            <button type="button" className="gt-kpi" onClick={onGoGoals}>
+              <span>Goals on track</span>
+              <b>{onTrackCount} of {goals.length}</b>
+              <small>
+                {stats[0] ? `${stats[0].goal.name} · ${pct(stats[0].progressPct, 0)}` : 'View all goals'}
+              </small>
+            </button>
+          </div>
 
-      {/* Smart refresh reminder based on order history frequency & NAV freshness. */}
-      {refreshReminderBanner}
+          {/* Check-in streak (prototype .streak-card + .week-strip) */}
+          <div>
+            <div className="gt-sec-head">
+              <h3>Check-in streak</h3>
+              <span className="gt-pill gt-pill-gold">Day {Math.max(1, st.days)}</span>
+            </div>
+            <div className="gt-streak-card">
+              <b style={{ fontSize: 15 }}>
+                {st.days > 0 ? `${st.days} day${st.days === 1 ? '' : 's'} in a row` : 'Start your streak today'}
+              </b>
+              <p className="gt-sub" style={{ marginTop: 5 }}>
+                Days you opened the app and refreshed your NAV. Stored only on this device.
+              </p>
+              <div className="gt-week-strip">
+                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => {
+                  const todayIdx = (new Date().getDay() + 6) % 7
+                  const streakLen = Math.max(1, Math.min(7, st.days || 1))
+                  const done = i <= todayIdx && i > todayIdx - streakLen
+                  return (
+                    <span key={i} className="day">
+                      <span className={`dot ${done ? 'done' : ''}`}>
+                        {done ? (
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                            <path d="m4.5 12.5 5 5 10-11" />
+                          </svg>
+                        ) : (
+                          d
+                        )}
+                      </span>
+                      <span className="dl">{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]}</span>
+                    </span>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
 
-      {/* Mobile: Today insight at top; Desktop: Streak banner at top. */}
-      <div className="lg:hidden">{insightCard}</div>
-      <div className="hidden lg:block">{streakBanner}</div>
+          {/* Needs attention feed */}
+          {(() => {
+            const dueSoonGoal = goals.find((g) => monthsUntil(g.targetDate) > 0 && monthsUntil(g.targetDate) <= 6)
+            const now = new Date()
+            const monthNum = now.getMonth() + 1
+            const reviewYear = now.getFullYear() - 1
+            let yearReviewPending = false
+            try {
+              yearReviewPending =
+                now.getMonth() === 0 &&
+                localStorage.getItem(`mf-goal-tracker-year-review-${reviewYear}`) !== '1'
+            } catch {
+              yearReviewPending = false
+            }
+            const harvest = monthNum >= 1 && monthNum <= 3 ? harvestOpportunity(holdings) : null
+            if (!dueSoonGoal && !harvest?.hasWorthwhileHarvest && !yearReviewPending && !refreshReminderBanner) return null
+            return (
+              <div>
+                <div className="gt-sec-head">
+                  <h3>Needs attention</h3>
+                  <span className="gt-sub">Newest first</span>
+                </div>
+                <div className="space-y-2">
+                  {dueSoonGoal && (
+                    <button
+                      type="button"
+                      className="gt-feed-card blue"
+                      onClick={() => {
+                        onSelectGoal(dueSoonGoal.id)
+                        onGoGoals?.()
+                      }}
+                    >
+                      <b>{dueSoonGoal.name} is due in {monthsUntil(dueSoonGoal.targetDate)} months</b>
+                      <p>Review your ordered cash-out plan →</p>
+                    </button>
+                  )}
+                  {harvest?.hasWorthwhileHarvest && (
+                    <button type="button" className="gt-feed-card gold" onClick={onOpenTaxHarvest}>
+                      <b>{inr(harvest.exemptionRemaining)} LTCG exemption unused</b>
+                      <p>Harvest before 31 Mar — {harvest.bestCandidate?.name} →</p>
+                    </button>
+                  )}
+                  {yearReviewPending && (
+                    <button
+                      type="button"
+                      className="gt-feed-card green"
+                      onClick={() => {
+                        try {
+                          localStorage.setItem(`mf-goal-tracker-year-review-${reviewYear}`, '1')
+                        } catch {
+                          // ignore storage errors
+                        }
+                        onOpenYearReview?.()
+                      }}
+                    >
+                      <b>Your {reviewYear} money year in review</b>
+                      <p>See what you invested, saved &amp; grew →</p>
+                    </button>
+                  )}
+                  {refreshReminderBanner}
+                </div>
+              </div>
+            )
+          })()}
 
-      {/* Goal-filter indicator — only when a goal chip is active. The KPIs
-          below show that goal's slice only, so say so at the top (with the
-          linked amount, or plainly that nothing is linked yet) and offer
-          one tap back to All goals. Without this the ₹0 KPIs read as lost data. */}
-      {selectedStat && (
-        <button
-          type="button"
-          onClick={() => onSelectGoal(null)}
-          className="flex w-full items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left text-sm"
-          style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}
-          aria-label={`Showing ${selectedStat.goal.name} only — tap to show all goals`}
-        >
-          <span className="flex min-w-0 flex-col gap-0.5 leading-snug">
-            <span className="truncate font-semibold" style={{ color: 'var(--primary)' }}>
-              Showing {selectedStat.goal.name} only
-            </span>
-            <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              {selectedStat.invested > 0
-                ? `${inr(selectedStat.invested)} linked to this goal`
-                : '₹0 linked to this goal yet — no funds assigned'}
-            </span>
-          </span>
-          <span className="shrink-0 whitespace-nowrap text-xs font-semibold underline sm:text-sm" style={{ color: 'var(--primary)' }}>
-            Show all goals
-          </span>
-        </button>
-      )}
+          {/* Safe to spend */}
+          {(() => {
+            const todayIso = localDateString()
+            const isMar = todayIso >= '2027-03-01'
+            const excluded = getExcludedSipIds()
+            const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
+            const monthlyInv = isMar ? 50000 : totalMonthlySip(sips)
+            let takeHome: number | null = 85000
+            let fixed: number | null = null
+            try {
+              const th = localStorage.getItem('mf-goal-tracker-take-home')
+              if (th != null && th.trim() !== '') takeHome = Number(th)
+              const fx = localStorage.getItem('mf-goal-tracker-fixed-outflows')
+              if (fx != null && fx.trim() !== '') fixed = Number(fx)
+            } catch {
+              // ignore
+            }
+            const safe = computeSafeToSpend({ takeHome, monthlyInvesting: monthlyInv, fixedOutflows: fixed })
+            return (
+              <div>
+                <div className="gt-sec-head">
+                  <h3>Safe to spend</h3>
+                  <button type="button" className="link" onClick={onOpenExpenses}>
+                    Break-up
+                  </button>
+                </div>
+                <div className="gt-rows">
+                  <button type="button" onClick={onOpenExpenses} className="gt-row">
+                    <span className="ic gt-ic-green" aria-hidden>
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01" />
+                      </svg>
+                    </span>
+                    <span className="main">
+                      <b>Left this month</b>
+                      <span>
+                        {safe.isConfigured
+                          ? safe.isOverCommitted
+                            ? `${inr(safe.over)} over committed`
+                            : 'After SIPs, rent & card bills'
+                          : 'Tap to enter rent + card bills'}
+                      </span>
+                    </span>
+                    <span className="amt">
+                      <b style={{ color: safe.isOverCommitted ? 'var(--red)' : 'var(--text)' }}>
+                        {safe.isConfigured ? inr(safe.safe) : 'Set up'}
+                      </b>
+                      {takeHome != null && <span>of {inr(takeHome)}</span>}
+                    </span>
+                    <span className="chev" aria-hidden>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m9 5 7 7-7 7" />
+                      </svg>
+                    </span>
+                  </button>
+                </div>
+                <div className="gt-progress">
+                  <i className="green" style={{ width: '0%' }} />
+                </div>
+                <p className="gt-sub" style={{ marginTop: 8 }}>
+                  Tap Open list to mark each buy as invested this month.
+                </p>
+              </div>
+            )
+          })()}
 
-      {/* KPI row — 2×2 on mobile, 4 across on desktop. */}
-      {kpiGrid}
+          {/* SIPs · next 30 days */}
+          {(() => {
+            const excluded = getExcludedSipIds()
+            const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
+            const summary = detectMissedSips(holdings, sips)
+            const totalSip = summary.totalMonthlyCommitment || totalMonthlySip(sips)
+            if (sips.length === 0) return null
+            return (
+              <div>
+                <div className="gt-sec-head">
+                  <h3>SIPs · next 30 days</h3>
+                  <button type="button" className="link" onClick={onOpenSips}>
+                    See all
+                  </button>
+                </div>
+                {summary.missed.length > 0 && (
+                  <button
+                    type="button"
+                    className="gt-banner amber"
+                    style={{ marginTop: 8, marginBottom: 4 }}
+                    onClick={onOpenSips}
+                  >
+                    <b>{summary.missed.length} SIP{summary.missed.length === 1 ? '' : 's'} missed this month</b>
+                    <p>{summary.missed[0].sip.name} ({inr(summary.missed[0].sip.amount)}) — tap for catch-up plan →</p>
+                  </button>
+                )}
+                <div className="gt-rows">
+                  {summary.items.slice(0, 3).map((item) => {
+                    const isMissed = item.status === 'missed'
+                    const isDone = item.status === 'done'
+                    return (
+                      <button key={item.sip.id} type="button" className="gt-row" onClick={onOpenSips}>
+                        <span className={`ic ${isMissed ? 'gt-ic-amber' : isDone ? 'gt-ic-green' : 'gt-ic-blue'}`} aria-hidden>
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4" />
+                          </svg>
+                        </span>
+                        <span className="main">
+                          <b className="truncate">{item.sip.name}</b>
+                          <span>Due {fmtDate(item.expectedDate)} · {inr(totalSip)}/mo across all SIPs</span>
+                        </span>
+                        <span className="amt">
+                          <b>{inr(item.sip.amount)}</b>
+                          <span>
+                            <span className={`gt-pill ${isMissed ? 'gt-pill-amber' : isDone ? 'gt-pill-green' : 'gt-pill-grey'}`}>
+                              {isMissed ? 'Missed' : isDone ? 'Done' : 'Monthly'}
+                            </span>
+                          </span>
+                        </span>
+                        <span className="chev" aria-hidden>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m9 5 7 7-7 7" />
+                          </svg>
+                        </span>
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+            )
+          })()}
 
-      {/* Inflation strip + plain-words explainers at the top, right under the KPIs. */}
-      {inflationStrip}
-      <div className="flex flex-wrap gap-x-6">
-        <Explain label="What is XIRR?">
-          XIRR is your real yearly return — it looks at WHEN you put money in and took it out, not just
-          how much. If you invested early and the fund grew, your XIRR is higher than a simple gain %.
-          It needs your CAS transactions to calculate.
-        </Explain>
-        <Explain label="What is NAV?">
-          NAV is the price of one unit of a fund, set once a day (by ~11pm). Your holding&rsquo;s value is
-          your units × today&rsquo;s NAV. That&rsquo;s why values move once a day, not all day.
-        </Explain>
-      </div>
+          {/* Payday buy list */}
+          {(() => {
+            const excluded = getExcludedSipIds()
+            const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
+            const plan = monthlyBuyList(holdings, sips)
+            return (
+              <div>
+                <div className="gt-sec-head">
+                  <h3>Payday buy list</h3>
+                  <button type="button" className="link" onClick={onOpenBuyList}>
+                    Open list
+                  </button>
+                </div>
+                <div className="gt-rows">
+                  <button type="button" onClick={onOpenBuyList} className="gt-row">
+                    <span className="ic gt-ic-gold" aria-hidden>
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
+                      </svg>
+                    </span>
+                    <span className="main">
+                      <b>{plan.monthLabel} plan</b>
+                      <span>{plan.rows.length} items · {plan.isPrePlan ? 'Active SIPs' : 'March 2027 plan'}</span>
+                    </span>
+                    <span className="amt">
+                      <b>{inr(plan.total)}</b>
+                      <span>Open list</span>
+                    </span>
+                    <span className="chev" aria-hidden>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m9 5 7 7-7 7" />
+                      </svg>
+                    </span>
+                  </button>
+                </div>
+                <div className="gt-progress">
+                  <i className="green" style={{ width: '0%' }} />
+                </div>
+                <p className="gt-sub" style={{ marginTop: 8 }}>
+                  Tap Open list to mark each buy as invested this month.
+                </p>
+              </div>
+            )
+          })()}
 
-      {/* Goal chips — "All goals" first; switches the whole dashboard. */}
-      {goals.length > 0 && chipsRow}
+          {/* Your goals */}
+          {goals.length > 0 && (
+            <div>
+              <div className="gt-sec-head">
+                <h3>Your goals</h3>
+                <button type="button" className="link" onClick={onGoGoals}>
+                  All goals
+                </button>
+              </div>
+              <div className="gt-rows">
+                {stats.slice(0, 4).map((s) => {
+                  const name = s.goal.name
+                  const gIcon = /emerg/i.test(name)
+                    ? { tone: 'green', path: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' }
+                    : /retire|pension/i.test(name)
+                      ? { tone: 'blue', path: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2' }
+                      : /marriage|wedding|sister/i.test(name)
+                        ? { tone: 'gold', path: 'M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 8 3.8c0 5.7-8 10.7-8 10.7Z' }
+                        : { tone: goalOnTrack(s) ? 'green' : 'gold', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z' }
+                  return (
+                  <button
+                    key={s.goal.id}
+                    type="button"
+                    className="gt-row"
+                    onClick={() => {
+                      onSelectGoal(s.goal.id)
+                      onGoGoals?.()
+                    }}
+                  >
+                    <span className={`ic gt-ic-${gIcon.tone}`} aria-hidden>
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d={gIcon.path} />
+                      </svg>
+                    </span>
+                    <span className="main">
+                      <b>{s.goal.name}</b>
+                      <span>{fmtDate(s.goal.targetDate)} · target {inrShort(s.goal.targetAmount)}</span>
+                      <span className="gt-progress" style={{ display: 'block' }}>
+                        <i style={{ width: `${Math.min(100, s.progressPct)}%` }} />
+                      </span>
+                    </span>
+                    <span className="amt">
+                      <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(s.current)}</b>
+                      <span>{pct(s.progressPct, 0)} funded</span>
+                    </span>
+                    <span className="chev" aria-hidden>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m9 5 7 7-7 7" />
+                      </svg>
+                    </span>
+                  </button>
+                  )
+                })}
+              </div>
+            </div>
+          )}
 
-      {/* Mobile-only cards (the draft's mobile Home order). */}
-      <div className="space-y-6 lg:hidden">
-        {goalsMobileCard}
-        {fundsMobileCard}
-        {feedCard}
-        {chartCard}
-        {cashflowCard}
-        {holdingsCard}
-        {sipsCard}
-        {donutCard}
-        {ringsCard}
-        {streakBanner}
-      </div>
+          {/* Top holdings */}
+          {holdings.length > 0 && (
+            <div>
+              <div className="gt-sec-head">
+                <h3>Top holdings</h3>
+                <button type="button" className="link" onClick={onGoFunds}>
+                  All {holdings.length}
+                </button>
+              </div>
+              <div className="gt-rows">
+                {holdings
+                  .slice()
+                  .sort((a, b) => b.currentValue - a.currentValue)
+                  .slice(0, 3)
+                  .map((h) => {
+                    const g = h.currentValue - h.invested
+                    return (
+                      <button key={h.id} type="button" className="gt-row" onClick={onGoFunds}>
+                        <span className="ic gt-ic-grey" aria-hidden>
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6" />
+                          </svg>
+                        </span>
+                        <span className="main">
+                          <b className="truncate">{h.name}</b>
+                          <span>{h.folio ? `Folio ${h.folio}` : 'Manual holding'}{h.broker ? ` · ${h.broker}` : ''}</span>
+                        </span>
+                        <span className="amt">
+                          <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(h.currentValue)}</b>
+                          <span style={{ color: g >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                            {g >= 0 ? '+' : '−'}{inr(Math.abs(g))}
+                          </span>
+                        </span>
+                        <span className="chev" aria-hidden>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m9 5 7 7-7 7" />
+                          </svg>
+                        </span>
+                      </button>
+                    )
+                  })}
+              </div>
+            </div>
+          )}
 
-      {/* Desktop two columns: chart + cashflow + holdings | donut + rings + SIPs + feed + insight. */}
-      <div className="hidden gap-6 lg:grid lg:grid-cols-2">
-        <div className="min-w-0 space-y-6">
-          {chartCard}
-          {cashflowCard}
-          {holdingsCard}
-        </div>
-        <div className="min-w-0 space-y-6">
-          {donutCard}
-          {ringsCard}
-          {sipsCard}
-          {feedCard}
-          {insightCard}
-        </div>
-      </div>
-
-      {/* Standing disclaimer. */}
-      {!isEmpty && (
-        <p
-          className="rounded-xl border px-4 py-3 text-xs leading-relaxed"
-          style={{ borderColor: 'var(--warning)', background: 'color-mix(in srgb, var(--warning) 8%, transparent)', color: 'var(--text-secondary)' }}
-        >
-          {!hasUnits && !hasTxns
-            ? 'Upload a Detailed CAS (Import tab) to get real units and transactions — then the NAV refresh revalues each holding every day and the XIRR becomes live. '
-            : ''}
-          This is a tracking tool, not investment advice. Past returns do not guarantee future returns.
-        </p>
+          {/* Keep it current */}
+          <button type="button" className="gt-banner gold" onClick={onImportCas}>
+            <b>Keep it current</b>
+            <p>Import the latest CAS or connect Gmail so NAVs, SIPs and gains stay exact.</p>
+          </button>
+        </>
       )}
     </div>
   )

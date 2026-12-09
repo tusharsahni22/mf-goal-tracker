@@ -157,9 +157,9 @@ export default function ActivityFeed({
                 <strong style={{ color: totalDay >= 0 ? 'var(--green)' : 'var(--rose)' }}>{inr(Math.abs(totalDay))}</strong>{' '}
                 today.
               </p>
-              <ul className="mt-2 space-y-2">
+              <ul className="mt-2 divide-y divide-[var(--border)]">
                 {dayRows.map(({ h, dc }) => (
-                  <li key={h.id} className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+                  <li key={h.id} className="py-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
                     <span className="font-semibold text-[var(--text)]">{shortHoldingName(h.name)}</span> — NAV{' '}
                     {inrPrecise(h.prevNav ?? 0)} → {inrPrecise(h.nav ?? 0)} ({dc.pct >= 0 ? '+' : ''}
                     {pct(dc.pct)}), so {dc.amount >= 0 ? '▲ +' : '▼ −'}
@@ -187,11 +187,11 @@ export default function ActivityFeed({
           </div>
         ) : (
           <>
-          <ul className="mt-2 space-y-2">
+          <ul className="mt-2 divide-y divide-[var(--border)]">
             {visibleActivity.map((a, i) => {
               const via = brokerDisplayName(a.broker)
               return (
-              <li key={`${a.date}-${i}`} className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed">
+              <li key={`${a.date}-${i}`} className="flex items-start justify-between gap-3 py-2.5 text-sm leading-relaxed">
                 <span className="text-[var(--text-secondary)]">
                   <span className="font-semibold text-[var(--text)]">{fmtDate(a.date)}</span> — {a.text}
                   {via && <span className="text-[var(--muted)]"> · via {via}</span>}
@@ -229,14 +229,14 @@ export default function ActivityFeed({
             No goals yet — create a goal and its progress will be explained here.
           </p>
         ) : (
-          <ul className="mt-2 space-y-2">
+          <ul className="mt-2 divide-y divide-[var(--border)]">
             {goalEvents.slice(0, 4).map((e) => (
-              <li key={e.id} className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+              <li key={e.id} className="py-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
                 <span className="font-semibold text-[var(--text)]">{fmtDate(e.date)}</span> — {e.text}
               </li>
             ))}
             {moves.map(({ goal, dayChange, inflow30d }) => (
-              <li key={goal.id} className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
+              <li key={goal.id} className="py-2.5 text-sm leading-relaxed text-[var(--text-secondary)]">
                 <span className="font-semibold text-[var(--text)]">{goal.name}</span> —{' '}
                 {dayChange != null ? (
                   <>
@@ -254,7 +254,7 @@ export default function ActivityFeed({
               </li>
             ))}
             {goalEvents.length === 0 && moves.every((m) => m.dayChange == null && m.inflow30d === 0) && (
-              <li className="rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--muted)]">
+              <li className="py-2.5 text-sm leading-relaxed text-[var(--muted)]">
                 Nothing to explain yet — import a CAS and refresh NAV and each goal&rsquo;s moves will show up
                 here.
               </li>

@@ -430,124 +430,116 @@ export default function HoldingsTab({
           your holdings will appear here, ready to link to goals.
         </p>
       )}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-base font-semibold text-[var(--text)]">Holdings &amp; goal linking</h2>
-        <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-          {holdings.length > 0 && (
-            <button
-              type="button"
-              onClick={toggleZeroValue}
-              aria-pressed={showZeroValue}
-              disabled={zeroValueCount === 0}
-              className="w-full rounded-lg border px-3 py-2 text-center text-xs font-semibold transition hover:bg-[var(--input-bg)] disabled:opacity-50 sm:w-auto"
-              style={
-                showZeroValue
-                  ? { borderColor: 'var(--primary)', background: 'var(--accent-soft)', color: 'var(--primary)' }
-                  : { borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
-              }
-            >
-              {showZeroValue ? `Hide ₹0 funds (${zeroValueCount})` : `Show ₹0 funds (${zeroValueCount})`}
-            </button>
-          )}
-          {duplicateGroupCount > 0 && (
-            <button
-              type="button"
-              onClick={toggleCombineView}
-              aria-pressed={combineView}
-              className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)] sm:w-auto"
-              style={combineView ? { borderColor: 'var(--primary)', color: 'var(--primary)' } : undefined}
-            >
-              {combineView
-                ? 'Separate combined funds'
-                : `Combine same funds — ${duplicateGroupCount} ${duplicateGroupCount === 1 ? 'group' : 'groups'}`}
-            </button>
-          )}
-          {(cloudPreCombine || hasPreCombine) && (
-            <button
-              type="button"
-              onClick={() => {
-                try {
-                  const raw = localStorage.getItem('mf-goal-tracker-pre-combine')
-                  const prev = cloudPreCombine ?? (raw ? (JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] }) : null)
-                  if (!prev) return
-                  if (onCombineHoldings) {
-                    onCombineHoldings(prev.holdings, prev.allocations, null, undefined, prev.buckets)
-                  } else {
-                    onUpdateHoldings(prev.holdings)
-                    onUpdateAllocations?.(prev.allocations)
-                  }
-                  localStorage.removeItem('mf-goal-tracker-pre-combine')
-                  setHasPreCombine(false)
-                  haptics.tap()
-                } catch {
-                  // ignore
-                }
-              }}
-              className="w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-center text-xs font-semibold text-[var(--text-secondary)] hover:bg-[var(--input-bg)] sm:w-auto"
-            >
-              Separate combined funds (Undo)
-            </button>
-          )}
-          <button
-            onClick={() => setShowAdd((v) => !v)}
-            className="w-full rounded-lg px-4 py-2 text-sm font-semibold shadow-sm sm:w-auto" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-          >
-            + Add holding manually
-          </button>
+      {/* Prototype Hero: Holdings */}
+      {activeHoldings.length > 0 && (
+        <div>
+          <div className="gt-hero-label">
+            Holdings · {displayHoldings.length} {combineView ? 'schemes (combined)' : 'holdings'}
+            {zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}
+          </div>
+          <div className="gt-hero-num">{inr(currentTotal)}</div>
+          <p className="gt-sub" style={{ marginTop: 8 }}>
+            Invested {inr(investedTotal)} ·{' '}
+            <span style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
+              {gainTotal >= 0 ? '+' : '−'}{inr(Math.abs(gainTotal))} ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
+            </span>
+          </p>
         </div>
-      </div>
+      )}
 
-      {needsCasHoldings.length > 0 && (
-        <div
-          className="rounded-2xl px-4 py-3"
-          style={{ background: 'var(--amber-soft)', border: '1px solid var(--amber)' }}
-        >
-          <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-            Needs your CAS
-          </p>
-          <p className="mt-0.5 text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>
-            {needsCasHoldings.length} fund{needsCasHoldings.length === 1 ? '' : 's'}{' '}
-            {needsCasHoldings.length === 1 ? 'has' : 'have'} no units or purchase dates yet, so
-            exact values, tax splits and order history can&rsquo;t be shown for{' '}
-            {needsCasHoldings.length === 1 ? 'it' : 'them'}. Import a Detailed CAS on the Upload
-            tab to fill them in.
-          </p>
-          {onImportCas && (
-            <button type="button" onClick={onImportCas} className="btn-primary mt-2 text-sm">
-              Upload CAS
-            </button>
+      {/* Prototype toggle rows: Combine same funds + Show ₹0 holdings */}
+      {holdings.length > 0 && (
+        <div className="gt-rows">
+          {duplicateGroupCount > 0 && (
+            <div className="gt-row">
+              <span className="main">
+                <b>Combine same funds</b>
+                <span>Merge {duplicateGroupCount} duplicate scheme {duplicateGroupCount === 1 ? 'group' : 'groups'} into one row</span>
+              </span>
+              <button
+                type="button"
+                className={`gt-toggle ${combineView ? 'on' : ''}`}
+                onClick={toggleCombineView}
+                aria-label="Combine same funds"
+                aria-pressed={combineView}
+              />
+            </div>
+          )}
+          <div className="gt-row">
+            <span className="main">
+              <b>Show ₹0 holdings</b>
+              <span>
+                {zeroValueCount === 0
+                  ? 'No fully redeemed folios'
+                  : showZeroValue
+                    ? `${zeroValueCount} zero-value folio${zeroValueCount === 1 ? '' : 's'} shown`
+                    : `${zeroValueCount} fully redeemed folio${zeroValueCount === 1 ? '' : 's'} hidden`}
+              </span>
+            </span>
+            <button
+              type="button"
+              className={`gt-toggle ${showZeroValue ? 'on' : ''}`}
+              onClick={toggleZeroValue}
+              disabled={zeroValueCount === 0}
+              aria-label="Show ₹0 holdings"
+              aria-pressed={showZeroValue}
+              style={{ opacity: zeroValueCount === 0 ? 0.45 : 1 }}
+            />
+          </div>
+          {(cloudPreCombine || hasPreCombine) && (
+            <div className="gt-row">
+              <span className="main">
+                <b>Combined folios saved</b>
+                <span>Restore separate folio rows</span>
+              </span>
+              <button
+                type="button"
+                className="gt-btn small ghost"
+                onClick={() => {
+                  try {
+                    const raw = localStorage.getItem('mf-goal-tracker-pre-combine')
+                    const prev = cloudPreCombine ?? (raw ? (JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] }) : null)
+                    if (!prev) return
+                    if (onCombineHoldings) {
+                      onCombineHoldings(prev.holdings, prev.allocations, null, undefined, prev.buckets)
+                    } else {
+                      onUpdateHoldings(prev.holdings)
+                      onUpdateAllocations?.(prev.allocations)
+                    }
+                    localStorage.removeItem('mf-goal-tracker-pre-combine')
+                    setHasPreCombine(false)
+                    haptics.tap()
+                  } catch {
+                    // ignore
+                  }
+                }}
+              >
+                Separate
+              </button>
+            </div>
           )}
         </div>
       )}
 
-      {activeHoldings.length > 0 && (
-        <div
-          className="grid grid-cols-3 gap-2 rounded-2xl px-4 py-3"
-          style={{ background: 'var(--card)', border: '1px solid var(--border)' }}
-        >
-          <div className="min-w-0">
-            <p className="text-[11px]" style={{ color: 'var(--text-2)' }}>Invested</p>
-            <p className="truncate text-sm font-bold" style={{ color: 'var(--text)' }}>{inr(investedTotal)}</p>
-          </div>
-          <div className="min-w-0">
-            <p className="text-[11px]" style={{ color: 'var(--text-2)' }}>Current value</p>
-            <p className="truncate text-sm font-bold" style={{ color: 'var(--text)' }}>{inr(currentTotal)}</p>
-            {pendingInvested > 0 && (
-              <p className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--amber)' }}>
-                Known value only — {inr(pendingInvested)} pending NAV ({withUnits} of {activeHoldings.length} have units)
-              </p>
-            )}
-          </div>
-          <div className="min-w-0">
-            <p className="text-[11px]" style={{ color: 'var(--text-2)' }}>Gain / loss</p>
-            <p className="truncate text-sm font-bold" style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-              {gainTotal >= 0 ? '+' : ''}{inr(gainTotal)}
-            </p>
-            <p className="text-xs font-semibold" style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-              ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
-            </p>
-          </div>
-        </div>
+      <button
+        type="button"
+        onClick={() => setShowAdd((v) => !v)}
+        className="gt-btn"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        {showAdd ? 'Close add holding' : 'Add a fund manually'}
+      </button>
+
+      {needsCasHoldings.length > 0 && (
+        <button type="button" onClick={onImportCas} className="gt-banner amber">
+          <b>Needs your CAS</b>
+          <p>
+            {needsCasHoldings.length} fund{needsCasHoldings.length === 1 ? '' : 's'}{' '}
+            {needsCasHoldings.length === 1 ? 'has' : 'have'} no units or purchase dates yet. Tap to import Detailed CAS →
+          </p>
+        </button>
       )}
 
       {showAdd && (

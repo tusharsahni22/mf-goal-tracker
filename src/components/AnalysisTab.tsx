@@ -31,6 +31,7 @@ import {
 import Explain from './Explain'
 import InfoTip from './InfoTip'
 import FundPicker from './FundPicker'
+import TaxHarvestSection from './TaxHarvestSection'
 import { Collapsible } from './Accordion'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 
@@ -170,6 +171,8 @@ export default function AnalysisTab({
     targetAmount: string
     members: Record<string, number>
   } | null>(null)
+  const [detailBucketId, setDetailBucketId] = useState<string | null>(null)
+  const [bucketPickId, setBucketPickId] = useState<string>('')
   const [bucketSearch, setBucketSearch] = useState('')
   const [bucketFilter, setBucketFilter] = useState<'all' | 'selected'>('all')
   const [bucketListSearch, setBucketListSearch] = useState('')
@@ -200,8 +203,9 @@ export default function AnalysisTab({
           return
         }
       }
-      bucketsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-    }, 100)
+      const target = bucketsSectionRef.current ?? document.getElementById('bucketsSection')
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 180)
     const clearTimer = window.setTimeout(() => setHighlightedBucketId(null), 3000)
     return () => {
       window.clearTimeout(scrollTimer)
@@ -247,12 +251,28 @@ export default function AnalysisTab({
     }
   }, [bucketDraft != null])
 
+  useEffect(() => {
+    if (!detailBucketId) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        haptics.tap()
+        setDetailBucketId(null)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [detailBucketId])
+
   // --- Redeem preview state ---
   const [redeemId, setRedeemId] = useState<string | null>(null)
   const [redeemMode, setRedeemMode] = useState<'amount' | 'units'>('amount')
   const [redeemInput, setRedeemInput] = useState('50000')
   const [slabRate, setSlabRate] = useState(0.3)
   const [vsRange, setVsRange] = useState<'6M' | '1Y' | 'All'>('1Y')
+  const [analysisRange, setAnalysisRange] = useState<'1M' | '6M' | '1Y' | 'All'>('1Y')
+  const [cashflowMode, setCashflowMode] = useState<'both' | 'in' | 'out'>('both')
+  const [cashflowRange, setCashflowRange] = useState<'3M' | '6M' | '1Y' | '3Y' | '5Y' | 'All'>('6M')
+  const [hoveredFlowMonth, setHoveredFlowMonth] = useState<string | null>(null)
   // "Preview a redemption" from a holding jumps here with that fund pre-picked.
   useEffect(() => {
     if (redeemHoldingId) setRedeemId(redeemHoldingId)
@@ -477,13 +497,13 @@ export default function AnalysisTab({
   const needsCas = holdings.length === 0 || !anyTxns || !hasUnits
 
   const groupCardStyle: React.CSSProperties = {
-    background: 'var(--bg-surface)',
-    borderColor: 'var(--card-border)',
+    background: 'var(--row)',
+    borderColor: 'var(--border)',
   }
 
   return (
     <div className="w-full space-y-4">
-      {showNavStrip && (
+      {false && showNavStrip && (
         <div
           className="flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5"
           style={{
@@ -511,55 +531,494 @@ export default function AnalysisTab({
         </div>
       )}
       {needsCas && (
-        <div
-          className="flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3"
-          style={{
-            background: 'var(--bg-surface)',
-            borderColor: 'var(--card-border)',
-          }}
-        >
-          <p className="min-w-0 flex-1 text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
-            <b style={{ color: 'var(--warning)' }}>Needs your CAS</b>
-            {' — '}
+        <button type="button" className="gt-banner amber" style={{ marginTop: 0 }} onClick={onImportCas}>
+          <b>Needs your CAS</b>
+          <p>
             {holdings.length === 0
-              ? 'one banner replaces the three empty panels. Rebalance, buckets, capital gains, risk and the Nifty comparison will fill in once holdings exist.'
-              : 'one banner replaces the three empty panels. Risk history and FIFO gains unlock after import.'}
+              ? 'Upload your Detailed CAS to populate rebalance, buckets, capital gains, risk and Nifty comparison.'
+              : 'Upload your Detailed CAS to unlock risk history and FIFO capital gains.'}
           </p>
-          {onImportCas && (
-            <button type="button" onClick={onImportCas} className="btn-primary shrink-0 text-sm">
-              Upload CAS
-            </button>
-          )}
+        </button>
+      )}
+      {error && (
+        <div className="gt-banner red">
+          <b>Could not load NAV history</b>
+          <p>{error}</p>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Analysis</h1>
-        <InfoTip label="How Analysis works">
-          Analysis, in plain form. Risk and Nifty figures come from live NAV history (mfapi.in) —
-          simple, honest calculations, labelled where simplified.
-        </InfoTip>
-        <span className="flex-1" aria-hidden />
+
+      {/* Prototype: Portfolio vs Nifty 50 */}
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <div className="gt-hero-label" style={{ marginBottom: 0 }}>Portfolio vs Nifty 50</div>
+          <button
+            type="button"
+            onClick={() => void loadHistories()}
+            disabled={loading}
+            className="text-xs font-bold"
+            style={{ color: 'var(--primary)', minHeight: 28 }}
+          >
+            {loading ? 'Loading…' : 'Refresh'}
+          </button>
+        </div>
+        <div style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 4 }}>
+          {rolling1y != null
+            ? `1Y ${rolling1y >= 0 ? '+' : ''}${pct(rolling1y, 1)}`
+            : valueSeries.length > 1
+              ? inr(totalCurrent)
+              : 'Portfolio history'}
+        </div>
+        <div className="gt-seg">
+          {(['1M', '6M', '1Y', 'All'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={analysisRange === r ? 'on' : ''}
+              onClick={() => setAnalysisRange(r)}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+        <div className="gt-chart">
+          {(() => {
+            const daysMap = { '1M': 30, '6M': 182, '1Y': 365, All: 3650 } as const
+            const cutoff = new Date(Date.now() - daysMap[analysisRange] * 86_400_000).toISOString().slice(0, 10)
+            const sliced = analysisRange === 'All' ? valueSeries : valueSeries.filter((p) => p.date >= cutoff)
+            const pts = sliced.length >= 2 ? sliced : valueSeries
+            if (pts.length < 2) {
+              return (
+                <p className="gt-sub py-6 text-center">
+                  {loading ? 'Loading NAV history…' : 'Tap Refresh above to load live NAV & Nifty 50 comparison.'}
+                </p>
+              )
+            }
+            const firstVal = pts[0].value || 1
+            const vals = pts.map((p) => p.value)
+            let niftyVals: number[] | null = null
+            if (nifty && nifty.length >= 2) {
+              const nMap = new Map(nifty.map((n) => [n.date, n.nav]))
+              const baseN = nifty.find((n) => n.date >= pts[0].date)?.nav ?? nifty[0].nav
+              if (baseN > 0) {
+                let lastN = baseN
+                niftyVals = pts.map((p) => {
+                  const hit = nMap.get(p.date)
+                  if (hit != null) lastN = hit
+                  return (lastN / baseN) * firstVal
+                })
+              }
+            }
+            const all = niftyVals ? [...vals, ...niftyVals] : vals
+            const min = Math.min(...all)
+            const max = Math.max(...all)
+            const span = max - min || 1
+            const w = 340
+            const h = 150
+            const pad = 8
+            const toPts = (arr: number[]) =>
+              arr
+                .map((v, i) => `${(pad + (i * (w - 2 * pad)) / (arr.length - 1)).toFixed(1)},${(h - 14 - ((v - min) / span) * (h - 34)).toFixed(1)}`)
+                .join(' ')
+            return (
+              <>
+                <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Portfolio vs Nifty 50">
+                  <polyline points={toPts(vals)} fill="none" stroke="var(--primary)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+                  {niftyVals && (
+                    <polyline points={toPts(niftyVals)} fill="none" stroke="var(--blue)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+                  )}
+                </svg>
+                <div className="gt-legend">
+                  <span><i style={{ background: 'var(--primary)' }} />Your portfolio</span>
+                  {niftyVals && <span><i style={{ background: 'var(--blue)' }} />Nifty 50 (scaled)</span>}
+                  <span style={{ marginLeft: 'auto' }}>{analysisRange}</span>
+                </div>
+              </>
+            )
+          })()}
+        </div>
+      </div>
+
+      {/* Prototype: Allocation */}
+      <div>
+        <div className="gt-sec-head">
+          <h3>Allocation</h3>
+          <button
+            type="button"
+            className="link"
+            onClick={() => setOpenGroup(openGroup === 'actions' ? null : 'actions')}
+          >
+            Glide &amp; rebalance
+          </button>
+        </div>
+        <div>
+          {(() => {
+            const colors: Record<string, string> = {
+              'auto-debt': 'var(--blue)',
+              'auto-equity': 'var(--primary)',
+              'auto-gold': 'var(--amber)',
+            }
+            return autoBuckets.map((b) => {
+              const val = b.members.reduce((s, m) => {
+                const h = holdings.find((x) => x.id === m.holdingId)
+                return s + (h ? (h.currentValue * m.percent) / 100 : 0)
+              }, 0)
+              const p = totalCurrent > 0 ? Math.round((val / totalCurrent) * 100) : 0
+              return (
+                <div key={b.id} className="gt-bar-row">
+                  <span className="bl">{b.name}</span>
+                  <span className="bt"><i style={{ width: `${p}%`, background: colors[b.id] ?? 'var(--primary)' }} /></span>
+                  <span className="bv">{p}%</span>
+                </div>
+              )
+            })
+          })()}
+        </div>
+      </div>
+
+      {/* Prototype: Investments & withdrawals */}
+      <div>
+        <div className="gt-sec-head">
+          <h3>Investments &amp; withdrawals</h3>
+        </div>
+        <div className="gt-seg">
+          {([
+            ['both', 'Both'],
+            ['in', 'Invested'],
+            ['out', 'Withdrawn'],
+          ] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={cashflowMode === mode ? 'on' : ''}
+              onClick={() => setCashflowMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="gt-chips" style={{ marginTop: 12 }}>
+          {(['3M', '6M', '1Y', '3Y', '5Y', 'All'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={cashflowRange === r ? 'on' : ''}
+              style={{ padding: '6px 12px', fontSize: 12 }}
+              onClick={() => {
+                setCashflowRange(r)
+                setHoveredFlowMonth(null)
+              }}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+        <div className="gt-chart">
+          {(() => {
+            type BarItem = { key: string; label: string; fullLabel: string; invested: number; withdrawn: number }
+            const byMonth = new Map<string, BarItem>()
+            const byYear = new Map<string, BarItem>()
+            for (const h of holdings) {
+              for (const t of h.transactions ?? []) {
+                if (!t.date || t.amount === 0) continue
+                const ym = t.date.slice(0, 7)
+                const yr = t.date.slice(0, 4)
+                let mEntry = byMonth.get(ym)
+                if (!mEntry) {
+                  const dt = new Date(`${ym}-01T00:00:00`)
+                  const full = Number.isNaN(dt.getTime())
+                    ? ym
+                    : dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                  mEntry = { key: ym, label: full, fullLabel: full, invested: 0, withdrawn: 0 }
+                  byMonth.set(ym, mEntry)
+                }
+                let yEntry = byYear.get(yr)
+                if (!yEntry) {
+                  yEntry = { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 }
+                  byYear.set(yr, yEntry)
+                }
+                if (t.amount > 0) {
+                  mEntry.invested += t.amount
+                  yEntry.invested += t.amount
+                } else {
+                  const abs = Math.abs(t.amount)
+                  mEntry.withdrawn += abs
+                  yEntry.withdrawn += abs
+                }
+              }
+            }
+            const sortedMonths = [...byMonth.keys()].sort()
+            if (sortedMonths.length === 0) {
+              return <p className="gt-sub py-6 text-center">Import a Detailed CAS to see monthly cashflows.</p>
+            }
+            const [startY, startM] = sortedMonths[0].split('-').map(Number)
+            const [endY, endM] = sortedMonths[sortedMonths.length - 1].split('-').map(Number)
+            let barsList: BarItem[] = []
+
+            if (cashflowRange === '3M' || cashflowRange === '6M' || cashflowRange === '1Y') {
+              const count = cashflowRange === '3M' ? 3 : cashflowRange === '6M' ? 6 : 12
+              for (let i = count - 1; i >= 0; i--) {
+                const d = new Date(endY, endM - 1 - i, 1)
+                const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
+                const existing = byMonth.get(ym)
+                const shortMon = d.toLocaleDateString('en-IN', { month: 'short' })
+                const fullLabel = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                const label = count <= 6 ? shortMon : shortMon.slice(0, 1)
+                barsList.push({
+                  key: ym,
+                  label,
+                  fullLabel,
+                  invested: existing?.invested ?? 0,
+                  withdrawn: existing?.withdrawn ?? 0,
+                })
+              }
+            } else if (cashflowRange === '3Y' || cashflowRange === '5Y') {
+              const yearsCount = cashflowRange === '3Y' ? 3 : 5
+              for (let i = yearsCount - 1; i >= 0; i--) {
+                const yr = String(endY - i)
+                const existing = byYear.get(yr)
+                barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
+              }
+            } else {
+              // All: 1 candle per year across the full history (or months if everything is in 1 year)
+              if (endY > startY) {
+                for (let y = startY; y <= endY; y++) {
+                  const yr = String(y)
+                  const existing = byYear.get(yr)
+                  barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
+                }
+              } else {
+                for (let m = startM; m <= endM; m++) {
+                  const ym = `${endY}-${String(m).padStart(2, '0')}`
+                  const existing = byMonth.get(ym)
+                  const dt = new Date(`${ym}-01T00:00:00`)
+                  const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' })
+                  const fullLabel = dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                  barsList.push({
+                    key: ym,
+                    label: endM - startM + 1 > 6 ? shortMon.slice(0, 1) : shortMon,
+                    fullLabel,
+                    invested: existing?.invested ?? 0,
+                    withdrawn: existing?.withdrawn ?? 0,
+                  })
+                }
+              }
+            }
+
+            const max = Math.max(1, ...barsList.flatMap((m) => [m.invested, m.withdrawn]))
+            const totalInv = barsList.reduce((s, m) => s + m.invested, 0)
+            const totalOut = barsList.reduce((s, m) => s + m.withdrawn, 0)
+            const net = totalInv - totalOut
+            const activeItem = hoveredFlowMonth ? barsList.find((m) => m.key === hoveredFlowMonth) ?? null : null
+            const dense = barsList.length > 6
+            const barWidth = dense ? (cashflowMode === 'both' ? 7 : 10) : 12
+            return (
+              <>
+                {activeItem && (
+                  <p className="mb-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                    {activeItem.fullLabel}:{' '}
+                    <span style={{ color: 'var(--primary)' }}>+{inr(activeItem.invested)}</span>
+                    {activeItem.withdrawn > 0 && (
+                      <>
+                        {' · '}
+                        <span style={{ color: 'var(--red)' }}>−{inr(activeItem.withdrawn)}</span>
+                      </>
+                    )}
+                  </p>
+                )}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    gap: dense ? 4 : 10,
+                    height: 120,
+                  }}
+                >
+                  {barsList.map((m) => (
+                    <button
+                      key={m.key}
+                      type="button"
+                      onClick={() => setHoveredFlowMonth((cur) => (cur === m.key ? null : m.key))}
+                      onMouseEnter={() => setHoveredFlowMonth(m.key)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 6,
+                        height: '100%',
+                        justifyContent: 'flex-end',
+                        padding: 0,
+                        minHeight: 0,
+                      }}
+                      aria-label={`${m.fullLabel}: invested ${inr(m.invested)}, withdrawn ${inr(m.withdrawn)}`}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: dense ? 2 : 3, height: 92 }}>
+                        {cashflowMode !== 'out' && (
+                          <i
+                            style={{
+                              display: 'block',
+                              width: barWidth,
+                              borderRadius: 6,
+                              background: 'var(--primary)',
+                              opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
+                              height: Math.max(m.invested > 0 ? 4 : 0, Math.round((m.invested / max) * 92)),
+                            }}
+                          />
+                        )}
+                        {cashflowMode !== 'in' && (
+                          <i
+                            style={{
+                              display: 'block',
+                              width: barWidth,
+                              borderRadius: 6,
+                              background: 'var(--red)',
+                              opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
+                              height: Math.max(m.withdrawn > 0 ? 4 : 0, Math.round((m.withdrawn / max) * 92)),
+                            }}
+                          />
+                        )}
+                      </div>
+                      <span style={{ fontSize: 10.5, color: 'var(--muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {m.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <div className="gt-legend">
+                  <span><i style={{ background: 'var(--primary)' }} />Invested {inrShort(totalInv)}</span>
+                  <span><i style={{ background: 'var(--red)' }} />Withdrawn {inrShort(totalOut)}</span>
+                  <span style={{ marginLeft: 'auto' }}>Net {net >= 0 ? '+' : '−'}{inr(Math.abs(net))}</span>
+                </div>
+              </>
+            )
+          })()}
+        </div>
+      </div>
+
+      {/* Prototype: Tax harvest */}
+      <div>
+        <div className="gt-sec-head">
+          <h3>Tax harvest</h3>
+        </div>
+        <TaxHarvestSection holdings={holdings} />
+      </div>
+
+      {/* Prototype: Capital gains (FIFO) */}
+      <div>
+        <div className="gt-sec-head">
+          <h3>Capital gains (FIFO)</h3>
+        </div>
+        <div className="gt-rows">
+          <div className="gt-row">
+            <span className="main"><b>Long-term gains this FY</b><span>Realised so far</span></span>
+            <span className="amt"><b>{anyTxns ? inr(ytd.ltcg) : '—'}</b></span>
+          </div>
+          <div className="gt-row">
+            <span className="main"><b>Unrealised LTCG</b><span>Across equity funds</span></span>
+            <span className="amt"><b>{anyTxns ? inr(totalLtcg) : '—'}</b></span>
+          </div>
+          <div className="gt-row">
+            <span className="main"><b>Short-term / debt gains</b><span>Slab &amp; STCG lots</span></span>
+            <span className="amt"><b>{anyTxns ? inr(totalStcg) : '—'}</b></span>
+          </div>
+        </div>
         <button
-          onClick={() => void loadHistories()}
-          disabled={loading}
-          className="rounded-lg border px-4 py-2 text-sm font-semibold disabled:opacity-50"
-          style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
+          type="button"
+          className="gt-btn"
+          onClick={() => setOpenGroup('actions')}
         >
-          {loading ? 'Loading NAV history…' : 'Refresh history'}
+          Redeem preview calculator
         </button>
       </div>
-      {error && (
-        <p
-          className="rounded-xl border px-4 py-3 text-sm"
-          style={{
-            background: 'var(--bg-surface)',
-            borderColor: 'var(--card-border)',
-            color: 'var(--error)',
-          }}
-        >
-          {error}
+
+      {/* Prototype: Buckets */}
+      <div id="bucketsSection" ref={bucketsSectionRef} className="scroll-mt-24">
+        <div className="gt-sec-head">
+          <h3>Buckets</h3>
+          <button
+            type="button"
+            className="gt-btn small"
+            onClick={() => {
+              haptics.tap()
+              setBucketPickId('')
+              setBucketDraft({
+                id: null,
+                name: '',
+                goalId: goals[0]?.id ?? null,
+                targetAmount: '',
+                members: {},
+              })
+            }}
+          >
+            + New bucket
+          </button>
+        </div>
+        <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+          Named groups of holdings, each linked to one goal. Tap a bucket for its holdings and splits.
         </p>
-      )}
+        {buckets.length === 0 ? (
+          <div className="gt-empty">
+            <b>No buckets yet</b>
+            Tap &ldquo;+ New bucket&rdquo; above to group holdings toward a goal.
+          </div>
+        ) : (
+          <div className="gt-rows">
+            {buckets.map((b) => {
+              const total = bucketValue(b, holdings).current
+              const g = goals.find((x) => x.id === b.goalId)
+              const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
+              const holdsSummary = members
+                .map((m) => {
+                  const h = holdings.find((x) => x.id === m.holdingId)
+                  if (!h) return null
+                  const amt = Math.round((h.currentValue * m.percent) / 100)
+                  const shortH = h.name.split(' — ')[0].split('-')[0].trim()
+                  const folioTag = h.folio ? ` …/${h.folio.slice(-2)}` : ''
+                  return `${shortH}${folioTag} ${inr(amt)}`
+                })
+                .filter(Boolean)
+                .join(' · ')
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  className="gt-row"
+                  onClick={() => {
+                    haptics.tap()
+                    setDetailBucketId(b.id)
+                  }}
+                >
+                  <span className="ic gold" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                      <polyline points="2 17 12 22 22 17" />
+                      <polyline points="2 12 12 17 22 12" />
+                    </svg>
+                  </span>
+                  <span className="main">
+                    <b>{b.name}</b>
+                    <span>{g ? `→ ${g.name}` : 'Unlinked'}</span>
+                    {holdsSummary && <span>{holdsSummary}</span>}
+                  </span>
+                  <span className="amt">
+                    <b>{inr(total)}</b>
+                    <span>
+                      {members.length} {members.length === 1 ? 'holding' : 'holdings'}
+                    </span>
+                  </span>
+                  <span className="chev" aria-hidden="true">›</span>
+                </button>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      <div className="gt-sec-head">
+        <h3>Detailed tools</h3>
+        <span className="gt-sub">Buckets · Rebalance · Risk · Tax lots</span>
+      </div>
 
       <div className="space-y-4">
         <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
@@ -732,7 +1191,7 @@ export default function AnalysisTab({
 
 
 
-                <div ref={bucketsSectionRef} className="mt-5 scroll-mt-24">
+                <div className="mt-5 scroll-mt-24">
 
                   <div className="flex flex-wrap items-center justify-between gap-2">
 
@@ -1167,877 +1626,6 @@ export default function AnalysisTab({
 
 
 
-                {bucketDraft && (() => {
-
-                  const totals = bucketPercentTotals(buckets, bucketDraft.id ?? undefined)
-
-                  const errors: string[] = []
-
-                  for (const [hid, p] of Object.entries(bucketDraft.members)) {
-
-                    if (p <= 0) continue
-
-                    const total = (totals[hid] ?? 0) + p
-
-                    if (total > 100) {
-
-                      const h = holdings.find((x) => x.id === hid)
-
-                      errors.push(`${h?.name ?? 'A fund'} totals ${total}% across buckets — max 100%.`)
-
-                    }
-
-                  }
-
-                  const draftGoal = goals.find((g) => g.id === bucketDraft.goalId)
-
-                  const draftMembers = bucketDraft.members
-
-                  // Map each holding -> where its % is already used in OTHER buckets
-
-                  const otherUsageByHolding: Record<string, { bucketName: string; goalName?: string; percent: number }[]> = {}
-
-                  for (const ob of buckets) {
-
-                    if (ob.id === bucketDraft.id) continue
-
-                    const og = goals.find((g) => g.id === ob.goalId)
-
-                    for (const m of Array.isArray(ob.members) ? ob.members : []) {
-
-                      if (m.percent <= 0) continue
-
-                      if (!otherUsageByHolding[m.holdingId]) otherUsageByHolding[m.holdingId] = []
-
-                      otherUsageByHolding[m.holdingId].push({
-
-                        bucketName: ob.name,
-
-                        goalName: og?.name,
-
-                        percent: m.percent,
-
-                      })
-
-                    }
-
-                  }
-
-                  const selectedCount = holdings.filter((h) => (draftMembers[h.id] ?? 0) > 0).length
-
-                  const availableCount = holdings.filter(
-
-                    (h) => freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined) > 0,
-
-                  ).length
-
-                  const fullyUsedCount = holdings.length - availableCount
-
-                  const selectedTotalValue = holdings.reduce(
-
-                    (s, h) => s + (h.currentValue * (draftMembers[h.id] ?? 0)) / 100,
-
-                    0,
-
-                  )
-
-                  const q = bucketSearch.trim().toLowerCase()
-
-                  const filteredHoldings = holdings
-
-                    .filter((h) => {
-
-                      if (bucketFilter === 'selected' && (draftMembers[h.id] ?? 0) <= 0) return false
-
-                      if (!q) return true
-
-                      const broker = (brokerDisplayName(h.broker) ?? '').toLowerCase()
-
-                      return (
-
-                        h.name.toLowerCase().includes(q) ||
-
-                        (h.folio ?? '').toLowerCase().includes(q) ||
-
-                        broker.includes(q)
-
-                      )
-
-                    })
-
-                    // Show funds with remaining % first, fully assigned at the bottom
-
-                    .sort((a, b) => {
-
-                      const fa = freePercentForHolding(buckets, a.id, bucketDraft.id ?? undefined)
-
-                      const fb = freePercentForHolding(buckets, b.id, bucketDraft.id ?? undefined)
-
-                      if (fa > 0 && fb === 0) return -1
-
-                      if (fa === 0 && fb > 0) return 1
-
-                      return 0
-
-                    })
-
-                  const saveDraft = () => {
-
-                    if (errors.length > 0 || !bucketDraft.name.trim()) return
-
-                    const members = Object.entries(bucketDraft.members)
-
-                      .filter(([, p]) => p > 0)
-
-                      .map(([holdingId, percent]) => ({ holdingId, percent }))
-
-                    const b: Bucket = {
-
-                      id: bucketDraft.id ?? uid('bucket'),
-
-                      name: bucketDraft.name.trim(),
-
-                      goalId: bucketDraft.goalId,
-
-                      targetAmount: bucketDraft.targetAmount ? Number(bucketDraft.targetAmount) : undefined,
-
-                      members,
-
-                    }
-
-                    onUpdateBuckets(
-
-                      bucketDraft.id ? buckets.map((x) => (x.id === bucketDraft.id ? b : x)) : [...buckets, b],
-
-                    )
-
-                    setBucketDraft(null)
-
-                  }
-
-                  return createPortal(
-
-                    <div
-
-                      className="fixed inset-x-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4"
-
-                      style={
-
-                        vvRect
-
-                          ? { top: `${vvRect.top}px`, height: `${vvRect.height}px` }
-
-                          : { top: 0, bottom: 0 }
-
-                      }
-
-                      role="dialog"
-
-                      aria-modal="true"
-
-                      aria-label={bucketDraft.id ? 'Edit bucket' : 'New bucket'}
-
-                    >
-
-                      <button
-
-                        type="button"
-
-                        aria-label="Close bucket editor"
-
-                        onClick={() => {
-
-                          haptics.tap()
-
-                          setBucketDraft(null)
-
-                        }}
-
-                        className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
-
-                      />
-
-                      <div
-
-                        className="relative z-10 flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden rounded-t-3xl border shadow-2xl sm:rounded-3xl"
-
-                        style={{
-
-                          background: 'var(--bg-surface)',
-
-                          borderColor: 'var(--border-strong)',
-
-                          animation: 'sheetUp 0.25s var(--ease) both',
-
-                          maxHeight: vvRect ? `${Math.max(240, Math.floor(vvRect.height * 0.94))}px` : undefined,
-
-                        }}
-
-                      >
-
-                        {/* Pinned modal header */}
-
-                        <div
-
-                          className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3.5 sm:px-6"
-
-                          style={{ borderColor: 'var(--border)' }}
-
-                        >
-
-                          <div className="min-w-0">
-
-                            <div className="flex flex-wrap items-center gap-2">
-
-                              <h3 className="text-base font-bold sm:text-lg" style={{ color: 'var(--text)' }}>
-
-                                {bucketDraft.id ? 'Edit bucket' : 'Create bucket'}
-
-                              </h3>
-
-                              <span
-
-                                className="rounded-full px-2.5 py-0.5 text-xs font-semibold"
-
-                                style={{ background: 'var(--accent-soft)', color: 'var(--primary)' }}
-
-                              >
-
-                                {inr(selectedTotalValue)} · {selectedCount} fund{selectedCount === 1 ? '' : 's'}
-
-                              </span>
-
-                            </div>
-
-                            <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-
-                              {availableCount} fund{availableCount === 1 ? '' : 's'} with remaining %
-
-                              {fullyUsedCount > 0 ? ` · ${fullyUsedCount} fully assigned to other buckets` : ''}
-
-                            </p>
-
-                          </div>
-
-                          <button
-
-                            type="button"
-
-                            onClick={() => {
-
-                              haptics.tap()
-
-                              setBucketDraft(null)
-
-                            }}
-
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border text-sm"
-
-                            style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
-
-                            aria-label="Close"
-
-                          >
-
-                            ✕
-
-                          </button>
-
-                        </div>
-
-
-
-                        {/* Scrollable body */}
-
-                        <div className="flex-1 space-y-4 overflow-y-auto p-4 sm:p-6">
-
-                          <div className="grid gap-3 sm:grid-cols-3">
-
-                            <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-
-                              Bucket name
-
-                              <input
-
-                                autoFocus
-
-                                value={bucketDraft.name}
-
-                                onChange={(e) => setBucketDraft({ ...bucketDraft, name: e.target.value })}
-
-                                placeholder="e.g. Core equity"
-
-                                className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-
-                              />
-
-                            </label>
-
-                            <div className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-
-                              <SheetSelect
-
-                                value={bucketDraft.goalId ?? ''}
-
-                                options={[
-
-                                  { value: '', label: 'No goal — just a group' },
-
-                                  ...goals.map((g) => ({ value: g.id, label: g.name })),
-
-                                ]}
-
-                                onChange={(v) => setBucketDraft({ ...bucketDraft, goalId: v || null })}
-
-                                label="Goal (optional)"
-
-                                ariaLabel="Goal for this bucket"
-
-                              />
-
-                            </div>
-
-                            <label className="block text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-
-                              Target (optional)
-
-                              <input
-
-                                type="number"
-
-                                min={0}
-
-                                value={bucketDraft.targetAmount}
-
-                                onChange={(e) => setBucketDraft({ ...bucketDraft, targetAmount: e.target.value })}
-
-                                placeholder={draftGoal ? `Goal: ${inr(draftGoal.targetAmount)}` : 'e.g. 500000'}
-
-                                className="mt-1 w-full rounded-xl border px-3 py-2 text-sm"
-
-                              />
-
-                            </label>
-
-                          </div>
-
-
-
-                          {/* Search + filter */}
-
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-
-                            <div className="flex rounded-full border p-0.5 text-xs" style={{ borderColor: 'var(--border)' }}>
-
-                              <button
-
-                                type="button"
-
-                                onClick={() => setBucketFilter('all')}
-
-                                className="rounded-full px-3 py-1 font-semibold transition"
-
-                                style={
-
-                                  bucketFilter === 'all'
-
-                                    ? { background: 'var(--primary)', color: 'var(--on-primary)' }
-
-                                    : { color: 'var(--muted)' }
-
-                                }
-
-                              >
-
-                                All ({holdings.length})
-
-                              </button>
-
-                              <button
-
-                                type="button"
-
-                                onClick={() => setBucketFilter('selected')}
-
-                                className="rounded-full px-3 py-1 font-semibold transition"
-
-                                style={
-
-                                  bucketFilter === 'selected'
-
-                                    ? { background: 'var(--primary)', color: 'var(--on-primary)' }
-
-                                    : { color: 'var(--muted)' }
-
-                                }
-
-                              >
-
-                                Selected ({selectedCount})
-
-                              </button>
-
-                            </div>
-
-                            <input
-
-                              type="search"
-
-                              value={bucketSearch}
-
-                              onChange={(e) => setBucketSearch(e.target.value)}
-
-                              placeholder="Search fund, folio, broker…"
-
-                              className="w-full rounded-full border px-3 py-1.5 text-xs sm:w-60"
-
-                            />
-
-                          </div>
-
-
-
-                          <div className="space-y-2.5">
-
-                            {filteredHoldings.length === 0 && (
-
-                              <p className="rounded-2xl border px-4 py-6 text-center text-xs" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
-
-                                No holdings match your filter.
-
-                              </p>
-
-                            )}
-
-                            {filteredHoldings.map((h) => {
-
-                              const cur = bucketDraft.members[h.id] ?? 0
-
-                              const free = freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined)
-
-                              const usedElsewhere = 100 - free
-
-                              const otherUses = otherUsageByHolding[h.id] ?? []
-
-                              const broker = brokerDisplayName(h.broker)
-
-                              const isActive = cur > 0
-
-                              const isFullyLocked = free === 0
-
-                              return (
-
-                                <div
-
-                                  key={h.id}
-
-                                  className={`rounded-2xl border p-3.5 transition ${isFullyLocked ? 'opacity-70' : ''}`}
-
-                                  style={{
-
-                                    borderColor: isActive ? 'var(--accent-border)' : 'var(--border)',
-
-                                    background: isActive ? 'var(--accent-soft)' : 'var(--card)',
-
-                                  }}
-
-                                >
-
-                                  <div className="flex items-start justify-between gap-3">
-
-                                    <div className="min-w-0 flex-1">
-
-                                      <div className="flex flex-wrap items-center gap-2">
-
-                                        <p className="truncate text-sm font-semibold" style={{ color: 'var(--text)' }}>
-
-                                          {h.name}
-
-                                        </p>
-
-                                        {isFullyLocked ? (
-
-                                          <span
-
-                                            className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-
-                                            style={{ background: 'var(--bg-surface)', color: 'var(--muted)' }}
-
-                                          >
-
-                                            Fully assigned (0% left)
-
-                                          </span>
-
-                                        ) : (
-
-                                          <span
-
-                                            className="rounded-full px-2 py-0.5 text-[10px] font-bold"
-
-                                            style={{ background: 'rgba(16, 185, 129, 0.12)', color: 'var(--green)' }}
-
-                                          >
-
-                                            {free}% remaining
-
-                                          </span>
-
-                                        )}
-
-                                      </div>
-
-                                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-
-                                        {h.folio && (
-
-                                          <span
-
-                                            className="rounded-md border px-1.5 py-0.5 font-medium"
-
-                                            style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-
-                                          >
-
-                                            Folio {h.folio}
-
-                                          </span>
-
-                                        )}
-
-                                        {broker && (
-
-                                          <span
-
-                                            className="rounded-md border px-1.5 py-0.5 font-medium"
-
-                                            style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}
-
-                                          >
-
-                                            {broker}
-
-                                          </span>
-
-                                        )}
-
-                                        <span style={{ color: 'var(--muted)' }}>
-
-                                          Total {inr(h.currentValue)}
-
-                                        </span>
-
-                                      </div>
-
-                                      {otherUses.length > 0 && (
-
-                                        <p className="mt-1 text-[11px]" style={{ color: 'var(--muted)' }}>
-
-                                          Used in:{' '}
-
-                                          {otherUses
-
-                                            .map((u) => `${u.bucketName}${u.goalName ? ` (${u.goalName})` : ''} ${u.percent}%`)
-
-                                            .join(', ')}
-
-                                        </p>
-
-                                      )}
-
-                                    </div>
-
-                                    <div className="shrink-0 text-right">
-
-                                      <p className="text-sm font-bold" style={{ color: isActive ? 'var(--primary)' : 'var(--text)' }}>
-
-                                        {isFullyLocked && !isActive ? '—' : inr((h.currentValue * cur) / 100)}
-
-                                      </p>
-
-                                      <p className="text-[11px] font-semibold" style={{ color: isFullyLocked && isActive ? 'var(--error)' : 'var(--muted)' }}>
-
-                                        {isFullyLocked
-
-                                          ? isActive
-
-                                            ? `${cur}% here (over 100% cap)`
-
-                                            : '100% used'
-
-                                          : `${cur}% selected`}
-
-                                      </p>
-
-                                    </div>
-
-                                  </div>
-
-
-
-                                  {/* Stacked allocation bar: other buckets (muted) + this bucket (brand red) + remaining */}
-
-                                  <div className="mt-2.5 flex h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--bg-surface)' }}>
-
-                                    {usedElsewhere > 0 && (
-
-                                      <div
-
-                                        style={{ width: `${Math.min(100, usedElsewhere)}%`, background: 'var(--border-strong)' }}
-
-                                        title={`${usedElsewhere}% used in other buckets`}
-
-                                      />
-
-                                    )}
-
-                                    {cur > 0 && (
-
-                                      <div
-
-                                        style={{ width: `${Math.min(free, cur)}%`, background: 'var(--primary)' }}
-
-                                        title={`${cur}% in this bucket`}
-
-                                      />
-
-                                    )}
-
-                                  </div>
-
-
-
-                                  {(!isFullyLocked || cur > 0) && (
-
-                                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-
-                                      <div className="flex flex-wrap items-center gap-1.5">
-
-                                        {cur > 0 && (
-
-                                          <button
-
-                                            type="button"
-
-                                            onClick={() => {
-
-                                              haptics.selection()
-
-                                              setBucketDraft({
-
-                                                ...bucketDraft,
-
-                                                members: { ...bucketDraft.members, [h.id]: 0 },
-
-                                              })
-
-                                            }}
-
-                                            className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
-
-                                            style={{ borderColor: 'var(--border-strong)', color: isFullyLocked ? 'var(--error)' : 'var(--muted)' }}
-
-                                          >
-
-                                            {isFullyLocked ? 'Remove from this bucket' : 'Clear'}
-
-                                          </button>
-
-                                        )}
-
-                                        {!isFullyLocked && [25, 50, 75, 100].map((preset) => {
-
-                                          const val = Math.min(free, preset)
-
-                                          if (val <= 0) return null
-
-                                          if (preset === 100 && free < 100 && [25, 50, 75].includes(free)) return null
-
-                                          const label = preset === 100 && free < 100 ? `All (${free}%)` : `${val}%`
-
-                                          const activePreset = cur === val
-
-                                          return (
-
-                                            <button
-
-                                              key={preset}
-
-                                              type="button"
-
-                                              onClick={() => {
-
-                                                haptics.selection()
-
-                                                setBucketDraft({
-
-                                                  ...bucketDraft,
-
-                                                  members: { ...bucketDraft.members, [h.id]: val },
-
-                                                })
-
-                                              }}
-
-                                              className="rounded-full border px-2.5 py-1 text-[11px] font-semibold transition"
-
-                                              style={
-
-                                                activePreset
-
-                                                  ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
-
-                                                  : { borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }
-
-                                              }
-
-                                            >
-
-                                              {label}
-
-                                            </button>
-
-                                          )
-
-                                        })}
-
-                                      </div>
-
-                                      {!isFullyLocked && (
-
-                                        <div className="flex items-center gap-1.5">
-
-                                          <span className="text-[11px]" style={{ color: 'var(--muted)' }}>Custom</span>
-
-                                        <input
-
-                                          type="number"
-
-                                          min={0}
-
-                                          max={free}
-
-                                          placeholder="0"
-
-                                          value={cur === 0 ? '' : String(cur)}
-
-                                          onFocus={(e) => e.currentTarget.select()}
-
-                                          onChange={(e) => {
-
-                                            const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
-
-                                            setBucketDraft({
-
-                                              ...bucketDraft,
-
-                                              members: { ...bucketDraft.members, [h.id]: Math.max(0, Math.min(free, Number(cleaned) || 0)) },
-
-                                            })
-
-                                          }}
-
-                                          className="w-16 rounded-lg border px-2 py-1 text-right text-sm font-semibold"
-
-                                          aria-label={`${h.name} percent in bucket`}
-
-                                        />
-
-                                        <span className="text-xs font-semibold" style={{ color: 'var(--muted)' }}>%</span>
-
-                                      </div>
-
-                                      )}
-
-                                    </div>
-
-                                  )}
-
-                                </div>
-
-                              )
-
-                            })}
-
-                          </div>
-
-                        </div>
-
-
-
-                        {/* Pinned footer */}
-
-                        <div
-
-                          className="shrink-0 border-t px-4 py-3 sm:px-6"
-
-                          style={{ borderColor: 'var(--border)' }}
-
-                        >
-
-                          {errors.length > 0 && (
-
-                            <ul className="mb-2 space-y-1 text-xs font-medium" style={{ color: 'var(--error)' }}>
-
-                              {errors.map((e) => <li key={e}>{e}</li>)}
-
-                            </ul>
-
-                          )}
-
-                          <div className="flex items-center justify-end gap-2">
-
-                            <button
-
-                              type="button"
-
-                              onClick={() => {
-
-                                haptics.tap()
-
-                                setBucketDraft(null)
-
-                              }}
-
-                              className="rounded-full border px-4 py-2 text-xs font-semibold sm:text-sm"
-
-                              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-secondary)' }}
-
-                            >
-
-                              Cancel
-
-                            </button>
-
-                            <button
-
-                              type="button"
-
-                              onClick={saveDraft}
-
-                              disabled={errors.length > 0 || !bucketDraft.name.trim()}
-
-                              className="btn-primary disabled:opacity-50"
-
-                            >
-
-                              {bucketDraft.id ? 'Save changes' : 'Create bucket'}
-
-                            </button>
-
-                          </div>
-
-                        </div>
-
-                      </div>
-
-                    </div>,
-
-                    document.body,
-
-                  )
-
-                })()}
 
 
 
@@ -2210,14 +1798,18 @@ export default function AnalysisTab({
                             <div className="min-w-0">
                               <FundPicker
                                 value={redeemHolding?.id ?? ''}
-                                options={holdings.map((h) => ({
-                                  value: h.id,
-                                  label: shortFundName(h.name),
-                                  sub:
+                                options={holdings.map((h) => {
+                                  const folioTag = h.folio ? `Folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : null
+                                  const unitsVal =
                                     h.units != null
                                       ? `${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · ${inr(h.currentValue)}`
-                                      : inr(h.currentValue),
-                                }))}
+                                      : inr(h.currentValue)
+                                  return {
+                                    value: h.id,
+                                    label: shortFundName(h.name),
+                                    sub: folioTag ? `${folioTag} · ${unitsVal}` : unitsVal,
+                                  }
+                                })}
                                 onChange={(v) => setRedeemId(v)}
                                 label="Fund"
                                 ariaLabel="Fund to preview redeeming"
@@ -2789,6 +2381,13 @@ export default function AnalysisTab({
               </div>
 
               <Section
+                title="Tax harvest"
+                sub="Use your ₹1.25L yearly LTCG exemption before 31 March."
+              >
+                <TaxHarvestSection holdings={holdings} />
+              </Section>
+
+              <Section
                 title="Capital gains — FIFO lots"
                 sub="Oldest units sold first (FIFO). Equity over 12 months is LTCG, under is STCG — ₹1.25L yearly LTCG exemption."
               >
@@ -2892,6 +2491,411 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
       </div>
+
+      {/* Prototype: Bucket Detail bottom sheet */}
+      {detailBucketId && (() => {
+        const b = buckets.find((x) => x.id === detailBucketId)
+        if (!b) return null
+        const g = goals.find((x) => x.id === b.goalId)
+        const total = bucketValue(b, holdings).current
+        const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
+        return createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label={b.name}
+          >
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setDetailBucketId(null)
+              }}
+              aria-hidden
+            />
+            <div
+              className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+              style={{
+                background: 'var(--surface)',
+                borderColor: 'var(--border)',
+                maxHeight: '85dvh',
+                overflowY: 'auto',
+              }}
+            >
+              <div
+                className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden"
+                style={{ background: 'var(--border)' }}
+                aria-hidden
+              />
+              <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                {b.name}
+              </h3>
+              <p className="gt-sub mt-1">Linked goal · {g ? g.name : 'Unlinked'}</p>
+              <div
+                style={{
+                  fontSize: 30,
+                  fontWeight: 800,
+                  letterSpacing: '-0.02em',
+                  marginTop: 14,
+                  color: 'var(--text)',
+                }}
+              >
+                {inr(total)}
+              </div>
+              <div className="gt-rows" style={{ marginTop: 8 }}>
+                {members.map((m) => {
+                  const h = holdings.find((x) => x.id === m.holdingId)
+                  if (!h) return null
+                  const amt = Math.round((h.currentValue * m.percent) / 100)
+                  const sharePct = total > 0 ? (amt / total) * 100 : 0
+                  return (
+                    <div key={m.holdingId} className="gt-row">
+                      <span className="ic gold" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                          <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                          <polyline points="2 17 12 22 22 17" />
+                          <polyline points="2 12 12 17 22 12" />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>
+                          {h.name}
+                          {h.folio ? ` · Folio ${h.folio}` : ''}
+                        </b>
+                        <span>
+                          {sharePct.toFixed(1)}% of this bucket
+                          {m.percent < 100 ? ` · ${m.percent}% of fund` : ''}
+                        </span>
+                      </span>
+                      <span className="amt">
+                        <b>{inr(amt)}</b>
+                        <span className="gt-pill gold">{sharePct.toFixed(1)}%</span>
+                      </span>
+                    </div>
+                  )
+                })}
+                <div className="gt-row">
+                  <span className="main">
+                    <b>Total</b>
+                    <span>
+                      {members.length} {members.length === 1 ? 'holding' : 'holdings'} · splits total 100%
+                    </span>
+                  </span>
+                  <span className="amt">
+                    <b>{inr(total)}</b>
+                  </span>
+                </div>
+              </div>
+              <div className="gt-btn-row">
+                <button
+                  type="button"
+                  className="gt-btn"
+                  onClick={() => {
+                    haptics.tap()
+                    setDetailBucketId(null)
+                    setBucketPickId('')
+                    setBucketDraft({
+                      id: b.id,
+                      name: b.name,
+                      goalId: b.goalId ?? null,
+                      targetAmount: b.targetAmount != null ? String(b.targetAmount) : '',
+                      members: Object.fromEntries(members.map((m) => [m.holdingId, m.percent])),
+                    })
+                  }}
+                >
+                  Edit bucket
+                </button>
+                <button
+                  type="button"
+                  className="gt-btn ghost"
+                  onClick={() => {
+                    haptics.tap()
+                    setDetailBucketId(null)
+                  }}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )
+      })()}
+
+      {/* Prototype: New / Edit Bucket bottom sheet */}
+      {bucketDraft && (() => {
+        const totals = bucketPercentTotals(buckets, bucketDraft.id ?? undefined)
+        const selectedHoldings = holdings.filter((h) => (bucketDraft.members[h.id] ?? 0) > 0)
+        const availableHoldings = holdings.filter(
+          (h) =>
+            (bucketDraft.members[h.id] ?? 0) <= 0 &&
+            freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined) > 0,
+        )
+        const activePickId = availableHoldings.some((h) => h.id === bucketPickId)
+          ? bucketPickId
+          : availableHoldings[0]?.id ?? ''
+        const errors: string[] = []
+        for (const [hid, p] of Object.entries(bucketDraft.members)) {
+          if (p <= 0) continue
+          const usedElsewhere = totals[hid] ?? 0
+          if (usedElsewhere + p > 100) {
+            const h = holdings.find((x) => x.id === hid)
+            errors.push(`${h?.name ?? 'A fund'} totals ${usedElsewhere + p}% across buckets — max 100%.`)
+          }
+        }
+        const draftTotal = selectedHoldings.reduce(
+          (s, h) => s + Math.round((h.currentValue * (bucketDraft.members[h.id] ?? 0)) / 100),
+          0,
+        )
+        const canSave = bucketDraft.name.trim().length > 0 && selectedHoldings.length > 0 && errors.length === 0
+        const saveDraft = () => {
+          if (!canSave) return
+          haptics.tap()
+          const members = Object.entries(bucketDraft.members)
+            .filter(([, p]) => p > 0)
+            .map(([holdingId, percent]) => ({ holdingId, percent }))
+          const b: Bucket = {
+            id: bucketDraft.id ?? uid('bucket'),
+            name: bucketDraft.name.trim(),
+            goalId: bucketDraft.goalId,
+            targetAmount: bucketDraft.targetAmount ? Number(bucketDraft.targetAmount) : undefined,
+            members,
+          }
+          onUpdateBuckets(
+            bucketDraft.id ? buckets.map((x) => (x.id === bucketDraft.id ? b : x)) : [...buckets, b],
+          )
+          setBucketDraft(null)
+        }
+        const hint =
+          selectedHoldings.length === 0
+            ? 'Add at least one holding.'
+            : errors.length > 0
+              ? errors[0]
+              : !bucketDraft.name.trim()
+                ? 'Give the bucket a name to finish.'
+                : 'Ready to save.'
+
+        return createPortal(
+          <div
+            className="fixed inset-x-0 z-[100] flex items-end justify-center sm:items-center"
+            style={
+              vvRect
+                ? { top: `${vvRect.top}px`, height: `${vvRect.height}px` }
+                : { top: 0, bottom: 0 }
+            }
+            role="dialog"
+            aria-modal="true"
+            aria-label={bucketDraft.id ? 'Edit bucket' : 'New bucket'}
+          >
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setBucketDraft(null)
+              }}
+              aria-hidden
+            />
+            <div
+              className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+              style={{
+                background: 'var(--surface)',
+                borderColor: 'var(--border)',
+                maxHeight: vvRect ? `${Math.max(260, vvRect.height - 20)}px` : '85dvh',
+                overflowY: 'auto',
+              }}
+            >
+              <div
+                className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden"
+                style={{ background: 'var(--border)' }}
+                aria-hidden
+              />
+              <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                {bucketDraft.id ? 'Edit bucket' : 'New bucket'}
+              </h3>
+              <p className="gt-sub mt-1">
+                Name the bucket, link it to a goal, then add holdings and choose what % of each fund goes here.
+              </p>
+
+              <div className="gt-field">
+                <label htmlFor="bucketName">Bucket name</label>
+                <input
+                  id="bucketName"
+                  placeholder="e.g. Kanika"
+                  value={bucketDraft.name}
+                  onChange={(e) => setBucketDraft({ ...bucketDraft, name: e.target.value })}
+                  autoComplete="off"
+                />
+              </div>
+
+              <div className="gt-field">
+                <label htmlFor="bucketGoal">Link to goal</label>
+                <select
+                  id="bucketGoal"
+                  value={bucketDraft.goalId ?? ''}
+                  onChange={(e) => setBucketDraft({ ...bucketDraft, goalId: e.target.value || null })}
+                >
+                  <option value="">Unlinked (no goal)</option>
+                  {goals.map((g) => (
+                    <option key={g.id} value={g.id}>
+                      {g.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="gt-field">
+                <label htmlFor="bucketHoldingSel">Holdings</label>
+                {availableHoldings.length > 0 ? (
+                  <div className="gt-bucket-pick">
+                    <select
+                      id="bucketHoldingSel"
+                      aria-label="Holding to add"
+                      value={activePickId}
+                      onChange={(e) => setBucketPickId(e.target.value)}
+                    >
+                      {availableHoldings.map((h) => (
+                        <option key={h.id} value={h.id}>
+                          {h.name}
+                          {h.folio ? ` ${h.folio}` : ''} · {inr(h.currentValue)}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="gt-btn small"
+                      onClick={() => {
+                        if (!activePickId) return
+                        haptics.tap()
+                        const free = freePercentForHolding(buckets, activePickId, bucketDraft.id ?? undefined)
+                        setBucketDraft({
+                          ...bucketDraft,
+                          members: { ...bucketDraft.members, [activePickId]: free > 0 ? free : 100 },
+                        })
+                      }}
+                    >
+                      Add holding
+                    </button>
+                  </div>
+                ) : (
+                  <p className="gt-sub" style={{ margin: 0 }}>
+                    Every holding is already allocated in this or other buckets.
+                  </p>
+                )}
+              </div>
+
+              {selectedHoldings.length > 0 ? (
+                <div style={{ marginTop: 8 }}>
+                  {selectedHoldings.map((h) => {
+                    const pctVal = bucketDraft.members[h.id] ?? 0
+                    const maxAllowed = freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined)
+                    const inBucketAmt = Math.round((h.currentValue * pctVal) / 100)
+                    return (
+                      <div key={h.id} className="gt-bucket-hold">
+                        <span className="main">
+                          <b>
+                            {h.name}
+                            {h.folio ? ` ${h.folio}` : ''}
+                          </b>
+                          <span>
+                            {inr(inBucketAmt)} in this bucket
+                            {maxAllowed < 100 ? ` · max ${maxAllowed}% free` : ''}
+                          </span>
+                        </span>
+                        <span className="gt-pct-wrap">
+                          <input
+                            className="gt-pct-input"
+                            inputMode="decimal"
+                            value={pctVal}
+                            aria-label={`Percentage of ${h.name}`}
+                            onChange={(e) => {
+                              const raw = Number(e.target.value.replace(/[^0-9.]/g, ''))
+                              const clamped = Number.isFinite(raw) ? Math.max(0, Math.min(100, raw)) : 0
+                              setBucketDraft({
+                                ...bucketDraft,
+                                members: { ...bucketDraft.members, [h.id]: clamped },
+                              })
+                            }}
+                          />
+                          %
+                        </span>
+                        <button
+                          type="button"
+                          className="gt-icon-btn"
+                          aria-label={`Remove ${h.name}`}
+                          onClick={() => {
+                            haptics.tap()
+                            const next = { ...bucketDraft.members }
+                            delete next[h.id]
+                            setBucketDraft({ ...bucketDraft, members: next })
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M18 6 6 18M6 6l12 12" />
+                          </svg>
+                        </button>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="gt-sub" style={{ marginTop: 14 }}>
+                  No holdings yet — add one above, then set its percentage allocation.
+                </p>
+              )}
+
+              <div className="gt-sec-head" style={{ marginTop: 20 }}>
+                <h3>Bucket total</h3>
+                <span className="gt-pill gold">
+                  {inr(draftTotal)} · {selectedHoldings.length}{' '}
+                  {selectedHoldings.length === 1 ? 'holding' : 'holdings'}
+                </span>
+              </div>
+              <div className="gt-progress">
+                <i
+                  className={canSave ? 'green' : ''}
+                  style={{ width: `${selectedHoldings.length > 0 ? 100 : 0}%` }}
+                />
+              </div>
+              <p className="gt-sub" style={{ marginTop: 8 }}>
+                {hint}
+              </p>
+
+              <button type="button" className="gt-btn" disabled={!canSave} onClick={saveDraft}>
+                {bucketDraft.id ? 'Save changes' : 'Create bucket'}
+              </button>
+              <button
+                type="button"
+                className="gt-btn ghost"
+                onClick={() => {
+                  haptics.tap()
+                  setBucketDraft(null)
+                }}
+              >
+                Cancel
+              </button>
+              {bucketDraft.id && (
+                <button
+                  type="button"
+                  className="gt-btn ghost"
+                  style={{ color: 'var(--red)' }}
+                  onClick={() => {
+                    haptics.tap()
+                    const id = bucketDraft.id!
+                    setBucketDraft(null)
+                    setDeleteBucketId(id)
+                  }}
+                >
+                  Delete bucket
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )
+      })()}
     </div>
   )
 }

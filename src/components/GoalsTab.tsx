@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats } from '../lib/goals'
 import GoalCharts from './GoalCharts'
+import CashOutPlanSection from './CashOutPlanSection'
 import Explain from './Explain'
 import { bucketValue } from '../lib/buckets'
 import { dayChangeForHolding, finishDateISO, glideEquityPct, monthsToReach, projectRange } from '../lib/analysis'
@@ -204,6 +205,7 @@ export default function GoalsTab({
   onUpdateMcAssumptions,
   onUpdateGoals,
   onManageBuckets,
+  onOpenBreakGlass,
 }: {
   goals: Goal[]
   holdings: Holding[]
@@ -216,7 +218,9 @@ export default function GoalsTab({
   onUpdateGoals: (goals: Goal[]) => void
   /** Jump to the Analysis tab's buckets. */
   onManageBuckets?: (bucketId?: string) => void
+  onOpenBreakGlass?: () => void
 }) {
+  const [cashOutOpenByGoal, setCashOutOpenByGoal] = useState<Record<string, boolean>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState<Goal | null>(null)
@@ -226,7 +230,7 @@ export default function GoalsTab({
   const [bucketsOpenByGoal, setBucketsOpenByGoal] = useState<Record<string, boolean>>({})
   const [landsOpenByGoal, setLandsOpenByGoal] = useState<Record<string, boolean>>({})
   const [goalSearch, setGoalSearch] = useState('')
-  const [goalStatus, setGoalStatus] = useState<'all' | 'in_progress' | 'reached' | 'unfunded'>('all')
+  const [goalStatus, setGoalStatus] = useState<'all' | 'due_soon' | 'long_term' | 'not_started'>('all')
   const [goalSort, setGoalSort] = useState<'date' | 'progress' | 'current' | 'target' | 'name'>('date')
   const [groupOpen, setGroupOpen] = useState(false)
   const formRef = useRef<HTMLDivElement>(null)
@@ -243,13 +247,8 @@ export default function GoalsTab({
     }
     prevFormOpen.current = formOpen
   }, [formOpen])
-  // One row expanded at a time. Default: the selected goal (Retirement when
-  // nothing is picked), else the first goal by target date.
-  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(() => {
-    if (selectedGoalId && goals.some((g) => g.id === selectedGoalId)) return selectedGoalId
-    const first = [...goals].sort((a, b) => a.targetDate.localeCompare(b.targetDate))[0]
-    return first?.id ?? null
-  })
+  // Dedicated Goal Detail screen (null = show Goals list).
+  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null)
   // Tapping a GoalSelector chip (in App) expands that goal. Only on a real
   // change of selection — never on mount.
   const prevSelectedGoalId = useRef(selectedGoalId)
@@ -266,9 +265,9 @@ export default function GoalsTab({
   const filteredSortedStats = useMemo(() => {
     const q = goalSearch.trim().toLowerCase()
     const list = stats.filter((s) => {
-      if (goalStatus === 'reached' && s.gap > 0) return false
-      if (goalStatus === 'in_progress' && (s.gap <= 0 || s.current <= 0)) return false
-      if (goalStatus === 'unfunded' && s.current > 0) return false
+      if (goalStatus === 'due_soon' && s.monthsLeft > 12) return false
+      if (goalStatus === 'long_term' && s.monthsLeft <= 12) return false
+      if (goalStatus === 'not_started' && s.current > 0) return false
       if (!q) return true
       return s.goal.name.toLowerCase().includes(q)
     })
@@ -468,267 +467,349 @@ export default function GoalsTab({
       annualVol: inputs.annualVol,
     })
 
+    void dayChange
+    void dayChangeKnown
+    void x
+    void finish
+    void ahead
+    void confirmDeleteId
+    void setConfirmDeleteId
+    void showMcSettings
+    void setShowMcSettings
+    void bucketsOpenByGoal
+    void setBucketsOpenByGoal
+    void landsOpenByGoal
+    void setLandsOpenByGoal
+    void mcSettingsPanel
+    void GoalCharts
+
+    const ringPct = Math.min(100, Math.round(s.progressPct))
+    const r = 50
+    const circ = 2 * Math.PI * r
+    const dashOff = circ * (1 - ringPct / 100)
+    const projPts = [
+      s.current,
+      s.current + (range.expected - s.current) * 0.3,
+      s.current + (range.expected - s.current) * 0.62,
+      range.expected,
+    ]
+    const allChartVals = [...projPts, g.targetAmount]
+    const cMin = Math.min(...allChartVals)
+    const cMax = Math.max(...allChartVals)
+    const cSpan = cMax - cMin || 1
+    const toChartPts = (arr: number[]) =>
+      arr
+        .map((v, i) => `${(8 + (i * 324) / (arr.length - 1)).toFixed(1)},${(136 - ((v - cMin) / cSpan) * 116).toFixed(1)}`)
+        .join(' ')
+
+    const mcProb = mc.probabilityPct
+    const mcTone = mcProb === 0 ? 'red' : mcProb < 5 ? 'amber' : mcProb >= 99.5 ? 'green' : 'gold'
+    const mcEnds = mcProb === 0 ? [92, 104, 116, 128] : mcProb < 5 ? [58, 84, 108, 130] : mcProb >= 99.5 ? [18, 30, 44, 62] : [24, 48, 76, 112]
+    const mcColors = ['var(--green)', 'var(--primary)', 'var(--blue)', 'var(--red)']
+
     return (
-      <div className="space-y-4 pt-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => startEdit(g)}
-            className="min-h-0 rounded-lg border px-3 py-1.5 text-xs font-semibold"
-            style={{ borderColor: 'var(--card-border)', color: 'var(--text-primary)', background: 'var(--card-bg)' }}
-          >
-            Edit target
-          </button>
-          <button
-            type="button"
-            onClick={() => setConfirmDeleteId(g.id)}
-            className="min-h-0 rounded-lg border px-3 py-1.5 text-xs font-semibold"
-            style={{ borderColor: 'var(--error)', color: 'var(--error)' }}
-          >
-            Delete
-          </button>
-        </div>
-        <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
-          <Rowline
-            label="Per-goal XIRR · 1-day change"
-            value={
-              <>
-                <span style={{ color: x == null ? 'var(--text-primary)' : x >= 0 ? 'var(--success)' : 'var(--error)' }}>{x != null ? pct(x * 100, 1) : '—'}</span>
-                {' · '}
-                <span style={{ color: !dayChangeKnown ? 'var(--text-primary)' : dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
-                  {dayChangeKnown ? `${dayChange >= 0 ? '+' : '−'}${inr(Math.abs(dayChange))}` : '—'}
-                </span>
-              </>
-            }
-          />
-          <Rowline label="Invested · Gain" value={`${inr(s.invested)} · ${s.gain >= 0 ? '+' : '−'}${pct(Math.abs(s.gainPct), 1)}`} />
-          <Rowline
-            label="SIP needed · Planned SIP"
-            value={`${s.gap > 0 ? `Needs ${inr(s.sipAt10)}/mo` : 'On target'} · ${sip > 0 ? `${inr(sip)}/mo` : 'Not set'}`}
-          />
-          <Rowline
-            label="Projected finish"
-            value={
-              <span style={{ color: ahead ? 'var(--success)' : 'var(--text-primary)' }}>
-                {finish}
-                {ahead ? ' — ahead of target' : ''}
-              </span>
-            }
-          />
-          <Rowline
-            label="Buckets"
-            value={
-              goalBuckets.length === 0
-                ? 'No buckets yet'
-                : goalBuckets.map((b) => `${b.name} (${b.members.length} fund${b.members.length === 1 ? '' : 's'})`).join(' · ')
-            }
-          />
+      <div className="space-y-4">
+        <button
+          type="button"
+          onClick={() => setExpandedGoalId(null)}
+          className="flex items-center gap-1.5 text-xs font-bold"
+          style={{ color: 'var(--primary)', minHeight: 32 }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M15 5l-7 7 7 7" />
+          </svg>
+          All goals
+        </button>
+
+        {/* Prototype .ring-wrap */}
+        <div className="gt-ring-wrap">
+          <div className="gt-ring">
+            <svg width="118" height="118" viewBox="0 0 118 118">
+              <circle cx="59" cy="59" r={r} fill="none" stroke="var(--row)" strokeWidth="11" />
+              <circle
+                cx="59"
+                cy="59"
+                r={r}
+                fill="none"
+                stroke="var(--primary)"
+                strokeWidth="11"
+                strokeLinecap="round"
+                strokeDasharray={circ}
+                strokeDashoffset={dashOff}
+              />
+            </svg>
+            <div className="ring-c">
+              <div>
+                <b>{ringPct}%</b>
+                <span>funded</span>
+              </div>
+            </div>
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="gt-hero-label">{g.name} · {fmtDate(g.targetDate)}</div>
+            <div style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.15 }}>
+              {inr(s.current)}
+            </div>
+            <p className="gt-sub" style={{ marginTop: 6 }}>
+              Target {inr(g.targetAmount)}
+              <br />
+              {inr(s.gap)} still to find
+            </p>
+          </div>
         </div>
 
-        <div className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
+        {/* Primary CTA: Plan cash-out or Break-glass */}
+        {s.monthsLeft <= 6 && (
+          <div>
             <button
               type="button"
-              onClick={() => {
-                haptics.tap()
-                setBucketsOpenByGoal((prev) => ({ ...prev, [g.id]: !(prev[g.id] ?? true) }))
-              }}
-              aria-expanded={bucketsOpenByGoal[g.id] ?? true}
-              className="flex min-h-0 items-center gap-1.5 text-left text-xs font-semibold uppercase tracking-wide"
-              style={{ color: 'var(--text-secondary)' }}
+              className="gt-btn"
+              onClick={() => setCashOutOpenByGoal((p) => ({ ...p, [g.id]: !(p[g.id] ?? false) }))}
             >
-              <span>Buckets feeding this goal ({goalBuckets.length})</span>
-              <span aria-hidden>{(bucketsOpenByGoal[g.id] ?? true) ? '▴' : '▾'}</span>
+              {cashOutOpenByGoal[g.id] ? 'Hide cash-out plan' : 'Plan cash-out'}
             </button>
+            {cashOutOpenByGoal[g.id] && (
+              <div className="mt-3">
+                <CashOutPlanSection
+                  goal={g}
+                  holdings={holdings}
+                  allocations={allocations}
+                  buckets={buckets}
+                  onLinkFunds={onManageBuckets ? () => onManageBuckets() : undefined}
+                />
+              </div>
+            )}
+          </div>
+        )}
+        {/emerg/i.test(g.name) && onOpenBreakGlass && (
+          <button type="button" className="gt-btn" onClick={onOpenBreakGlass}>
+            Break-glass plan
+          </button>
+        )}
+
+        {/* .kpi-pair: Monthly SIP + Glide path */}
+        <div className="gt-kpi-pair">
+          <button type="button" className="gt-kpi" onClick={() => startEdit(g)}>
+            <span>Monthly SIP</span>
+            <b>{sip > 0 ? inr(sip) : '—'}</b>
+            <small>Tap to edit goal</small>
+          </button>
+          <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.()}>
+            <span>Glide path</span>
+            <b>{s.monthsLeft <= 12 ? 'Safe' : 'Equity-heavy'}</b>
+            <small>Target equity {equityTarget}%</small>
+          </button>
+        </div>
+
+        {/* Where it lands */}
+        <div>
+          <div className="gt-sec-head">
+            <h3>Where it lands</h3>
+          </div>
+          <div className="gt-chart">
+            <svg viewBox="0 0 340 150" role="img" aria-label={`Where ${g.name} lands`}>
+              <polyline points={toChartPts(projPts)} fill="none" stroke="var(--primary)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+              <polyline points={toChartPts([g.targetAmount, g.targetAmount, g.targetAmount, g.targetAmount])} fill="none" stroke="var(--blue)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            <div className="gt-legend">
+              <span><i style={{ background: 'var(--primary)' }} />Projected</span>
+              <span><i style={{ background: 'var(--blue)' }} />Target</span>
+              <span style={{ marginLeft: 'auto' }}>{fmtDate(g.targetDate)}</span>
+            </div>
+            <p className="gt-sub" style={{ marginTop: 12 }}>
+              At the current SIP this goal lands near <b style={{ color: 'var(--text)' }}>{inrShort(range.expected)}</b> against a {inrShort(g.targetAmount)} target.
+            </p>
+          </div>
+        </div>
+
+        {/* Monte Carlo */}
+        <div>
+          <div className="gt-sec-head">
+            <h3>Monte Carlo</h3>
+            <span className={`gt-pill gt-pill-${mcTone}`}>{pct(mcProb, mcProb > 0 && mcProb < 1 ? 1 : 0)}</span>
+          </div>
+          <div className="gt-mc-card">
+            <b style={{ fontSize: 17, lineHeight: 1.4, display: 'block' }}>{mc.plainWords}</b>
+            <p className="gt-sub" style={{ marginTop: 6 }}>
+              Simulated market paths at the current SIP, against the {inr(g.targetAmount)} target.
+            </p>
+            <svg viewBox="0 0 340 150" role="img" aria-label={`Monte Carlo fan chart for ${g.name}`}>
+              <line x1="12" y1="34" x2="328" y2="34" stroke="var(--muted)" strokeWidth="1.6" strokeDasharray="5 5" />
+              <text x="12" y="24" fill="var(--muted)" fontSize="11" fontWeight="700">Target {inrShort(g.targetAmount)}</text>
+              {mcEnds.map((y, idx) => (
+                <path
+                  key={idx}
+                  d={`M12 128 C 110 ${(128 - (128 - y) * 0.25).toFixed(1)} 230 ${(128 - (128 - y) * 0.72).toFixed(1)} 328 ${y}`}
+                  fill="none"
+                  stroke={mcColors[idx]}
+                  strokeWidth="2.4"
+                  strokeLinecap="round"
+                  opacity="0.9"
+                />
+              ))}
+              <circle cx="12" cy="128" r="4" fill="var(--primary)" />
+            </svg>
+            <div className="gt-legend">
+              <span><i style={{ background: 'var(--green)' }} />Good markets</span>
+              <span><i style={{ background: 'var(--primary)' }} />Median</span>
+              <span><i style={{ background: 'var(--red)' }} />Poor markets</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Linked funds / buckets */}
+        <div>
+          <div className="gt-sec-head">
+            <h3>Linked funds</h3>
             {onManageBuckets && (
-              <button
-                type="button"
-                onClick={() => {
-                  haptics.tap()
-                  onManageBuckets()
-                }}
-                className="min-h-0 rounded-lg border px-2.5 py-1 text-xs font-semibold"
-                style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
-              >
-                Manage buckets →
+              <button type="button" className="link" onClick={() => onManageBuckets()}>
+                Edit splits
               </button>
             )}
           </div>
-          {(bucketsOpenByGoal[g.id] ?? true) && (
-            goalBuckets.length === 0 ? (
-              <p className="mt-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                No buckets feed this goal yet — create one on the Analysis tab and link
-                it here, or add a fund and pick this goal.
-              </p>
-            ) : (
-              <ul className="mt-2 space-y-2">
-                {goalBuckets.map((b) => {
-                  const v = bucketValue(b, holdings)
-                  const target = b.targetAmount ?? g.targetAmount
-                  const prog = target > 0 ? (v.current / target) * 100 : 0
-                  const memberNames = (b.members ?? [])
-                    .filter((m) => m.percent > 0)
-                    .map((m) => {
-                      const h = holdings.find((x) => x.id === m.holdingId)
-                      return h ? `${h.name} (${m.percent}%)` : null
-                    })
-                    .filter(Boolean)
-                  return (
-                    <li key={b.id}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptics.tap()
-                          onManageBuckets?.(b.id)
-                        }}
-                        className="block w-full rounded-lg border px-2.5 py-2 text-left transition hover:opacity-85"
-                        style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}
-                      >
-                        <p className="flex items-baseline justify-between gap-2 text-sm">
-                          <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                            {b.name} →
-                          </span>
-                          <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {inr(v.current)} · {pct(prog)} of {inrShort(target)}
-                          </span>
-                        </p>
-                        <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                          {v.count} fund{v.count === 1 ? '' : 's'} · invested {inr(v.invested)}
-                          {v.pendingInvested > 0 ? ` · ${inr(v.pendingInvested)} pending NAV` : ''}
-                        </p>
-                        {memberNames.length > 0 && (
-                          <p className="mt-0.5 truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            {memberNames.join(' · ')}
-                          </p>
-                        )}
-                        <div className="mt-1.5 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                          <div
-                            className="h-full rounded-full"
-                            style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }}
-                          />
-                        </div>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
-            )
-          )}
-          {s.pendingInvested > 0 && (
-            <p className="mt-2 text-xs" style={{ color: 'var(--amber)' }}>
-              {inr(s.pendingInvested)} of this goal is pending NAV — not counted in the
-              current value above until the NAV loads.
-            </p>
+          {goalBuckets.length === 0 ? (
+            <p className="gt-sub">No buckets feeding this goal yet.</p>
+          ) : (
+            <div className="gt-rows">
+              {goalBuckets.map((b, i) => {
+                const v = bucketValue(b, holdings)
+                const bTarget = b.targetAmount ?? g.targetAmount
+                const prog = bTarget > 0 ? Math.round((v.current / bTarget) * 100) : 0
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className="gt-row"
+                    onClick={() => onManageBuckets?.(b.id)}
+                  >
+                    <span className={`ic ${i === 0 ? 'gt-ic-gold' : 'gt-ic-grey'}`} aria-hidden>
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
+                      </svg>
+                    </span>
+                    <span className="main">
+                      <b>{b.name}</b>
+                      <span>{v.count} fund{v.count === 1 ? '' : 's'} linked to {g.name}</span>
+                    </span>
+                    <span className="amt">
+                      <b>{inr(v.current)}</b>
+                      <span>{prog}% of target</span>
+                    </span>
+                    <span className="chev" aria-hidden>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m9 5 7 7-7 7" />
+                      </svg>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
           )}
         </div>
 
-        <div className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--input-bg)' }}>
+        {/* Bottom actions: Edit goal + Move money */}
+        <div className="gt-btn-row">
+          <button type="button" className="gt-btn ghost" onClick={() => startEdit(g)}>
+            Edit goal
+          </button>
+          {onManageBuckets && (
+            <button type="button" className="gt-btn ghost" onClick={() => onManageBuckets()}>
+              Move money
+            </button>
+          )}
+        </div>
+        <div className="text-center">
           <button
             type="button"
-            onClick={() => {
-              haptics.tap()
-              setLandsOpenByGoal((prev) => ({ ...prev, [g.id]: !prev[g.id] }))
-            }}
-            aria-expanded={Boolean(landsOpenByGoal[g.id])}
-            className="flex w-full min-h-0 items-center justify-between gap-2 text-left text-xs font-semibold uppercase tracking-wide"
-            style={{ color: 'var(--text-secondary)' }}
+            onClick={() => deleteGoal(g.id)}
+            className="text-xs font-semibold"
+            style={{ color: 'var(--red)', minHeight: 36 }}
           >
-            <span>Where it lands by {fmtDate(g.targetDate)} — at {sip > 0 ? `${inr(sip)}/mo SIP` : 'no SIP'}</span>
-            <span aria-hidden className="shrink-0">{landsOpenByGoal[g.id] ? '▴' : '▾'}</span>
+            Delete {g.name}
           </button>
-          {landsOpenByGoal[g.id] && (
-            <>
-              <div className="mt-2 grid grid-cols-3 gap-2 text-center text-sm">
-                <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Conservative · 8%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.conservative)}</p></div>
-                <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Expected · 11%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.expected)}</p></div>
-                <div><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Optimistic · 14%</p><p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(range.optimistic)}</p></div>
-              </div>
-              <div className="mt-3 border-t pt-3" style={{ borderColor: 'var(--card-border)' }}>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    Monte Carlo probability: <span>{pct(mc.probabilityPct, mc.probabilityPct > 0 && mc.probabilityPct < 1 ? 1 : 0)}</span>
-                  </p>
-                  <span className="text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>{mc.plainWords}</span>
-                </div>
-                <div className="mt-2 grid grid-cols-3 gap-2 text-center text-xs">
-                  <div>
-                    <p style={{ color: 'var(--text-secondary)' }}>10th pct (bad luck)</p>
-                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p10)}</p>
-                  </div>
-                  <div>
-                    <p style={{ color: 'var(--text-secondary)' }}>50th pct (median)</p>
-                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p50)}</p>
-                  </div>
-                  <div>
-                    <p style={{ color: 'var(--text-secondary)' }}>90th pct (good luck)</p>
-                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inrShort(mc.p90)}</p>
-                  </div>
-                </div>
-                <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Assumes {inputs.returnPct.toFixed(1)}% return, {inputs.volPct.toFixed(1)}% swings across 10,000 simulated paths.
-                </p>
-              </div>
-              <p className="mt-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Glide path (de-risking): target equity {equityTarget}% with {s.monthsLeft} months left —
-                equity falls to 30% in the final year and 10% at the target date. See the Analysis tab for
-                drift vs this glide path.
-              </p>
-            </>
-          )}
         </div>
-
-        <div>
-          <button
-            onClick={() => setShowMcSettings((v) => !v)}
-            className="rounded-lg border px-3 py-2 text-xs font-semibold"
-            style={{ borderColor: 'var(--card-border)', color: 'var(--text-primary)', background: 'var(--card-bg)' }}
-          >
-            {showMcSettings ? 'Hide return & swing assumptions' : 'Edit Monte Carlo assumptions'}
-          </button>
-          {showMcSettings && mcSettingsPanel}
-        </div>
-
-        {g.note && <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{g.note}</p>}
-
-        <GoalCharts goal={g} current={s.current} idPrefix="-inline" />
       </div>
     )
   }
 
-  // One goal row: name + status pill + amount, progress bar, expandable detail.
+  const goalIconMeta = (name: string): { tone: string; path: string } => {
+    if (/emerg/i.test(name)) {
+      return { tone: 'green', path: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' }
+    }
+    if (/retire|pension/i.test(name)) {
+      return { tone: 'blue', path: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2' }
+    }
+    if (/marriage|wedding|sister/i.test(name)) {
+      return { tone: 'gold', path: 'M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 8 3.8c0 5.7-8 10.7-8 10.7Z' }
+    }
+    if (/gold/i.test(name)) {
+      return { tone: 'amber', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6' }
+    }
+    if (/child|kid|edu/i.test(name)) {
+      return { tone: 'blue', path: 'M16 19a4 4 0 0 0-8 0m4-6a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7 6a4 4 0 0 0-3-3.9M17.5 6.1a3.5 3.5 0 0 1 0 6.8' }
+    }
+    if (/short|cash|house|home|car/i.test(name)) {
+      return { tone: 'amber', path: 'M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01' }
+    }
+    return { tone: 'gold', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z' }
+  }
+
+  // One goal row: prototype hairline .gt-row with circular .ic SVG, progress bar, expandable detail.
   const renderGoalRow = (s: GoalStats) => {
     const g = s.goal
     const open = expandedGoalId === g.id
-    const pill = goalStatusPill(s)
+    const iconMeta = goalIconMeta(g.name)
     return (
-      <div
-        key={g.id}
-        className="rounded-3xl border px-4 py-3.5 shadow-sm transition-colors"
-        style={{
-          background: 'var(--card-bg)',
-          borderColor: open ? 'var(--primary)' : 'var(--card-border)',
-        }}
-      >
+      <div key={g.id} className="border-t first:border-t-0" style={{ borderColor: 'var(--border)' }}>
         <button
           type="button"
           onClick={() => toggleGoal(g.id)}
           aria-expanded={open}
-          className="block w-full text-left"
+          className="gt-row"
+          style={{ borderTop: 0 }}
         >
-          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-            <b className="min-w-0 flex-1 text-sm" style={{ color: 'var(--text-primary)' }}>{g.name}</b>
-            <Pill tone={pill.tone === 'amber' ? 'grey' : pill.tone}>{pill.label}</Pill>
-            <span className="shrink-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              <b style={{ color: 'var(--text-primary)' }}>{inr(s.current)}</b>
-              {' · '}gap {inrShort(s.gap)}
+          <span className={`ic gt-ic-${iconMeta.tone}`} aria-hidden>
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+              <path d={iconMeta.path} />
+            </svg>
+          </span>
+          <span className="main">
+            <b>{g.name}</b>
+            <span>
+              {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap {inrShort(s.gap)}
               {g.monthlySip != null && g.monthlySip > 0 ? ` · SIP ${inr(g.monthlySip)}/mo` : ''}
             </span>
+            <span className="gt-progress" style={{ display: 'block' }}>
+              <i style={{ width: `${Math.min(100, s.progressPct)}%` }} />
+            </span>
           </span>
-          <span className="mt-2 block"><ProgressBar value={s.progressPct} /></span>
+          <span className="amt">
+            <b>{inr(s.current)}</b>
+            <span>{pct(s.progressPct, 0)} of {inrShort(g.targetAmount)}</span>
+          </span>
+          <span className="chev" aria-hidden>
+            <svg
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .2s' }}
+            >
+              <path d="m9 5 7 7-7 7" />
+            </svg>
+          </span>
         </button>
-        {open && renderGoalDetail(s)}
       </div>
     )
+  }
+
+  const activeDetailStat = expandedGoalId ? stats.find((s) => s.goal.id === expandedGoalId) ?? null : null
+  if (activeDetailStat && !creating) {
+    return renderGoalDetail(activeDetailStat)
   }
 
   if (goals.length === 0) {
@@ -774,85 +855,71 @@ export default function GoalsTab({
     )
   }
 
+  const totalLinked = stats.reduce((sum, s) => sum + s.current, 0)
+  const totalPortfolio = holdings.reduce((sum, h) => sum + (h.valuePending ? 0 : h.currentValue), 0)
+  const totalUnlinked = Math.max(0, totalPortfolio - totalLinked)
+
   return (
     <div className="space-y-4">
-      {/* Header: title + hint + add. */}
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>Goals · {goals.length}</h3>
-        <Pill tone="primary">Tap a row to expand — one open at a time</Pill>
-        <span className="flex-1" />
-        <button
-          type="button"
-          onClick={() => {
-            haptics.primary()
-            addGoal()
-          }}
-          className="hidden rounded-lg px-4 py-2 text-sm font-semibold sm:block"
-          style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-        >
-          + Add goal
-        </button>
-      </div>
-      <p className="text-[13px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-        Every number on this page recalculates instantly when you add a fund or change a bucket —
-        no refresh needed. Funds reach goals through buckets — manage the split on the Analysis tab.
-      </p>
-
-      {/* Search / filter / sort (kept from the app; slim, under the header). */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border px-3 py-2.5" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}>
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Prototype Hero: Across N goals */}
+      <div>
+        <div className="gt-hero-label">Across {goals.length} goal{goals.length === 1 ? '' : 's'}</div>
+        <div className="gt-hero-num">{inr(totalLinked)}</div>
+        <p className="gt-sub" style={{ marginTop: 8 }}>
+          Linked to goals · {inr(totalUnlinked)} still unlinked
+        </p>
+        {onManageBuckets && (
+          <div className="gt-rows" style={{ marginTop: 8 }}>
+            <button type="button" className="gt-row" onClick={() => onManageBuckets()}>
+              <span className="ic gold" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                  <polyline points="2 17 12 22 22 17" />
+                  <polyline points="2 12 12 17 22 12" />
+                </svg>
+              </span>
+              <span className="main">
+                <b>Manage buckets →</b>
+                <span>
+                  {buckets.length} bucket{buckets.length === 1 ? '' : 's'} linked to goals · in Analysis
+                </span>
+              </span>
+              <span className="chev" aria-hidden="true">›</span>
+            </button>
+          </div>
+        )}
+        <div className="gt-chips">
           {([
             ['all', 'All'],
-            ['in_progress', 'In progress'],
-            ['reached', 'Reached'],
-            ['unfunded', 'Unfunded'],
+            ['due_soon', 'Due soon'],
+            ['long_term', 'Long term'],
+            ['not_started', 'Not started'],
           ] as const).map(([k, label]) => (
             <button
               key={k}
               type="button"
               onClick={() => setGoalStatus(k)}
-              className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-              style={
-                goalStatus === k
-                  ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
-                  : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }
-              }
+              className={goalStatus === k ? 'on' : ''}
             >
               {label}
             </button>
           ))}
         </div>
-        <input
-          type="search"
-          value={goalSearch}
-          onChange={(e) => setGoalSearch(e.target.value)}
-          placeholder="Search goals…"
-          className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-48 sm:flex-none"
-          style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
-        />
-        <SegmentedSelect
-          value={goalSort}
-          options={[...SORT_OPTIONS]}
-          onChange={(v) => setGoalSort(v as typeof goalSort)}
-          ariaLabel="Sort goals"
-        />
       </div>
 
       {filteredSortedStats.length === 0 ? (
-        <p className="rounded-3xl border px-4 py-8 text-center text-sm" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
-          No goals match your search or filter.
-        </p>
+        <div className="gt-empty">
+          <b>No goals match</b>
+          <p className="gt-sub">Try a different filter above.</p>
+        </div>
       ) : (
-        <div className="space-y-3">
+        <div className="gt-rows" style={{ marginTop: 14 }}>
           {topStats.map((s) => renderGoalRow(s))}
           {showGrouped && (
             groupedStats.length === 1 ? (
               renderGoalRow(groupedStats[0])
             ) : (
-              <div
-                className="rounded-3xl border px-4 py-3.5 shadow-sm"
-                style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
-              >
+              <div className="border-t" style={{ borderColor: 'var(--border)' }}>
                 <button
                   type="button"
                   onClick={() => {
@@ -860,20 +927,24 @@ export default function GoalsTab({
                     setGroupOpen((v) => !v)
                   }}
                   aria-expanded={groupOpen}
-                  className="block w-full text-left"
+                  className="gt-row"
+                  style={{ borderTop: 0 }}
                 >
-                  <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                    <b className="min-w-0 flex-1 text-sm" style={{ color: 'var(--text-primary)' }}>
-                      {groupedStats.map((s) => s.goal.name).join(' · ')}
-                    </b>
-                    <span className="shrink-0 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                      <b style={{ color: 'var(--text-primary)' }}>{inr(groupedCurrent)}</b>
-                      {` across ${groupedStats.length} goals · tap to expand`}
-                    </span>
+                  <span className="ic gt-ic-grey" aria-hidden>
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Z" />
+                    </svg>
+                  </span>
+                  <span className="main">
+                    <b>{groupedStats.map((s) => s.goal.name).join(' · ')}</b>
+                    <span>{groupedStats.length} more goals · tap to expand</span>
+                  </span>
+                  <span className="amt">
+                    <b>{inr(groupedCurrent)}</b>
                   </span>
                 </button>
                 {groupOpen && (
-                  <div className="mt-3 space-y-3 border-l-2 pl-3" style={{ borderColor: 'var(--card-border)' }}>
+                  <div className="pl-3" style={{ borderLeft: '2px solid var(--border)' }}>
                     {groupedStats.map((s) => renderGoalRow(s))}
                   </div>
                 )}
@@ -883,18 +954,24 @@ export default function GoalsTab({
         </div>
       )}
 
-      {/* Mobile add button (full width, below the list). */}
       <button
         type="button"
         onClick={() => {
           haptics.primary()
           addGoal()
         }}
-        className="w-full rounded-lg px-4 py-2 text-sm font-semibold sm:hidden"
-        style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+        className="gt-btn"
       >
-        + Add goal
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 5v14M5 12h14" />
+        </svg>
+        Add a goal
       </button>
+      {onManageBuckets && (
+        <button type="button" onClick={() => onManageBuckets()} className="gt-btn ghost" style={{ marginTop: 10 }}>
+          Move money between goals
+        </button>
+      )}
 
       <Explain label="What is a glide path?">
         A glide path is the plan to slowly move a goal&rsquo;s money from equity funds (which grow fast but

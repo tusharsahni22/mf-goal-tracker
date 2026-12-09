@@ -61,18 +61,23 @@ export default function GoalCharts({
   const monthsAt8 = monthsToReach(current, goal.targetAmount, sip, 0.08)
   const monthsAt11 = monthsToReach(current, goal.targetAmount, sip, 0.11)
   const monthsAt14 = monthsToReach(current, goal.targetAmount, sip, 0.14)
-  const horizon = totalMonths > 0 ? Math.min(120, totalMonths) : Math.min(120, Math.max(12, monthsAt8))
-  const months = Array.from({ length: horizon + 1 }, (_, m) => m)
+  const horizon = totalMonths > 0 ? totalMonths : Math.max(12, Math.min(360, monthsAt8))
+  const step = horizon > 36 ? Math.max(1, Math.round(horizon / 36)) : 1
+  const months: number[] = []
+  for (let m = 0; m < horizon; m += step) months.push(m)
+  if (months[months.length - 1] !== horizon) months.push(horizon)
   const rateLine = (rate: number) => months.map((m) => ({ x: m, y: projectValue(current, sip, m, rate) }))
 
-  // Glide path: use months when < 12m remain so "2 months left" never shows as "1y".
+  // Glide path: left-to-right runs Now -> Target so equity visibly falls as target nears.
   const useMonthsGlide = totalMonths < 12
-  const glideYears = Math.max(1, Math.ceil(totalMonths / 12))
-  const glidePoints = useMonthsGlide
-    ? Array.from({ length: Math.max(1, totalMonths) + 1 }, (_, m) => m)
-    : Array.from({ length: glideYears + 1 }, (_, y) => y)
-  const equityLine = glidePoints.map((v) => ({ x: v, y: glideEquityPct(useMonthsGlide ? v : v * 12) }))
-  const liquidLine = glidePoints.map((v) => ({ x: v, y: 100 - glideEquityPct(useMonthsGlide ? v : v * 12) }))
+  const glideMax = useMonthsGlide ? Math.max(1, totalMonths) : Math.max(1, Math.ceil(totalMonths / 12))
+  const glidePoints = Array.from({ length: glideMax + 1 }, (_, i) => i)
+  const glideRemMonths = (i: number) => {
+    const rem = glideMax - i
+    return useMonthsGlide ? rem : rem * 12
+  }
+  const equityLine = glidePoints.map((i) => ({ x: i, y: glideEquityPct(glideRemMonths(i)) }))
+  const liquidLine = glidePoints.map((i) => ({ x: i, y: 100 - glideEquityPct(glideRemMonths(i)) }))
 
   // Same 11% expected rate as the goal card's finish date — one source of truth.
   const baseFinishMonths = monthsToReach(current, goal.targetAmount, sip, 0.11)
@@ -92,7 +97,11 @@ export default function GoalCharts({
             <LineChart
               height={220}
               yFmt={(n) => inrShort(n)}
-              xFmt={(m) => (m === 0 ? 'Now' : `+${Math.round(m)}m`)}
+              xFmt={(m) => {
+                const r = Math.round(m)
+                if (r === 0) return 'Now'
+                return horizon > 24 ? `+${Math.round(r / 12)}y` : `+${r}m`
+              }}
               target={goal.targetAmount}
               targetLabel={`Target ${inrShort(goal.targetAmount)}`}
               series={[
@@ -129,7 +138,13 @@ export default function GoalCharts({
         <LineChart
           height={200}
           yFmt={(n) => `${Math.round(n)}%`}
-          xFmt={(v) => (v === 0 ? 'Target' : useMonthsGlide ? `${Math.round(v)}m` : `${Math.round(v)}y`)}
+          xFmt={(v) => {
+            const idx = Math.round(v)
+            if (idx === 0) return 'Now'
+            if (idx >= glideMax) return 'Target'
+            const rem = glideMax - idx
+            return useMonthsGlide ? `${rem}m left` : `${rem}y left`
+          }}
           series={[
             { label: 'Equity', color: 'var(--primary)', points: equityLine },
             { label: 'Liquid / safe', color: '#22c55e', points: liquidLine },

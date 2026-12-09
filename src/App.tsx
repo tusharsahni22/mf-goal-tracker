@@ -19,7 +19,7 @@ import {
 } from './lib/buckets'
 import { DEFAULT_MC_ASSUMPTIONS, type MonteCarloAssumptions } from './lib/montecarlo'
 import { allocationMoveEvents } from './lib/activity'
-import { computeHeaderDayChange, signedInr, signedPct } from './lib/dayChange'
+import { computeHeaderDayChange } from './lib/dayChange'
 import { mergeCasHoldings } from './lib/cas'
 import { haptics } from './lib/haptics'
 import { logout, subscribeAuth } from './lib/firebase'
@@ -34,7 +34,9 @@ import {
 import AuthModal from './components/AuthModal'
 import HelpModal from './components/HelpModal'
 import DayChangeSheet from './components/DayChangeSheet'
+import NotificationsSheet, { buildNotifications } from './components/NotificationsSheet'
 import GoalSelector from './components/GoalSelector'
+void GoalSelector
 import Dashboard from './components/Dashboard'
 import GoalsTab from './components/GoalsTab'
 import HoldingsTab from './components/HoldingsTab'
@@ -43,30 +45,50 @@ import AnalysisTab from './components/AnalysisTab'
 import BackupTab from './components/BackupTab'
 import RetirementTab from './components/RetirementTab'
 import ExpensesTab from './components/ExpensesTab'
+import MoreTab from './components/MoreTab'
+import EmergencyPlan from './components/EmergencyPlan'
+import BuyListTab from './components/BuyListTab'
+import SipsTab from './components/SipsTab'
+import FamilyView from './components/FamilyView'
+import YearReview from './components/YearReview'
+import { extractSipsFromHoldings } from './lib/sips'
 import { useDismissedBanner } from './lib/useDismissedBanner'
 
-type Tab = 'dashboard' | 'goals' | 'holdings' | 'cas' | 'analysis' | 'expenses' | 'retirement' | 'backup'
+type Tab =
+  | 'dashboard'
+  | 'goals'
+  | 'cas'
+  | 'analysis'
+  | 'more'
+  | 'holdings'
+  | 'expenses'
+  | 'retirement'
+  | 'backup'
+  | 'emergency'
+  | 'family'
+  | 'buylist'
+  | 'sips'
+  | 'year'
 
-const TABS: { id: Tab; label: string; short: string }[] = [
-  { id: 'dashboard', label: 'Home', short: 'Home' },
-  { id: 'goals', label: 'Goals', short: 'Goals' },
-  { id: 'holdings', label: 'Funds', short: 'Funds' },
-  { id: 'cas', label: 'Import CAS', short: 'Upload' },
-  { id: 'analysis', label: 'Analysis', short: 'Analysis' },
-  { id: 'expenses', label: 'Expenses', short: 'Expenses' },
-  { id: 'retirement', label: 'Retirement', short: 'Retire' },
-  { id: 'backup', label: 'Backup & Settings', short: 'Backup' },
+const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
+  { id: 'dashboard', label: 'Home', short: 'Home', kicker: 'MF Goal Tracker' },
+  { id: 'goals', label: 'Goals', short: 'Goals', kicker: 'MF Goal Tracker' },
+  { id: 'cas', label: 'Import CAS', short: 'Upload', kicker: 'MF Goal Tracker' },
+  { id: 'analysis', label: 'Analysis', short: 'Analysis', kicker: 'MF Goal Tracker' },
+  { id: 'more', label: 'More', short: 'More', kicker: 'MF Goal Tracker' },
+  { id: 'holdings', label: 'Holdings', short: 'Funds', kicker: 'More · Money tools' },
+  { id: 'expenses', label: 'Expenses', short: 'Expenses', kicker: 'More · Planning' },
+  { id: 'retirement', label: 'Retirement', short: 'Retire', kicker: 'More · Planning' },
+  { id: 'backup', label: 'Backup & Settings', short: 'Backup', kicker: 'More · Data' },
+  { id: 'emergency', label: 'I need money fast', short: 'Emergency', kicker: 'More · Money tools' },
+  { id: 'family', label: 'Family view', short: 'Family', kicker: 'More · Read-only' },
+  { id: 'buylist', label: 'Payday buy list', short: 'Buy list', kicker: 'Home' },
+  { id: 'sips', label: 'SIPs · next 30 days', short: 'SIPs', kicker: 'Home' },
+  { id: 'year', label: 'Year in review', short: 'Review', kicker: 'Home' },
 ]
 
-// Mobile More panel: the tabs that are NOT in the bottom dock (Upload CAS
-// lives here on mobile — the dock matches the design draft: Home | Goals |
-// Funds | Analysis | More, identical on phone and desktop).
-const MORE_TABS: Tab[] = ['cas', 'expenses', 'retirement', 'backup']
-// Desktop top nav primaries + the tabs its More dropdown holds.
-const DESKTOP_TABS: Tab[] = ['dashboard', 'goals', 'holdings', 'analysis']
-const DESKTOP_MORE_TABS: Tab[] = ['cas', 'expenses', 'retirement', 'backup']
-// 5-slot bottom nav: Home | Goals | Funds | Analysis | More (design draft).
-const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'holdings', 'analysis']
+const MORE_TABS: Tab[] = ['retirement', 'expenses', 'emergency', 'family', 'holdings', 'year', 'cas', 'backup']
+const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis', 'more']
 
 type Theme = 'light' | 'dark'
 
@@ -91,18 +113,23 @@ export default function App() {
     }
     return 'dashboard'
   })
+  const [tabStack, setTabStack] = useState<Tab[]>(() => [tab])
   const [installPrompt, setInstallPrompt] = useState<(Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }) | null>(null)
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [moreOpen, setMoreOpen] = useState(false)
   const [moreClosing, setMoreClosing] = useState(false)
   const [desktopMoreOpen, setDesktopMoreOpen] = useState(false)
-  const [navNoteDismissed, dismissNavNote] = useDismissedBanner('nav-note')
+  const [navNoteDismissed] = useDismissedBanner('nav-note')
+  void navNoteDismissed
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
   const [focusHoldingId, setFocusHoldingId] = useState<string | null>(null)
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
   const [focusBucketsNonce, setFocusBucketsNonce] = useState(0)
   const [focusBucketId, setFocusBucketId] = useState<string | null>(null)
   const [chipSheetOpen, setChipSheetOpen] = useState(false)
+  const [kpiSheet, setKpiSheet] = useState<'xirr' | 'invested' | null>(null)
+  const [notifOpen, setNotifOpen] = useState(false)
+  const [notifRead, setNotifRead] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
   const [undoable, setUndoable] = useState(false)
@@ -720,13 +747,29 @@ export default function App() {
     })
   }
 
-  const goTab = (t: Tab, buzz: 'tap' | 'primary' | 'selection' | 'none' = 'tap') => {
+  const goTab = (
+    t: Tab,
+    buzz: 'tap' | 'primary' | 'selection' | 'none' = 'tap',
+    replace = false,
+  ) => {
     if (buzz === 'tap') haptics.tap()
     else if (buzz === 'primary') haptics.primary()
     else if (buzz === 'selection') haptics.selection()
-    if (t !== tab) window.scrollTo(0, 0)
     setTab(t)
+    setTabStack((prev) => (replace ? [t] : prev[prev.length - 1] === t ? prev : [...prev, t]))
     setMoreOpen(false)
+    const bodyEl = document.getElementById('gt-app-body')
+    if (bodyEl) bodyEl.scrollTop = 0
+  }
+
+  const goBack = () => {
+    haptics.tap()
+    setTabStack((prev) => {
+      if (prev.length <= 1) return prev
+      const next = prev.slice(0, -1)
+      setTab(next[next.length - 1])
+      return next
+    })
   }
 
   const handleRefreshNav = () => {
@@ -836,238 +879,102 @@ export default function App() {
     }
   }
 
+  const gtAppNavPadding = 'pb-24 md:pb-12'
   return (
-    <div className="w-full px-4 pb-[calc(120px+env(safe-area-inset-bottom,0px))] sm:px-6 lg:px-10 xl:px-12 md:pb-16">
-      {/* Top bar — PDFTool-style: logo + name left; NAV status chip, theme toggle, auth/avatar right.
-          No value/amount anywhere in the header — the selected goal's amount lives on the
-          Goal card on the Dashboard/Goals tab. */}
-      <header className="header-solid sticky top-0 z-40 -mx-4 px-3 py-2 sm:-mx-6 sm:px-6 sm:py-3 lg:-mx-10 lg:px-10 xl:-mx-12 xl:px-12">
-        <div className="flex w-full items-center justify-between gap-2">
-          <button onClick={() => goTab('dashboard')} className="flex min-w-0 items-center gap-2.5 text-left" aria-label="Goal Tracker — home">
-            <img
-              src="/logo.png"
-              alt="Goal Tracker"
-              className="gt-logo-mark h-9 w-9 shrink-0 object-contain sm:h-10 sm:w-10"
-            />
-            <span className="min-w-0 truncate leading-tight sm:hidden">
-              <span className="block truncate text-sm font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                {TABS.find((t) => t.id === tab)?.label ?? 'Home'}
-              </span>
-              <span className="flex items-center gap-1 whitespace-nowrap text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                {user ? (
-                  <>
-                    <span
-                      className="header-popover-span inline-block h-1.5 w-1.5 rounded-full"
-                      style={{
-                        background:
-                          syncStatus === 'syncing'
-                            ? '#f59e0b'
-                            : syncStatus === 'error'
-                              ? '#ef4444'
-                              : '#10b981',
-                      }}
-                    />
-                    {syncStatus === 'syncing' ? 'Syncing…' : syncStatus === 'error' ? 'Sync error' : 'Synced'}
-                  </>
-                ) : (
-                  'Goal Tracker'
-                )}
-              </span>
-            </span>
-            <span className="hidden shrink-0 leading-tight sm:block">
-              <span className="block whitespace-nowrap text-base font-bold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                Goal<span style={{ color: 'var(--primary)' }}> Tracker</span>
-              </span>
-              <span className="block whitespace-nowrap text-[11px]" style={{ color: 'var(--text-muted)' }}>Mutual Funds</span>
-            </span>
-          </button>
-          <div className="flex min-w-0 shrink items-center justify-end gap-1 sm:gap-2">
-            {/* Header NAV chip: only shown when there is real data — today's change
-                or a past refresh. With no holdings and no refresh it is hidden
-                entirely (no "NAV · pending" in the header). */}
-            {(headerDayChange?.complete || state.lastNavRefresh) && (
-            <button
-              className="nav-chip min-w-0 truncate"
-              onClick={() => {
-                haptics.tap()
-                setChipSheetOpen(true)
-              }}
-              title={
-                headerDayChange?.complete
-                  ? "Today's change — tap for the fund-wise breakdown"
-                  : state.lastNavRefresh
-                    ? `NAV last refreshed ${fmtLocalDate(state.lastNavRefresh)} — tap for details`
-                    : 'NAV not refreshed yet — tap for details'
-              }
-              aria-label={
-                headerDayChange?.complete
-                  ? `Today's change ${signedInr(headerDayChange.totalChange)}, ${signedPct(headerDayChange.pct)}. Tap for the fund-wise breakdown.`
-                  : 'NAV status — tap for details'
-              }
-              style={
-                headerDayChange?.complete
-                  ? {
-                      color:
-                        headerDayChange.totalChange > 0
-                          ? 'var(--green)'
-                          : headerDayChange.totalChange < 0
-                            ? 'var(--rose)'
-                            : 'var(--text-secondary)',
-                    }
-                  : undefined
-              }
-            >
-              {refreshing ? (
-                <span style={{ color: 'var(--text-secondary)' }}>Updating…</span>
-              ) : headerDayChange?.complete ? (
-                <>
-                  <span className="sm:hidden">
-                    {headerDayChange.totalChange > 0 ? '▲' : headerDayChange.totalChange < 0 ? '▼' : '—'}{' '}
-                    {signedPct(headerDayChange.pct)}
-                  </span>
-                  <span className="hidden sm:inline">
-                    {headerDayChange.totalChange > 0 ? '▲' : headerDayChange.totalChange < 0 ? '▼' : '—'}{' '}
-                    {signedInr(headerDayChange.totalChange)} · {signedPct(headerDayChange.pct)} today
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span className="sm:hidden">
-                    {state.lastNavRefresh
-                      ? new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-                      : 'NAV'}
-                  </span>
-                  <span className="hidden sm:inline">
-                    NAV ·{' '}
-                    {state.lastNavRefresh
-                      ? new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
-                      : 'pending'}
-                  </span>
-                </>
-              )}
-            </button>
-            )}
+    <div className="gt-stage">
+      <div className="gt-phone">
+        <header className="gt-app-head sticky top-0 z-40">
+          {tabStack.length > 1 && (
             <button
               type="button"
-              onClick={() => {
-                haptics.tap()
-                handleRefreshNav()
-              }}
-              disabled={refreshing}
-              className="flex h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-xs font-semibold sm:h-10 sm:w-auto sm:gap-1.5 sm:px-3"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)' }}
-              aria-label={refreshing ? 'Updating NAV' : 'Refresh NAV'}
-              title={refreshing ? 'Updating NAV…' : 'Refresh NAV'}
+              className="gt-icon-btn"
+              onClick={goBack}
+              aria-label="Back"
+              title="Back"
             >
-              <span className={refreshing ? 'inline-block animate-spin' : 'inline-block'} aria-hidden>↻</span>
-              <span className="hidden sm:inline">{refreshing ? 'Updating…' : 'Refresh'}</span>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
             </button>
-            {installPrompt && (
+          )}
+          <div className="titles">
+            <div className="kicker">{TABS.find((t) => t.id === tab)?.kicker ?? 'MF Goal Tracker'}</div>
+            <div className="screen-name">{TABS.find((t) => t.id === tab)?.label ?? 'Home'}</div>
+          </div>
+          <button
+            type="button"
+            className="gt-icon-btn"
+            onClick={() => {
+              haptics.tap()
+              setTheme(theme === 'dark' ? 'light' : 'dark')
+            }}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {theme === 'dark' ? (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4" />
+              </svg>
+            ) : (
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z" />
+              </svg>
+            )}
+          </button>
+          <button
+            type="button"
+            className="gt-icon-btn"
+            onClick={() => {
+              haptics.tap()
+              setNotifRead(true)
+              setNotifOpen(true)
+            }}
+            aria-label="Notifications"
+            title="Notifications"
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0" />
+            </svg>
+            {!notifRead && buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null).length > 0 && (
+              <span className="badge">
+                {buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null).length}
+              </span>
+            )}
+          </button>
+          {user ? (
+            <div ref={userMenuRef} className="relative shrink-0">
               <button
                 type="button"
-                onClick={async () => {
+                className="gt-avatar"
+                onClick={() => {
                   haptics.tap()
-                  try {
-                    await installPrompt.prompt()
-                    const choice = await installPrompt.userChoice
-                    if (choice.outcome === 'accepted') setInstallPrompt(null)
-                  } catch {
-                    setInstallPrompt(null)
-                  }
+                  setUserMenuOpen((v) => !v)
                 }}
-                className="flex h-9 min-h-0 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-semibold sm:h-10 sm:px-3"
-                style={{ borderColor: 'var(--primary)', color: 'var(--primary)', background: 'var(--accent-soft)' }}
-                aria-label="Install app"
-                title="Install Goal Tracker app"
+                title={user.email ?? 'Profile and settings'}
+                aria-label="Profile and settings"
               >
-                <span aria-hidden>⬇</span>
-                <span className="hidden sm:inline">Install</span>
-              </button>
-            )}
-            <button
-              onClick={() => {
-                haptics.tap()
-                setHelpOpen(true)
-              }}
-              className={`${user ? 'hidden sm:flex' : 'flex'} h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-xs font-bold sm:h-10 sm:w-10 sm:text-sm`}
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
-              aria-label="Help & Glossary"
-              title="Help & Glossary"
-            >
-              ?
-            </button>
-            <button
-              onClick={() => {
-                haptics.tap()
-                setTheme(theme === 'dark' ? 'light' : 'dark')
-              }}
-              className="hidden h-9 w-9 min-h-0 shrink-0 items-center justify-center rounded-lg border text-sm sm:flex sm:h-10 sm:w-10 sm:text-base"
-              style={{ borderColor: 'var(--border-strong)', color: 'var(--text-2)' }}
-              aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-              title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            >
-              <span key={theme} className="theme-icon">
-                {theme === 'dark' ? '☀' : '☾'}
-              </span>
-            </button>
-            {user ? (
-              <div ref={userMenuRef} className="relative shrink-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap()
-                    setUserMenuOpen((v) => !v)
-                  }}
-                  className="relative flex h-9 w-9 min-h-0 items-center justify-center rounded-lg border p-0 text-xs font-semibold sm:h-10 sm:w-auto sm:gap-2 sm:px-2.5"
-                  style={{ borderColor: 'var(--border-strong)', color: 'var(--text)' }}
-                  title={user.email ?? 'Account'}
-                  aria-label="Account menu"
-                >
-                  {user.photoURL && !photoError ? (
-                    <img
-                      src={user.photoURL}
-                      alt={user.displayName || 'Profile'}
-                      referrerPolicy="no-referrer"
-                      onError={() => setPhotoError(true)}
-                      className="h-full w-full shrink-0 rounded-lg object-cover sm:h-6 sm:w-6"
-                    />
-                  ) : (
-                    <span
-                      className="flex h-full w-full shrink-0 items-center justify-center rounded-lg text-[11px] font-bold text-white sm:h-6 sm:w-6"
-                      style={{ background: 'var(--gradient-brand)' }}
-                    >
-                      {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
-                    </span>
-                  )}
-                  <span
-                    className="header-popover-span absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full ring-2 ring-white sm:hidden"
-                    style={{
-                      background:
-                        syncStatus === 'syncing'
-                          ? '#f59e0b'
-                          : syncStatus === 'error'
-                            ? '#ef4444'
-                            : '#10b981',
-                    }}
+                {user.photoURL && !photoError ? (
+                  <img
+                    src={user.photoURL}
+                    alt={user.displayName || 'Profile'}
+                    referrerPolicy="no-referrer"
+                    onError={() => setPhotoError(true)}
+                    className="h-full w-full rounded-full object-cover"
                   />
-                  <span className="hidden sm:inline">
-                    {syncStatus === 'syncing'
-                      ? 'Syncing…'
-                      : syncStatus === 'error'
-                        ? 'Sync error'
-                        : 'Synced'}
-                  </span>
-                </button>
-                {userMenuOpen && (
-                  <div
-                    className="absolute right-0 mt-2 w-64 rounded-2xl border p-3 shadow-xl z-40"
-                    style={{
-                      background: 'var(--bg-surface)',
-                      borderColor: 'var(--border-strong)',
-                      color: 'var(--text)',
-                    }}
-                  >
-                    <div className="flex items-center gap-2.5">
+                ) : (
+                  (user.displayName || user.email || 'T').slice(0, 1).toUpperCase()
+                )}
+              </button>
+              {userMenuOpen && (
+                <div
+                  className="absolute right-0 mt-2 w-64 rounded-2xl border p-3 shadow-xl z-40"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text)',
+                  }}
+                >
+                  <div className="flex items-center gap-2.5">
                       {user.photoURL && !photoError ? (
                         <img
                           src={user.photoURL}
@@ -1075,7 +982,7 @@ export default function App() {
                           referrerPolicy="no-referrer"
                           onError={() => setPhotoError(true)}
                           className="h-9 w-9 shrink-0 rounded-lg object-cover"
-                        />
+          />
                       ) : (
                         <span
                           className="header-popover-span flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white"
@@ -1167,64 +1074,23 @@ export default function App() {
             ) : (
               <button
                 type="button"
+                className="gt-avatar"
                 onClick={() => {
                   haptics.tap()
                   setAuthModalOpen(true)
                 }}
-                className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border px-3 text-xs font-semibold sm:h-10"
-                style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }}
+                aria-label="Sign in"
+                title="Sign in"
               >
-                Sign in
+                T
               </button>
             )}
-          </div>
-        </div>
       </header>
 
-      <div className="pt-4 pb-2 md:py-5">
-        {/* No Refresh NAV row here — the design has no such button above the
-            nav. Refresh lives in the header as the rectangular ↻ button next to
-            the day chip (all sizes); the day chip itself shows the change and
-            the NAV date, and its sheet shows the last-refresh time. */}
-        {!user && (
-          <div className="mt-1">
-            <button
-              type="button"
-              onClick={() => {
-                haptics.tap()
-                setAuthModalOpen(true)
-              }}
-              className="text-xs font-semibold underline underline-offset-2"
-              style={{ color: 'var(--primary)' }}
-              title="Sign in with Firebase to save CAS history, older assets, and individual goals to MongoDB — or keep using it locally in this browser."
-            >
-              Why sign in?
-            </button>
-          </div>
-        )}
-        {!navNoteDismissed && tab !== 'analysis' && (
-          <div
-            className="mt-3 flex items-start justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs leading-relaxed"
-            style={{ borderColor: 'var(--border)', background: 'var(--card)', color: 'var(--muted)' }}
-          >
-            <span>
-              MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live. NAV data
-              is AMFI's own, via mfapi.in. This is a tracking tool, not investment advice.
-            </span>
-            <button
-              type="button"
-              onClick={dismissNavNote}
-              aria-label="Dismiss this note"
-              className="shrink-0 rounded-full px-2 py-1 text-xs font-bold"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              ✕
-            </button>
-          </div>
-        )}
+      <main id="gt-app-body" className={`gt-app-body ${gtAppNavPadding}`}>
         {notice && !(tab === 'analysis' && notice === 'NAV refreshed from mfapi.in (AMFI data).') && (
           <div
-            className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm md:mb-0 md:mt-3"
+            className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm"
             style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}
             role="status"
           >
@@ -1242,83 +1108,10 @@ export default function App() {
           </div>
         )}
         {state.navError && (
-          <p className="mb-3 rounded-2xl border px-4 py-2.5 text-xs md:mb-0 md:mt-3" style={{ borderColor: 'rgba(245,158,11,.35)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
+          <p className="mb-3 rounded-2xl border px-4 py-2.5 text-xs" style={{ borderColor: 'rgba(245,158,11,.35)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
             NAV errors: {state.navError}
           </p>
         )}
-      </div>
-
-      {/* Desktop top nav — 4 primaries + More (same 4 + More system as mobile). */}
-      <nav className="relative z-20 mb-6 hidden gap-1 rounded-2xl border p-1 md:flex" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-        {DESKTOP_TABS.map((t) => {
-          const meta = TABS.find((x) => x.id === t)!
-          return (
-            <button
-              key={t}
-              onClick={() => goTab(t)}
-              className="flex-1 whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
-              style={
-                tab === t
-                  ? { background: 'var(--primary)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
-                  : { color: 'var(--muted)' }
-              }
-            >
-              {meta.label}
-            </button>
-          )
-        })}
-        <div className="relative flex-1">
-          <button
-            onClick={() => setDesktopMoreOpen((v) => !v)}
-            aria-expanded={desktopMoreOpen}
-            className="w-full whitespace-nowrap rounded-xl px-3 py-2 text-sm font-medium"
-            style={
-              DESKTOP_MORE_TABS.includes(tab)
-                ? { background: 'var(--primary)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
-                : { color: 'var(--muted)' }
-            }
-          >
-            More ▾
-          </button>
-          {desktopMoreOpen && (
-            <>
-              <button
-                className="fixed inset-0 z-40 cursor-default"
-                aria-label="Close more menu"
-                onClick={() => setDesktopMoreOpen(false)}
-              />
-              <div
-                className="absolute right-0 z-50 mt-2 w-56 rounded-2xl border p-1.5 shadow-xl"
-                style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-strong)' }}
-              >
-                {DESKTOP_MORE_TABS.map((t) => {
-                  const meta = TABS.find((x) => x.id === t)!
-                  return (
-                    <button
-                      key={t}
-                      onClick={() => {
-                        setDesktopMoreOpen(false)
-                        goTab(t)
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-left text-sm font-medium"
-                      style={
-                        tab === t
-                          ? { background: 'var(--accent-soft)', color: 'var(--primary)' }
-                          : { color: 'var(--text)' }
-                      }
-                    >
-                      <span aria-hidden>{moreIconSvg(t)}</span>
-                      {meta.label}
-                    </button>
-                  )
-                })}
-              </div>
-            </>
-          )}
-        </div>
-      </nav>
-
-      <main>
         <div key={tab} className="tab-panel">
         {tab === 'dashboard' && (
           <Dashboard
@@ -1348,12 +1141,16 @@ export default function App() {
             onCreateGoal={() => goTab('goals', 'primary')}
             onRefreshNav={handleRefreshNav}
             refreshing={refreshing}
+            onOpenBuyList={() => goTab('buylist')}
+            onOpenSips={() => goTab('sips')}
+            onOpenExpenses={() => goTab('expenses')}
+            onOpenTaxHarvest={() => goTab('analysis')}
+            onOpenYearReview={() => goTab('year')}
+            onOpenKpiSheet={(kind) => setKpiSheet(kind)}
           />
         )}
         {tab === 'goals' && (
-          <>
-            <GoalSelector goals={state.goals} selectedId={effectiveGoalId} progressById={progressById} onSelect={setSelectedGoalId} />
-            <GoalsTab
+          <GoalsTab
               goals={state.goals}
               holdings={state.holdings}
               allocations={state.allocations}
@@ -1367,8 +1164,8 @@ export default function App() {
                 setFocusBucketsNonce((n) => n + 1)
                 goTab('analysis')
               }}
-            />
-          </>
+              onOpenBreakGlass={() => goTab('emergency')}
+          />
         )}
         {tab === 'holdings' && (
           <HoldingsTab
@@ -1458,6 +1255,7 @@ export default function App() {
             retireAge={retireAge}
             inflationPct={inflationPct}
             dateOfBirth={dateOfBirth}
+            holdings={visibleHoldings}
             onGoRetirement={() => goTab('retirement', 'primary')}
           />
         )}
@@ -1530,55 +1328,196 @@ export default function App() {
             }}
           />
         )}
+        {tab === 'buylist' && (
+          <BuyListTab
+            holdings={visibleHoldings}
+            sips={extractSipsFromHoldings(visibleHoldings)}
+          />
+        )}
+        {tab === 'sips' && (
+          <SipsTab
+            holdings={visibleHoldings}
+            sips={extractSipsFromHoldings(visibleHoldings)}
+            onOpenBuyList={() => goTab('buylist')}
+          />
+        )}
+        {tab === 'emergency' && (
+          <EmergencyPlan
+            holdings={state.holdings}
+            goals={state.goals}
+            allocations={state.allocations}
+            buckets={state.buckets ?? []}
+            onOpenRedeemPreview={(holdingId) => {
+              setRedeemHoldingId(holdingId)
+              goTab('analysis')
+            }}
+            onOpenEmergencyGoal={(goalId) => {
+              if (goalId) setSelectedGoalId(goalId)
+              goTab('goals')
+            }}
+          />
+        )}
+        {tab === 'family' && (
+          <FamilyView
+            holdings={visibleHoldings}
+            goals={state.goals}
+            allocations={state.allocations}
+            buckets={state.buckets ?? []}
+            lastNavRefresh={state.lastNavRefresh}
+          />
+        )}
+        {tab === 'year' && (
+          <YearReview
+            holdings={visibleHoldings}
+            goals={state.goals}
+            allocations={state.allocations}
+            buckets={state.buckets ?? []}
+            onDone={() => goTab('dashboard', 'tap', true)}
+          />
+        )}
+        {tab === 'more' && (
+          <MoreTab
+            user={user}
+            totalValue={visibleHoldings.reduce((s, h) => s + (h.valuePending ? 0 : h.currentValue), 0)}
+            holdingsCount={visibleHoldings.length}
+            folioCount={new Set(visibleHoldings.map((h) => h.folio).filter(Boolean)).size}
+            xirrPct={liveXirr != null ? liveXirr * 100 : state.snapshotXirr > 0 ? state.snapshotXirr : null}
+            onNavigate={(t) => goTab(t)}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onSignOut={() => void logout()}
+          />
+        )}
         </div>
       </main>
 
-      {/* Mobile bottom nav — 5 equal slots, design draft: Home | Goals | Funds | Analysis | More */}
-      <nav className="bottom-nav" aria-label="Main navigation">
+      {/* Bottom nav — 5 slots: Home | Goals | Upload (centre FAB) | Analysis | More */}
+      <nav className="gt-app-nav fixed inset-x-0 bottom-0 z-40" aria-label="Main navigation">
         {BOTTOM_TABS.map((t) => {
           const meta = TABS.find((x) => x.id === t)!
+          const isMoreActive = t === 'more' && (tab === 'more' || MORE_TABS.includes(tab))
+          const isActive = tab === t || isMoreActive
+          if (t === 'cas') {
+            return (
+              <div key={t} className={`gt-fab-wrap${isActive ? ' on' : ''}`}>
+                <button
+                  type="button"
+                  className="gt-fab"
+                  onClick={() => goTab('cas', 'primary', true)}
+                  aria-current={isActive ? 'page' : undefined}
+                  aria-label="Upload CAS"
+                  title="Upload CAS"
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M12 16V4m0 0 4 4m-4-4L8 8M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+                  </svg>
+                </button>
+                <span>{meta.short}</span>
+              </div>
+            )
+          }
           return (
-            <button key={t} onClick={() => goTab(t)} className={tab === t ? 'active' : ''} aria-current={tab === t ? 'page' : undefined} aria-label={meta.label} title={meta.label}>
-              <span className="nav-icon" aria-hidden>{navIconSvg(t)}</span>
-              <span className="nav-label">{meta.short}</span>
+            <button
+              key={t}
+              type="button"
+              onClick={() => goTab(t, 'tap', true)}
+              className={`nav-tab${isActive ? ' on' : ''}`}
+              aria-current={isActive ? 'page' : undefined}
+              aria-label={meta.label}
+              title={meta.label}
+            >
+              <span aria-hidden>{navIconSvg(t)}</span>
+              <span>{meta.short}</span>
             </button>
           )
         })}
-        <button onClick={() => setMoreOpen((v) => !v)} className={MORE_TABS.includes(tab) ? 'active' : ''} aria-expanded={moreOpen} aria-label="More sections" title="More sections">
-          <span className="nav-icon" aria-hidden>{navIconSvg('more')}</span>
-          <span className="nav-label">More</span>
-        </button>
       </nav>
+      </div>
 
-      {/* More panel (mobile) — vertical glass icon panel, volume-HUD style.
-          Tall narrow pill, bottom-right above the floating nav, icons stacked
-          vertically with a label under each. No plain text rows. */}
-      {moreOpen && (
-        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-label="More sections">
-          <button className={`sheet-backdrop absolute inset-0 h-full w-full bg-black/60${moreClosing ? ' sheet-backdrop-out' : ''}`} aria-label="Close menu" onClick={closeMore} />
-          <div className={`more-panel${moreClosing ? ' more-closing' : ''}`}>
-            {MORE_TABS.map((t) => {
-              const meta = TABS.find((x) => x.id === t)!
-              return (
+      {/* KPI detail sheet (XIRR / Invested) */}
+      {kpiSheet && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center">
+          <div
+            className="fixed inset-0"
+            style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+            onClick={() => setKpiSheet(null)}
+            aria-hidden
+          />
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={kpiSheet === 'xirr' ? 'Portfolio XIRR' : 'Invested breakdown'}
+            className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)', maxHeight: '85dvh', overflowY: 'auto' }}
+          >
+            <div className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden" style={{ background: 'var(--border)' }} aria-hidden />
+            {kpiSheet === 'xirr' ? (
+              <>
+                <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                  XIRR {liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}
+                </h3>
+                <p className="gt-sub mt-1">
+                  Money-weighted return across every transaction in your CAS — the honest number, not a fund brochure number.
+                </p>
+                <div className="gt-rows mt-2">
+                  <div className="gt-row">
+                    <span className="main"><b>Your portfolio</b></span>
+                    <span className="amt"><b>{liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main"><b>Holdings tracked</b></span>
+                    <span className="amt"><b>{visibleHoldings.length}</b></span>
+                  </div>
+                </div>
                 <button
-                  key={t}
-                  onClick={() => pickMore(t)}
-                  className={`more-item${tab === t ? ' active' : ''}`}
-                  aria-current={tab === t ? 'page' : undefined}
+                  type="button"
+                  className="gt-btn ghost"
+                  onClick={() => {
+                    setKpiSheet(null)
+                    goTab('analysis')
+                  }}
                 >
-                  <span className="more-icon" aria-hidden>{moreIconSvg(t)}</span>
-                  <span className="more-label">{meta.label}</span>
+                  Open Analysis
                 </button>
-              )
-            })}
-            <div className="more-divider" aria-hidden />
-            <button onClick={closeMore} className="more-item more-close" aria-label="Close menu">
-              <span className="more-icon" aria-hidden>✕</span>
-              <span className="more-label">Close</span>
+              </>
+            ) : (
+              (() => {
+                const totalInv = visibleHoldings.reduce((s, h) => s + h.invested, 0)
+                const sipTotal = extractSipsFromHoldings(visibleHoldings).reduce((s, x) => s + x.amount * 12, 0)
+                const sipsApprox = Math.min(totalInv, sipTotal)
+                const lumpApprox = Math.max(0, totalInv - sipsApprox)
+                return (
+                  <>
+                    <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                      Invested · {inr(totalInv)}
+                    </h3>
+                    <p className="gt-sub mt-1">SIPs plus lump sums across all goals.</p>
+                    <div className="gt-rows mt-2">
+                      <div className="gt-row">
+                        <span className="main"><b>SIPs (annualised)</b></span>
+                        <span className="amt"><b>{inr(sipsApprox)}</b></span>
+                      </div>
+                      <div className="gt-row">
+                        <span className="main"><b>Lump sums &amp; prior</b></span>
+                        <span className="amt"><b>{inr(lumpApprox)}</b></span>
+                      </div>
+                    </div>
+                  </>
+                )
+              })()
+            )}
+            <button type="button" className="gt-btn" onClick={() => setKpiSheet(null)}>
+              Close
             </button>
           </div>
         </div>
       )}
+
+      {/* Notifications sheet (prototype Bell button) */}
+      <NotificationsSheet
+        open={notifOpen}
+        onClose={() => setNotifOpen(false)}
+        items={buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null)}
+      />
 
       {/* Header chip sheet: today's change, fund by fund. */}
       <DayChangeSheet

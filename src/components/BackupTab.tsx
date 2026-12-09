@@ -4,6 +4,8 @@ import type { AppState } from '../lib/types'
 import { exportJson, importJson } from '../lib/store'
 import { fmtDate, localDateString } from '../lib/format'
 import { haptics, isHapticsEnabled, setHapticsEnabled } from '../lib/haptics'
+import { getPreferredBroker, setPreferredBroker, type InvestBroker } from '../lib/investLinks'
+import { getExcludedSipIds, setSipExcluded } from '../lib/sipMissed'
 import ConfirmSheet from './ConfirmSheet'
 import { Collapsible } from './Accordion'
 
@@ -49,6 +51,8 @@ export default function BackupTab({
   onToggleTheme?: () => void
 }) {
   const [message, setMessage] = useState('')
+  const [broker, setBroker] = useState<InvestBroker>(() => getPreferredBroker())
+  const [excludedSipIds, setExcludedSipIds] = useState<string[]>(() => getExcludedSipIds())
   const [vibration, setVibration] = useState(isHapticsEnabled())
   const [theme, setTheme] = useState<'light' | 'dark'>(loadThemeSetting)
   const [busyCasDelete, setBusyCasDelete] = useState(false)
@@ -311,6 +315,61 @@ export default function BackupTab({
             />
           </button>
         </div>
+
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>Open investments in</p>
+            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-2)' }}>Preferred broker for one-tap Invest buttons.</p>
+          </div>
+          <div className="gt-seg" style={{ marginTop: 0, width: 200 }}>
+            <button
+              type="button"
+              className={broker === 'groww' ? 'on' : ''}
+              onClick={() => {
+                setBroker('groww')
+                setPreferredBroker('groww')
+              }}
+            >
+              Groww
+            </button>
+            <button
+              type="button"
+              className={broker === 'indmoney' ? 'on' : ''}
+              onClick={() => {
+                setBroker('indmoney')
+                setPreferredBroker('indmoney')
+              }}
+            >
+              INDmoney
+            </button>
+          </div>
+        </div>
+
+        {excludedSipIds.length > 0 && (
+          <div className="mt-4 border-t pt-4" style={{ borderColor: 'var(--border)' }}>
+            <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>Excluded SIP detections</p>
+            <div className="gt-rows mt-1">
+              {excludedSipIds.map((hid) => {
+                const h = state.holdings.find((x) => x.id === hid)
+                return (
+                  <div key={hid} className="gt-row">
+                    <span className="main">
+                      <b>{h?.name ?? hid}</b>
+                      <span>Marked as not a SIP</span>
+                    </span>
+                    <button
+                      type="button"
+                      className="gt-btn small ghost"
+                      onClick={() => setExcludedSipIds(setSipExcluded(hid, false))}
+                    >
+                      Restore
+                    </button>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )}
         <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
           Currently: {shownTheme === 'light' ? 'Light' : 'Dark'} theme.
         </p>

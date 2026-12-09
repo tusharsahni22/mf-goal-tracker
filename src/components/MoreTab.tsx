@@ -1,0 +1,160 @@
+import React from 'react'
+import type { User } from 'firebase/auth'
+import { inr } from '../lib/format'
+
+export type MoreTarget =
+  | 'retirement'
+  | 'expenses'
+  | 'goals'
+  | 'emergency'
+  | 'family'
+  | 'holdings'
+  | 'year'
+  | 'cas'
+  | 'backup'
+
+interface MoreTabProps {
+  user: User | null
+  totalValue: number
+  holdingsCount: number
+  folioCount: number
+  xirrPct: number | null
+  onNavigate: (tab: MoreTarget) => void
+  onOpenAuth: () => void
+  onSignOut: () => void
+}
+
+function MoreIcon({ name }: { name: string }) {
+  const p = {
+    width: 19,
+    height: 19,
+    viewBox: '0 0 24 24',
+    fill: 'none',
+    stroke: 'currentColor',
+    strokeWidth: 1.9,
+    strokeLinecap: 'round' as const,
+    strokeLinejoin: 'round' as const,
+  }
+  switch (name) {
+    case 'brief':
+      return <svg {...p}><path d="M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2" /></svg>
+    case 'wallet':
+      return <svg {...p}><path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01" /></svg>
+    case 'target':
+      return <svg {...p}><path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z" /></svg>
+    case 'shield':
+      return <svg {...p}><path d="M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z" /></svg>
+    case 'users':
+      return <svg {...p}><path d="M16 19a4 4 0 0 0-8 0m4-6a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7 6a4 4 0 0 0-3-3.9M17.5 6.1a3.5 3.5 0 0 1 0 6.8" /></svg>
+    case 'layers':
+      return <svg {...p}><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" /></svg>
+    case 'spark':
+      return <svg {...p}><path d="M12 3v4m0 10v4M3 12h4m10 0h4M6 6l2.5 2.5m7 7L18 18m0-12-2.5 2.5m-7 7L6 18" /></svg>
+    case 'upload':
+      return <svg {...p}><path d="M12 16V4m0 0 4 4m-4-4L8 8M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></svg>
+    default:
+      return <svg {...p}><path d="M12 4v12m0 0 4-4m-4 4-4-4M4 19h16" /></svg>
+  }
+}
+
+function Chevron() {
+  return (
+    <span className="chev" aria-hidden>
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+        <path d="m9 5 7 7-7 7" />
+      </svg>
+    </span>
+  )
+}
+
+export default function MoreTab({
+  user,
+  totalValue,
+  holdingsCount,
+  folioCount,
+  xirrPct,
+  onNavigate,
+  onOpenAuth,
+  onSignOut,
+}: MoreTabProps) {
+  const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Local Tracker'
+  const initial = displayName.slice(0, 1).toUpperCase()
+
+  const row = (
+    target: MoreTarget,
+    ic: string,
+    tone: 'blue' | 'green' | 'gold' | 'red' | 'grey',
+    title: string,
+    sub: string,
+    badge?: string,
+  ) => (
+    <button key={target} type="button" className="gt-row" onClick={() => onNavigate(target)}>
+      <span className={`ic gt-ic-${tone}`} aria-hidden>
+        <MoreIcon name={ic} />
+      </span>
+      <span className="main">
+        <b>{title}</b>
+        <span>{sub}</span>
+      </span>
+      {badge && <span className="gt-pill gt-pill-gold">{badge}</span>}
+      <Chevron />
+    </button>
+  )
+
+  return (
+    <div>
+      <div className="gt-rows">
+        <div className="gt-row">
+          <span className="gt-avatar" style={{ width: 48, height: 48, fontSize: 18 }}>
+            {initial}
+          </span>
+          <span className="main">
+            <b style={{ fontSize: 16 }}>{displayName}</b>
+            <span>
+              {inr(totalValue)} · {holdingsCount} holding{holdingsCount === 1 ? '' : 's'}
+              {xirrPct != null ? ` · XIRR ${xirrPct.toFixed(2)}%` : ''}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="gt-btn small ghost"
+            onClick={user ? onOpenAuth : onOpenAuth}
+          >
+            {user ? 'Account' : 'Sign in'}
+          </button>
+        </div>
+      </div>
+
+      <div className="gt-menu-group">Planning</div>
+      <div className="gt-rows">
+        {row('retirement', 'brief', 'blue', 'Retirement', 'Corpus, survival odds and SIP needed')}
+        {row('expenses', 'wallet', 'green', 'Expenses', 'Safe-to-spend inputs: pay, rent, cards')}
+        {row('goals', 'target', 'gold', 'All goals', 'Goals, splits and glide paths')}
+      </div>
+
+      <div className="gt-menu-group">Money tools</div>
+      <div className="gt-rows">
+        {row('emergency', 'shield', 'red', 'Emergency cash', 'Break-glass redemption order', 'New')}
+        {row('family', 'users', 'blue', 'Family view', 'Read-only page for family', 'New')}
+        {row('holdings', 'layers', 'gold', 'Holdings', `${holdingsCount} holdings · ${folioCount} folios · broker tags`)}
+        {row('year', 'spark', 'green', 'Year in review', 'Your annual money summary')}
+      </div>
+
+      <div className="gt-menu-group">Data</div>
+      <div className="gt-rows">
+        {row('cas', 'upload', 'gold', 'Import CAS', 'Gmail auto-import + manual upload')}
+        {row('backup', 'download', 'grey', 'Backup & Settings', 'Export, restore, theme, alerts')}
+      </div>
+
+      {user ? (
+        <button type="button" className="gt-btn ghost" onClick={onSignOut}>
+          Sign out
+        </button>
+      ) : (
+        <button type="button" className="gt-btn ghost" onClick={onOpenAuth}>
+          Sign in for cloud sync
+        </button>
+      )}
+    </div>
+  )
+}

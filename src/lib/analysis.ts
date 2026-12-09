@@ -1,5 +1,6 @@
 import type { Holding, Tx } from './types'
 import { localDateString, monthsUntil, pct } from './format'
+import { isLongTerm, LTCG_EXEMPTION, taxTypeOf } from './tax'
 
 /** True when a holding's current value is still unknown (NAV pending) — its stored currentValue is only the invested placeholder. */
 export function isValuePending(h: Holding): boolean {
@@ -208,21 +209,23 @@ export function fifoGains(h: Holding): GainsSummary {
   const totalUnits = lots.reduce((s, l) => s + l.units, 0)
   const totalCost = lots.reduce((s, l) => s + l.units * l.costPerUnit, 0)
   const currentValue = totalUnits * price
-  const now = new Date()
+  const type = taxTypeOf(h)
+  const todayIso = localDateString()
   let ltcg = 0
   let stcg = 0
   for (const lot of lots) {
     const gain = lot.units * (price - lot.costPerUnit)
-    const heldDays = (now.getTime() - new Date(lot.date + 'T00:00:00').getTime()) / 86400000
-    if (heldDays > 365) ltcg += gain
+    if (isLongTerm(type, lot.date, todayIso)) ltcg += gain
     else stcg += gain
   }
-  const ltcgTaxable = Math.max(0, ltcg - 125000)
+  const getsExemption = type === 'equity' || type === 'gold'
+  const ltcgExempt = getsExemption ? Math.min(Math.max(ltcg, 0), LTCG_EXEMPTION) : 0
+  const ltcgTaxable = getsExemption ? Math.max(0, ltcg - LTCG_EXEMPTION) : Math.max(0, ltcg)
   return {
     lots, totalUnits, totalCost, currentValue,
     unrealisedGain: currentValue - totalCost,
     ltcg, stcg,
-    ltcgExempt: Math.min(Math.max(ltcg, 0), 125000),
+    ltcgExempt,
     ltcgTaxable,
     hasTransactions: true,
   }

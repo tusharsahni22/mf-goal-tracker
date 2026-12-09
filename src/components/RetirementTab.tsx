@@ -216,88 +216,57 @@ export default function RetirementTab({
   const pathsLabel = verdict.mc.paths.toLocaleString('en-IN')
   const survival = survivalPctLabel(verdict.mc.survivalPct)
 
-  return (
-    <div className="space-y-6">
-      {/* Verdict first — the one number that matters, then the detail. */}
-      <div className="card p-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>
-              Retire at {retireAge}
-            </h2>
-            <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-              Target {inrShort(goal.targetAmount)} by {fmtDate(goal.targetDate)} · {s.monthsLeft} months left ·
-              current pot is everything allocated to {goal.name} ({s.holdingCount} holdings).
-            </p>
-          </div>
-          <span
-            className="rounded-full px-3 py-1 text-xs font-bold"
-            style={{
-              background:
-                verdict.mc.survivalPct >= 80
-                  ? 'var(--green-soft)'
-                  : verdict.mc.survivalPct >= 50
-                    ? 'var(--amber-soft)'
-                    : 'var(--rose-soft)',
-              color:
-                verdict.mc.survivalPct >= 80
-                  ? 'var(--green)'
-                  : verdict.mc.survivalPct >= 50
-                    ? 'var(--amber)'
-                    : 'var(--rose)',
-            }}
-          >
-            {survival} corpus survives to age {planToAge}
-          </span>
-        </div>
-        <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--text-2)' }}>
-          Of {pathsLabel} simulated paths, the corpus lasts to age {planToAge} in {survival} of them.
-        </p>
-        <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-          Simulates saving until age {retireAge}, then inflation-adjusted monthly withdrawals until age{' '}
-          {planToAge} with random market ups &amp; downs (sequence-of-returns risk). Uses the same
-          assumptions and the same simulation seed as the Goals tab, so the median pot at retirement
-          matches there.
-        </p>
+  const verdictTone = verdict.mc.survivalPct >= 80 ? 'green' : verdict.mc.survivalPct >= 50 ? 'amber' : 'red'
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>Survival rate</p>
-            <p className="mt-1 text-lg font-bold" style={{ color: 'var(--text)' }}>{survival}</p>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>paths last to age {planToAge}</p>
-          </div>
-          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>Median shortfall age</p>
-            <p className="mt-1 text-lg font-bold" style={{ color: 'var(--text)' }}>
-              {verdict.mc.medianShortfallAge != null ? `Age ${verdict.mc.medianShortfallAge}` : 'None (100% survive)'}
-            </p>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>on paths that run out</p>
-          </div>
-          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>Median pot at retirement (Monte Carlo)</p>
-            <p className="mt-1 text-lg font-bold" style={{ color: 'var(--text)' }}>{inrShort(verdict.mc.p50AtRetirement)}</p>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>
-              10th: {inrShort(verdict.mc.p10AtRetirement)} · 90th: {inrShort(verdict.mc.p90AtRetirement)}
-            </p>
-          </div>
-          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>Starting withdrawal / mo</p>
-            <p className="mt-1 text-lg font-bold" style={{ color: 'var(--text)' }}>{inr(verdict.monthlyWithdrawalAtRetirement)}</p>
-            <p className="text-xs" style={{ color: 'var(--muted)' }}>
-              {inr(monthlyExpenseToday)}/mo today at {inflationPct}% inflation
-            </p>
-          </div>
-        </div>
-        <p className="mt-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-          Assumes blended {verdict.blended.returnPct.toFixed(1)}% return, {verdict.blended.volPct.toFixed(1)}% swings,{' '}
-          {inflationPct}% inflation across {pathsLabel} simulated paths.
+  return (
+    <div className="space-y-4">
+      {/* Prototype Hero: Retirement pot today */}
+      <div>
+        <div className="gt-hero-label">Retirement pot today</div>
+        <div className="gt-hero-num">{inr(s.current)}</div>
+        <p className="gt-sub" style={{ marginTop: 8 }}>
+          Target {inrShort(goal.targetAmount)} by {fmtDate(goal.targetDate)} · retire at {retireAge} ({s.monthsLeft} months left) · {s.holdingCount} holdings
         </p>
-        <Explain label="What is a Monte Carlo simulation?">
-          Instead of one forecast, the tracker runs {pathsLabel} different what-if futures with random
-          market ups and downs. The survival rate is simply how many of those futures still have money
-          left at age {planToAge}. It is a stress test, not a promise.
-        </Explain>
+        <div className={`gt-banner ${verdictTone}`}>
+          <b>{survival} corpus survives to age {planToAge}</b>
+          <p>
+            Of {pathsLabel} simulated paths, the corpus lasts to age {planToAge} in {survival} of them.
+            Assumes blended {verdict.blended.returnPct.toFixed(1)}% return, {verdict.blended.volPct.toFixed(1)}% swings,{' '}
+            {inflationPct}% inflation.
+          </p>
+        </div>
       </div>
+
+      <div className="gt-rows">
+        <div className="gt-row">
+          <span className="main"><b>Survival rate</b><span>Paths lasting to age {planToAge}</span></span>
+          <span className="amt"><b>{survival}</b></span>
+        </div>
+        <div className="gt-row">
+          <span className="main"><b>Median shortfall age</b><span>On paths that run out</span></span>
+          <span className="amt"><b>{verdict.mc.medianShortfallAge != null ? `Age ${verdict.mc.medianShortfallAge}` : 'None (100%)'}</b></span>
+        </div>
+        <div className="gt-row">
+          <span className="main">
+            <b>Median pot at retirement</b>
+            <span>10th: {inrShort(verdict.mc.p10AtRetirement)} · 90th: {inrShort(verdict.mc.p90AtRetirement)}</span>
+          </span>
+          <span className="amt"><b>{inrShort(verdict.mc.p50AtRetirement)}</b></span>
+        </div>
+        <div className="gt-row">
+          <span className="main">
+            <b>Starting withdrawal / mo</b>
+            <span>{inr(monthlyExpenseToday)}/mo today at {inflationPct}% inflation</span>
+          </span>
+          <span className="amt"><b>{inr(verdict.monthlyWithdrawalAtRetirement)}</b></span>
+        </div>
+      </div>
+
+      <Explain label="What is a Monte Carlo simulation?">
+        Instead of one forecast, the tracker runs {pathsLabel} different what-if futures with random
+        market ups and downs. The survival rate is simply how many of those futures still have money
+        left at age {planToAge}. It is a stress test, not a promise.
+      </Explain>
 
       {/* What you can do — the levers, with the real numbers behind them. */}
       <div className="card p-5">
