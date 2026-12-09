@@ -1169,40 +1169,43 @@ export default function Dashboard({
   const kpiGrid = (
     <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
       <KpiCard label="Invested" value={isEmpty ? '—' : inr(kpi.invested)} sub={kpi.investedSub} />
-      <KpiCard label="Current value" value={isEmpty ? '—' : inr(kpi.current)} sub={kpi.currentSub} updating={refreshing && !isEmpty} />
+      <KpiCard
+        label="Current value"
+        value={isEmpty ? '—' : inr(kpi.current)}
+        sub={
+          isEmpty ? (
+            kpi.currentSub
+          ) : (
+            <button
+              type="button"
+              onClick={dayChange != null ? onOpenDaySheet : onRefreshNav}
+              className="flex w-full min-h-0 items-center justify-between gap-1.5 text-left transition hover:opacity-80"
+            >
+              <span className="truncate">
+                {dayChange != null ? (
+                  <>
+                    <span style={{ color: dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                      {dayChange >= 0 ? '▲' : '▼'} {dayChange >= 0 ? '+' : '−'}
+                      {inr(Math.abs(dayChange))}
+                    </span>{' '}
+                    today
+                  </>
+                ) : (
+                  kpi.currentSub
+                )}
+              </span>
+              <span className="shrink-0 text-[11px] font-semibold" style={{ color: 'var(--primary)' }}>
+                {dayChange != null ? 'Details ▾' : 'Refresh ↻'}
+              </span>
+            </button>
+          )
+        }
+        updating={refreshing && !isEmpty}
+      />
       <KpiCard
         label="Gain / loss"
         value={isEmpty ? '—' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`}
         sub={kpi.gainSub}
-        extra={
-          !isEmpty && (
-            <button
-              type="button"
-              onClick={dayChange != null ? onOpenDaySheet : onRefreshNav}
-              className="mt-2 flex w-full min-h-0 items-center justify-between gap-1.5 border-t pt-1.5 text-left text-xs transition hover:opacity-80"
-              style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}
-            >
-              {dayChange != null ? (
-                <>
-                  <span className="truncate">
-                    1-day{' '}
-                    <strong style={{ color: dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
-                      {dayChange >= 0 ? '+' : '−'}
-                      {inr(Math.abs(dayChange))}
-                    </strong>
-                  </span>
-                  <span className="shrink-0 text-[11px] font-semibold" style={{ color: 'var(--primary)' }}>
-                    Details ▾
-                  </span>
-                </>
-              ) : (
-                <span className="text-[11px] font-semibold" style={{ color: 'var(--primary)' }}>
-                  1-day · Refresh NAV
-                </span>
-              )}
-            </button>
-          )
-        }
         accent={isEmpty ? undefined : kpi.gain >= 0 ? 'green' : 'red'}
         updating={refreshing && !isEmpty}
       />
