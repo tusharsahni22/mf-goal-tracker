@@ -138,11 +138,6 @@ export default function CasTab({
 
   const apply = (mode: 'replace' | 'merge') => {
     if (!parsed) return
-    if (mode === 'merge' && isCombined) {
-      haptics.error()
-      setError('Please separate (undo) combined funds first before merging a CAS file.')
-      return
-    }
     haptics.success()
     onApplyParsed(parsed, mode)
     setParsed(null)
@@ -317,42 +312,34 @@ export default function CasTab({
             </table>
           </div>
           {isCombined && (
-            <div className="mt-4 rounded-xl border p-3 text-xs" style={{ borderColor: 'var(--amber)', background: 'var(--amber-soft)', color: 'var(--text)' }}>
-              <p className="font-semibold">
-                Combined funds detected — undo combine before merging CAS
-              </p>
-              <p className="mt-1">
-                Some holdings currently have combined folios (Demat + Non-Demat). Merging a CAS file while funds are combined can duplicate or overwrite values. Please separate combined funds first before merging.
-              </p>
-              {onUndoCombine && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    onUndoCombine()
-                    haptics.tap()
-                  }}
-                  className="btn-ghost mt-2 text-xs font-semibold"
-                >
-                  Separate combined funds (Undo)
-                </button>
-              )}
+            <div className="mt-4 rounded-xl border p-3 text-xs" style={{ borderColor: 'var(--border)', background: 'var(--input-bg)', color: 'var(--text-secondary)' }}>
+              Combined funds detected — <strong>Merge</strong> will automatically match incoming folios to your combined funds and preserve all prior transactions without duplicating funds.
             </div>
           )}
           <div className="mt-5 flex flex-wrap gap-2">
-            <button
-              onClick={() => apply('replace')}
-              className="btn-primary text-sm"
-            >
-              Replace holdings with CAS
-            </button>
-            <button
-              onClick={() => apply('merge')}
-              disabled={isCombined}
-              className="btn-ghost text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-45"
-              title={isCombined ? 'Separate combined funds first before merging' : undefined}
-            >
-              Merge — keep existing, add new ones
-            </button>
+            {holdings.length > 0 ? (
+              <>
+                <button
+                  onClick={() => apply('merge')}
+                  className="btn-primary text-sm"
+                >
+                  Merge — keep history, add/update from CAS
+                </button>
+                <button
+                  onClick={() => apply('replace')}
+                  className="btn-ghost text-sm font-semibold"
+                >
+                  Replace everything with CAS
+                </button>
+              </>
+            ) : (
+              <button
+                onClick={() => apply('replace')}
+                className="btn-primary text-sm"
+              >
+                Import holdings from CAS
+              </button>
+            )}
             <button
               onClick={() => setParsed(null)}
               className="rounded-lg px-4 py-2 text-sm font-medium"

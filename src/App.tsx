@@ -20,6 +20,7 @@ import {
 import { DEFAULT_MC_ASSUMPTIONS, type MonteCarloAssumptions } from './lib/montecarlo'
 import { allocationMoveEvents } from './lib/activity'
 import { computeHeaderDayChange, signedInr, signedPct } from './lib/dayChange'
+import { mergeCasHoldings } from './lib/cas'
 import { haptics } from './lib/haptics'
 import { logout, subscribeAuth } from './lib/firebase'
 import {
@@ -539,55 +540,7 @@ export default function App() {
     if (mode === 'replace') {
       holdings = incoming
     } else {
-      const normFolio = (f?: string | null) => (f ?? '').replace(/\s+/g, '').replace(/\/0+$/, '').toLowerCase()
-      const normName = (n: string) => n.toLowerCase().replace(/[^a-z0-9]/g, '')
-      const mergeKey = (h: Holding) => {
-        const f = normFolio(h.folio)
-        const idPart = h.isin ? h.isin.trim().toLowerCase() : normName(h.name)
-        return f ? `${f}::${idPart}` : idPart
-      }
-      const mergeTxns = (prev: Tx[] = [], next: Tx[] = []): Tx[] => {
-        if (prev.length === 0) return next
-        if (next.length === 0) return prev
-        const seen = new Set<string>()
-        const out: Tx[] = []
-        for (const t of [...prev, ...next]) {
-          const k = `${t.date}|${Math.round(t.amount * 100)}|${t.units != null ? t.units.toFixed(3) : ''}`
-          if (seen.has(k)) continue
-          seen.add(k)
-          out.push(t)
-        }
-        return out.sort((a, b) => a.date.localeCompare(b.date))
-      }
-      const incomingByKey = new Map<string, Holding>()
-      for (const x of incoming) incomingByKey.set(mergeKey(x), x)
-      const findMatch = (h: Holding) =>
-        incomingByKey.get(mergeKey(h)) ??
-        incoming.find(
-          (x) =>
-            normFolio(x.folio) === normFolio(h.folio) &&
-            (normName(x.name) === normName(h.name) || (x.isin && h.isin && x.isin.trim().toLowerCase() === h.isin.trim().toLowerCase())),
-        )
-      const matchedIncoming = new Set<Holding>()
-      const updated = state.holdings.map((h) => {
-        const match = findMatch(h)
-        if (!match) return h
-        matchedIncoming.add(match)
-        return {
-          ...h,
-          folio: match.folio ?? h.folio,
-          isin: match.isin ?? h.isin,
-          schemeCode: match.schemeCode ?? h.schemeCode,
-          units: match.units,
-          invested: match.invested,
-          transactions: mergeTxns(h.transactions, match.transactions),
-          nav: match.nav ?? h.nav,
-          navDate: match.navDate ?? h.navDate,
-          currentValue: match.currentValue ?? h.currentValue,
-        }
-      })
-      const fresh = incoming.filter((h) => !matchedIncoming.has(h))
-      holdings = [...updated, ...fresh]
+      holdings = mergeCasHoldings(state.holdings, incoming)
     }
     // Buckets are the single routing layer: CAS-imported funds reach goals
     // through buckets, and allocations are derived from them.

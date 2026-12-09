@@ -1,4 +1,4 @@
-import type { ParsedCas, ParsedHolding, Tx } from './types'
+import type { Holding, ParsedCas, ParsedHolding, Tx } from './types'
 
 /**
  * Parse a CAMS / KFintech Detailed CAS PDF entirely in the browser with
@@ -510,4 +510,101 @@ async function tryMfCentralFallback(
   } catch {
     return null
   }
+}
+
+/**
+ * Merge incoming CAS holdings into existing holdings without losing prior transactions
+ * or duplicating funds (even when existing holdings have combined folios).
+ */
+export function mergeCasHoldings(existing: Holding[], incoming: Holding[]): Holding[] {
+  const normFolio = (f?: string | null) =>
+    (f ?? '').replace(/\s+/g, '').replace(/\/0+$/, '').toLowerCase()
+  const splitFolios = (f?: string | null) =>
+    (f ?? '').split(',').map((s) => normFolio(s)).filter(Boolean)
+  const splitIsins = (i?: string | null) =>
+    (i ?? '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)
+  const normName = (n: string) =>
+    n.toLowerCase().replace(/\s*\(non\s*demat\)\s*/gi, '').replace(/[^a-z0-9]/g, '')
+  const latestDate = (list: Tx[] = []) =>
+    list.reduce((max, t) => (t.date > max ? t.date : max), '')
+
+  const mergeTxns = (prev: Tx[] = [], next: Tx[] = []): Tx[] => {
+    if (prev.length === 0) return [...next].sort((a, b) => a.date.localeCompare(b.date))
+    if (next.length === 0) return [...prev].sort((a, b) => a.date.localeCompare(b.date))
+    const seen = new Set<string>()
+    const out: Tx[] = []
+    for (const t of [...prev, ...next]) {
+      const k = `${t.date}|${Math.round(t.amount * 100)}|${t.units != null ? t.units.toFixed(3) : ''}`
+      if (seen.has(k)) continue
+      seen.add(k)
+      out.push(t)
+    }
+    return out.sort((a, b) => a.date.localeCompare(b.date))
+  }
+
+  const matchedIncoming = new Set<Holding>()
+  const updated = existing.map((h) => {
+    const hFolios = splitFolios(h.folio)
+    const hIsins = splitIsins(h.isin)
+    const hName = normName(h.name)
+
+    const matches = incoming.filter((x) => {
+      if (matchedIncoming.has(x)) return false
+      const xFolio = normFolio(x.folio)
+      const xIsin = (x.isin ?? '').trim().toLowerCase()
+      const xName = normName(x.name)
+      const sameIdentity =
+        (xIsin && hIsins.includes(xIsin)) ||
+        xName === hName ||
+        (h.schemeCode != null && x.schemeCode != null && h.schemeCode === x.schemeCode)
+      if (!sameIdentity) return false
+      if (hFolios.length > 0 && xFolio) return hFolios.includes(xFolio)
+      return true
+    })
+
+    if (matches.length === 0) return h
+    for (const m of matches) matchedIncoming.add(m)
+
+    const mergedTxns = mergeTxns(
+      h.transactions,
+      matches.flatMap((m) => m.transactions ?? []),
+    )
+    const hDate = h.navDate || latestDate(h.transactions)
+    const mDate = matches.reduce((max, m) => {
+      const d = m.navDate || latestDate(m.transactions)
+      return d > max ? d : max
+    }, '')
+    const isOlderIncoming = Boolean(hDate && mDate && mDate < hDate)
+
+    const units = isOlderIncoming
+      ? (h.units ?? matches.reduce((s, m) => s + (m.units ?? 0), 0))
+      : matches.reduce((s, m) => s + (m.units ?? 0), 0)
+    const txUnitsSum = mergedTxns.reduce((s, t) => s + (t.units ?? 0), 0)
+    const hasOpeningGap = units != null && units > txUnitsSum + 0.05
+    const invested =
+      mergedTxns.length > 0 && !hasOpeningGap
+        ? computeRemainingInvested(mergedTxns)
+        : isOlderIncoming
+          ? h.invested
+          : matches.reduce((s, m) => s + m.invested, 0)
+
+    const firstMatch = matches[0]
+    return {
+      ...h,
+      folio: h.folio ?? firstMatch.folio,
+      isin: h.isin ?? firstMatch.isin,
+      schemeCode: firstMatch.schemeCode ?? h.schemeCode,
+      units,
+      invested,
+      transactions: mergedTxns,
+      nav: isOlderIncoming ? (h.nav ?? firstMatch.nav) : (firstMatch.nav ?? h.nav),
+      navDate: isOlderIncoming ? (h.navDate ?? mDate) : (mDate || h.navDate),
+      currentValue: isOlderIncoming
+        ? h.currentValue
+        : matches.reduce((s, m) => s + (m.currentValue ?? 0), 0),
+    }
+  })
+
+  const fresh = incoming.filter((x) => !matchedIncoming.has(x))
+  return [...updated, ...fresh]
 }
