@@ -105,12 +105,14 @@ function KpiCard({
   label,
   value,
   sub,
+  extra,
   accent,
   updating,
 }: {
   label: string
   value: string
-  sub: string
+  sub: React.ReactNode
+  extra?: React.ReactNode
   accent?: 'green' | 'red'
   updating?: boolean
 }) {
@@ -136,6 +138,7 @@ function KpiCard({
         {value}
       </p>
       <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>{sub}</p>
+      {extra}
     </div>
   )
 }
@@ -1171,6 +1174,35 @@ export default function Dashboard({
         label="Gain / loss"
         value={isEmpty ? '—' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`}
         sub={kpi.gainSub}
+        extra={
+          !isEmpty && (
+            <button
+              type="button"
+              onClick={dayChange != null ? onOpenDaySheet : onRefreshNav}
+              className="mt-2 flex w-full min-h-0 items-center justify-between gap-1.5 border-t pt-1.5 text-left text-xs transition hover:opacity-80"
+              style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}
+            >
+              {dayChange != null ? (
+                <>
+                  <span className="truncate">
+                    1-day{' '}
+                    <strong style={{ color: dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                      {dayChange >= 0 ? '+' : '−'}
+                      {inr(Math.abs(dayChange))}
+                    </strong>
+                  </span>
+                  <span className="shrink-0 text-[11px] font-semibold" style={{ color: 'var(--primary)' }}>
+                    Details ▾
+                  </span>
+                </>
+              ) : (
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--primary)' }}>
+                  1-day · Refresh NAV
+                </span>
+              )}
+            </button>
+          )
+        }
         accent={isEmpty ? undefined : kpi.gain >= 0 ? 'green' : 'red'}
         updating={refreshing && !isEmpty}
       />
@@ -1354,51 +1386,7 @@ export default function Dashboard({
           {userInitials}
         </span>
       )}
-      <button
-        type="button"
-        onClick={dayChange != null ? onOpenDaySheet : onRefreshNav}
-        className="hidden shrink-0 items-center gap-2 rounded-full border px-4 py-2 text-xs font-semibold shadow-sm transition hover:opacity-90 lg:inline-flex"
-        style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)', color: 'var(--text-primary)' }}
-      >
-        {dayChange != null ? (
-          <>
-            <span>Today</span>
-            <span className="font-bold" style={{ color: dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
-              {dayChange >= 0 ? '+' : '−'}
-              {inr(Math.abs(dayChange))}
-            </span>
-            <span style={{ color: 'var(--text-muted)' }}>· fund-by-fund ▾</span>
-          </>
-        ) : (
-          <span>Today’s change · refresh NAV</span>
-        )}
-      </button>
     </div>
-  )
-
-  const todayChip = (
-    <button
-      type="button"
-      onClick={dayChange != null ? onOpenDaySheet : onRefreshNav}
-      className="flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left shadow-sm lg:hidden"
-      style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}
-    >
-      <span className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-        {dayChange != null ? (
-          <>
-            Today{' '}
-            <span style={{ color: dayChange >= 0 ? 'var(--success)' : 'var(--error)' }}>
-              {dayChange >= 0 ? '+' : '−'}
-              {inr(Math.abs(dayChange))}
-            </span>{' '}
-            · tap for fund-by-fund
-          </>
-        ) : (
-          'Today’s change — tap to refresh NAV'
-        )}
-      </span>
-      <span aria-hidden className="shrink-0 text-lg font-bold" style={{ color: 'var(--primary)' }}>▾</span>
-    </button>
   )
 
   const inflationStrip = !isEmpty && (() => {
@@ -1486,9 +1474,8 @@ export default function Dashboard({
         </div>
       )}
 
-      {/* Responsive greeting (mobile + web) + mobile today chip. */}
+      {/* Responsive greeting (mobile + web). */}
       {greetingHeader}
-      {todayChip}
 
       {/* Mobile: Today insight at top; Desktop: Streak banner at top. */}
       <div className="lg:hidden">{insightCard}</div>
