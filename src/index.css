@@ -1738,6 +1738,78 @@ nav.bottom-nav,
   gap: 8px;
   padding: 2px 0 14px;
 }
+.gt-goal-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.gt-goal-row-wrap .gt-row {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 14px;
+}
+.gt-kebab-wrap {
+  position: relative;
+  flex: 0 0 auto;
+}
+.gt-kebab-btn {
+  width: 40px;
+  height: 40px;
+  min-height: 40px;
+  border-radius: 50% !important;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  padding: 0;
+}
+.gt-kebab-btn:hover,
+.gt-kebab-btn[aria-expanded='true'] {
+  background: var(--row);
+  color: var(--text);
+}
+.gt-kebab-btn svg {
+  width: 20px;
+  height: 20px;
+}
+.gt-goal-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 172px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 20px !important;
+  box-shadow: var(--shadow);
+  padding: 6px;
+}
+.gt-goal-menu.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+}
+.gt-goal-menu button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 11px 12px;
+  border-radius: 14px !important;
+  font-weight: 700;
+  font-size: 14px;
+  min-height: 44px;
+}
+.gt-goal-menu button:hover {
+  background: var(--row);
+}
+.gt-goal-menu button svg {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+}
+.gt-goal-menu .danger {
+  color: var(--red);
+}
 .gt-mini-btn {
   border: 1px solid var(--border);
   background: var(--row);

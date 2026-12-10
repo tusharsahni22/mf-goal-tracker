@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { fmtDate, inr } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
-import { getNominees, groupFoliosForFamily, saveNominee } from '../lib/nominees'
+import { getNominees, groupFoliosForFamily } from '../lib/nominees'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 
 interface FamilyViewProps {
@@ -21,9 +21,7 @@ export default function FamilyView({
 }: FamilyViewProps) {
   // Always starts visible in-app and resets when leaving the screen
   const [hideAmounts, setHideAmounts] = useState(false)
-  const [nominees, setNominees] = useState(() => getNominees())
-  const [editingFolio, setEditingFolio] = useState<string | null>(null)
-  const [nomineeDraft, setNomineeDraft] = useState('')
+  const [nominees] = useState(() => getNominees())
   const [copied, setCopied] = useState(false)
 
   const stats = useMemo(
@@ -124,10 +122,10 @@ export default function FamilyView({
       {missingNominees.length > 0 ? (
         <div className="gt-banner amber">
           <b>
-            {missingNominees.length} folio{missingNominees.length === 1 ? ' has' : 's have'} no nominee recorded
+            {missingNominees.length} folio{missingNominees.length === 1 ? ' has' : 's have'} no nominee listed in CAS
           </b>
           <p>
-            Add a nominee on the AMC site first, then tap a folio below to record the nominee name here.
+            Standard CAS PDFs do not include nominee names. Please verify and add nominees on MFCentral or your AMC portal.
           </p>
         </div>
       ) : folios.length > 0 ? (
@@ -147,55 +145,9 @@ export default function FamilyView({
               <b>
                 {f.funds.join(' + ')} · Folio {f.maskedFolio}
               </b>
-              <span>
-                Nominee: {f.nominee ?? 'Nominee not set'}
-                {editingFolio === f.folioKey ? '' : (
-                  <>
-                    {' · '}
-                    <button
-                      type="button"
-                      className="no-print underline"
-                      style={{ color: 'var(--primary)' }}
-                      onClick={() => {
-                        setEditingFolio(f.folioKey)
-                        setNomineeDraft(f.nominee ?? '')
-                      }}
-                    >
-                      {f.nominee ? 'Edit' : 'Add'}
-                    </button>
-                  </>
-                )}
+              <span style={!f.nominee ? { color: 'var(--amber)' } : undefined}>
+                Nominee: {f.nominee ?? 'Not listed in CAS'}
               </span>
-              {editingFolio === f.folioKey && (
-                <div className="no-print mt-2 flex items-center gap-2">
-                  <input
-                    type="text"
-                    value={nomineeDraft}
-                    onChange={(e) => setNomineeDraft(e.target.value)}
-                    placeholder="e.g. Mother"
-                    className="min-w-0 flex-1 rounded-full border px-3 py-1.5 text-xs font-semibold"
-                    style={{ borderColor: 'var(--border)', background: 'var(--row)' }}
-                    aria-label="Nominee name"
-                  />
-                  <button
-                    type="button"
-                    className="gt-btn small"
-                    onClick={() => {
-                      setNominees(saveNominee(f.folioKey, nomineeDraft))
-                      setEditingFolio(null)
-                    }}
-                  >
-                    Save
-                  </button>
-                  <button
-                    type="button"
-                    className="gt-btn small ghost"
-                    onClick={() => setEditingFolio(null)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              )}
             </span>
             <span className="amt">
               <b>{amt(inr(f.totalValue))}</b>

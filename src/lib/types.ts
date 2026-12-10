@@ -260,4 +260,6 @@ export interface ParsedCas {
   folios: { folio: string; amc?: string; schemes: ParsedHolding[] }[]
   holdings: ParsedHolding[]
   rawJson: string
+  /** Map of normalized folio number -> nominee name(s) extracted from the CAS PDF text. */
+  nominees?: Record<string, string>
 }

@@ -161,6 +161,7 @@ const ISIN_TO_SCHEME_CODE: Record<string, number> = {
 export async function extractPdfTextPages(
   _pdfjs: Record<string, unknown>,
   bytes: Uint8Array,
+  password?: string,
 ): Promise<string[]> {
   // Use the legacy build for text extraction, independent of the worker
   // setup the casparser backend needs. The main pdfjs import stays untouched
@@ -179,7 +180,11 @@ export async function extractPdfTextPages(
     | ((opts: Record<string, unknown>) => { promise: Promise<unknown> })
     | undefined
   if (!getDocument) throw new Error('pdf.js did not load.')
-  const doc = (await getDocument({ data: bytes, isEvalSupported: false }).promise) as {
+  const doc = (await getDocument({
+    data: bytes,
+    password: password || undefined,
+    isEvalSupported: false,
+  }).promise) as {
     numPages: number
     getPage: (n: number) => Promise<{
       getTextContent: () => Promise<{ items: { str: string; transform: number[] }[] }>
@@ -226,6 +231,42 @@ export async function extractPdfTextPages(
  */
 /** Folio number seen most recently while scanning — a folio can hold two schemes. */
 let pendingFolio = ''
+
+/**
+ * Extract folio -> nominee name(s) from CAS PDF text lines.
+ * Handles CAMS/KFintech/MFCentral layouts such as:
+ *   "Folio No: 42710428 / 90   PAN: ...   KYC: OK"
+ *   "Nominee 1: POONAM SAHNI   Nominee 2:   Nominee 3:"
+ */
+export function extractNomineesFromPdfPages(pages: string[]): Record<string, string> {
+  const nominees: Record<string, string> = {}
+  let currentFolio = ''
+  const skipTokens = new Set(['', '-', '—', 'na', 'n/a', 'nil', 'none', 'not registered', 'not available'])
+
+  for (const page of pages) {
+    for (const rawLine of page.split('\n')) {
+      const line = rawLine.trim()
+      if (!line) continue
+
+      const folioMatch = /^(?:Folio\s*No|FOLIO\s*NO)\s*:\s*([A-Z0-9\s/.-]+?)(?=\s{2,}|\s+(?:PAN|KYC)\s*:|$)/i.exec(line)
+      if (folioMatch) {
+        currentFolio = folioMatch[1].replace(/\s+/g, '').trim()
+        continue
+      }
+
+      if (currentFolio && /Nominee(?:\s*\d+)?\s*:/i.test(line)) {
+        const parts = line.split(/Nominee(?:\s*\d+)?\s*:/i).slice(1)
+        const names = parts
+          .map((p) => p.replace(/\s+/g, ' ').trim())
+          .filter((p) => !skipTokens.has(p.toLowerCase()))
+        if (names.length > 0) {
+          nominees[currentFolio] = names.join(', ')
+        }
+      }
+    }
+  }
+  return nominees
+}
 
 export function parseMfCentralText(pages: string[]): ParsedCas | null {
   const full = pages.join('\n')
@@ -364,7 +405,12 @@ export function parseMfCentralText(pages: string[]): ParsedCas | null {
   finish()
 
   if (holdings.length === 0) return null
-  return { folios, holdings, rawJson: JSON.stringify(holdings, null, 2).slice(0, 20000) }
+  return {
+    folios,
+    holdings,
+    nominees: extractNomineesFromPdfPages(pages),
+    rawJson: JSON.stringify(holdings, null, 2).slice(0, 20000),
+  }
 }
 
 export async function parseCasPdf(file: File, password: string): Promise<ParsedCas> {
@@ -408,7 +454,7 @@ export async function parseCasPdf(file: File, password: string): Promise<ParsedC
   } catch (err) {
     // casparser-js cannot detect MFCentral Stimulsoft files (no CAMSCASWS /
     // KFINCASWS markers) — try the MFCentral text parser before giving up.
-    const fallback = await tryMfCentralFallback(pdfjs, bytes)
+    const fallback = await tryMfCentralFallback(pdfjs, bytes, password)
     if (fallback) return fallback
     const msg = err instanceof Error ? err.message : String(err)
     throw new Error(
@@ -489,23 +535,33 @@ export async function parseCasPdf(file: File, password: string): Promise<ParsedC
   if (holdings.length === 0) {
     // casparser-js accepted the file but found nothing (e.g. an undetected
     // MFCentral variant) — try the text fallback before giving up.
-    const fallback = await tryMfCentralFallback(pdfjs, bytes)
+    const fallback = await tryMfCentralFallback(pdfjs, bytes, password)
     if (fallback) return fallback
     throw new Error(
       'The PDF parsed but no mutual-fund holdings were found in it. Make sure this is a Detailed CAS (not a summary or a demat-only statement). Your existing holdings were not changed.',
     )
   }
 
-  return { folios, holdings, rawJson: JSON.stringify(data, null, 2).slice(0, 20000) }
+  let nominees: Record<string, string> | undefined
+  try {
+    const pages = await extractPdfTextPages(pdfjs, bytes, password)
+    const extracted = extractNomineesFromPdfPages(pages)
+    if (Object.keys(extracted).length > 0) nominees = extracted
+  } catch {
+    // Nominee extraction is best-effort; never fail CAS import if text scan throws.
+  }
+
+  return { folios, holdings, nominees, rawJson: JSON.stringify(data, null, 2).slice(0, 20000) }
 }
 
 /** Run the MFCentral Stimulsoft text parser on the file bytes. Returns null when it is not that variant. */
 async function tryMfCentralFallback(
   _pdfjs: Record<string, unknown>,
   bytes: Uint8Array,
+  password?: string,
 ): Promise<ParsedCas | null> {
   try {
-    const pages = await extractPdfTextPages(_pdfjs, bytes)
+    const pages = await extractPdfTextPages(_pdfjs, bytes, password)
     return parseMfCentralText(pages)
   } catch {
     return null

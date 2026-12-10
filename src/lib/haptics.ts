@@ -22,10 +22,43 @@ export function setHapticsEnabled(on: boolean): void {
   }
 }
 
+let iosLabel: HTMLLabelElement | null = null
+
+function triggerIosHaptic(): void {
+  if (typeof document === 'undefined' || !document.body) return
+  if (!iosLabel || !document.body.contains(iosLabel)) {
+    const id = '__gt_ios_haptic_sw'
+    let input = document.getElementById(id) as HTMLInputElement | null
+    if (!input) {
+      input = document.createElement('input')
+      input.type = 'checkbox'
+      input.id = id
+      input.setAttribute('switch', '')
+      input.setAttribute('aria-hidden', 'true')
+      input.tabIndex = -1
+      input.style.cssText = 'position:fixed;top:-120px;left:-120px;opacity:0;pointer-events:none;width:1px;height:1px;'
+      document.body.appendChild(input)
+    }
+    const lbl = document.createElement('label')
+    lbl.htmlFor = id
+    lbl.setAttribute('aria-hidden', 'true')
+    lbl.style.cssText = 'position:fixed;top:-120px;left:-120px;opacity:0;pointer-events:none;width:1px;height:1px;'
+    document.body.appendChild(lbl)
+    iosLabel = lbl
+  }
+  iosLabel.click()
+}
+
 function buzz(pattern: number | number[]): void {
   if (!isHapticsEnabled()) return
   try {
-    if ('vibrate' in navigator) navigator.vibrate(pattern)
+    if (typeof navigator !== 'undefined' && 'vibrate' in navigator && typeof navigator.vibrate === 'function') {
+      const ok = navigator.vibrate(pattern)
+      if (ok) return
+    }
+    // iOS 17.4+ Safari / standalone PWA ignores navigator.vibrate; toggling a hidden
+    // <input type="checkbox" switch> via its <label> inside a user gesture triggers Taptic Engine.
+    triggerIosHaptic()
   } catch {
     // Unsupported browser — silent no-op.
   }

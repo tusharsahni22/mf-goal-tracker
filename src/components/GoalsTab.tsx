@@ -242,6 +242,25 @@ export default function GoalsTab({
   const [goalSearch, setGoalSearch] = useState('')
   const [goalStatus, setGoalStatus] = useState<'all' | 'due_soon' | 'long_term' | 'not_started'>('all')
   const [goalSort, setGoalSort] = useState<'date' | 'progress' | 'current' | 'target' | 'name'>('date')
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  const [menuUp, setMenuUp] = useState(false)
+  useEffect(() => {
+    if (!openMenuId) return
+    const onDocClick = (ev: MouseEvent) => {
+      if (!(ev.target as HTMLElement)?.closest?.('.gt-kebab-wrap')) {
+        setOpenMenuId(null)
+      }
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') setOpenMenuId(null)
+    }
+    document.addEventListener('click', onDocClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', onDocClick)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [openMenuId])
   const formRef = useRef<HTMLDivElement>(null)
   // When the form OPENS (add or edit), scroll it into view and focus the
   // name field. Only on the open transition — never while the user is typing
@@ -868,71 +887,92 @@ export default function GoalsTab({
     const iconMeta = goalIconMeta(g.name)
     return (
       <div key={g.id} className="gt-goal-item">
-        <button
-          type="button"
-          onClick={() => toggleGoal(g.id)}
-          aria-expanded={open}
-          className="gt-row"
-          style={{ borderTop: 0 }}
-        >
-          <span className={`ic gt-ic-${iconMeta.tone}`} aria-hidden>
-            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-              <path d={iconMeta.path} />
-            </svg>
-          </span>
-          <span className="main">
-            <b>{g.name}</b>
-            <span>
-              {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap {inrShort(s.gap)}
-              {g.monthlySip != null && g.monthlySip > 0 ? ` · SIP ${inr(g.monthlySip)}/mo` : ''}
+        <div className="gt-goal-row-wrap">
+          <button
+            type="button"
+            onClick={() => toggleGoal(g.id)}
+            aria-expanded={open}
+            className="gt-row"
+            style={{ borderTop: 0 }}
+          >
+            <span className={`ic gt-ic-${iconMeta.tone}`} aria-hidden>
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d={iconMeta.path} />
+              </svg>
             </span>
-            <span className="gt-progress" style={{ display: 'block' }}>
-              <i style={{ width: `${Math.min(100, s.progressPct)}%` }} />
+            <span className="main">
+              <b>{g.name}</b>
+              <span>
+                {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap {inrShort(s.gap)}
+                {g.monthlySip != null && g.monthlySip > 0 ? ` · SIP ${inr(g.monthlySip)}/mo` : ''}
+              </span>
+              <span className="gt-progress" style={{ display: 'block' }}>
+                <i style={{ width: `${Math.min(100, s.progressPct)}%` }} />
+              </span>
             </span>
-          </span>
-          <span className="amt">
-            <b>{inr(s.current)}</b>
-            <span>{pct(s.progressPct, 0)} of {inrShort(g.targetAmount)}</span>
-          </span>
-          <span className="chev" aria-hidden>
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.9"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              style={{ transform: open ? 'rotate(90deg)' : 'none', transition: 'transform .2s' }}
+            <span className="amt">
+              <b>{inr(s.current)}</b>
+              <span>{pct(s.progressPct, 0)} of {inrShort(g.targetAmount)}</span>
+            </span>
+          </button>
+          <div className="gt-kebab-wrap">
+            <button
+              type="button"
+              className="gt-kebab-btn"
+              aria-label={`More actions for ${g.name}`}
+              aria-haspopup="menu"
+              aria-expanded={openMenuId === g.id}
+              onClick={(e) => {
+                haptics.tap()
+                const rect = e.currentTarget.getBoundingClientRect()
+                const scroller = document.getElementById('gt-app-body')
+                const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
+                setMenuUp(rect.bottom + 110 > bottomLimit)
+                setOpenMenuId((cur) => (cur === g.id ? null : g.id))
+              }}
             >
-              <path d="m9 5 7 7-7 7" />
-            </svg>
-          </span>
-        </button>
-        <div className="gt-goal-actions">
-          <button
-            type="button"
-            className="gt-mini-btn"
-            onClick={() => {
-              haptics.tap()
-              startEdit(g)
-            }}
-            aria-label={`Edit ${g.name}`}
-          >
-            Edit
-          </button>
-          <button
-            type="button"
-            className="gt-mini-btn danger"
-            onClick={() => {
-              haptics.tap()
-              setConfirmDeleteId(g.id)
-            }}
-            aria-label={`Delete ${g.name}`}
-          >
-            Delete
-          </button>
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="12" cy="5" r="1.9" />
+                <circle cx="12" cy="12" r="1.9" />
+                <circle cx="12" cy="19" r="1.9" />
+              </svg>
+            </button>
+            {openMenuId === g.id && (
+              <div className={`gt-goal-menu${menuUp ? ' up' : ''}`} role="menu" aria-label={`${g.name} actions`}>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    haptics.tap()
+                    setOpenMenuId(null)
+                    startEdit(g)
+                  }}
+                  aria-label={`Edit ${g.name}`}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M21.2 6.8a1 1 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8L2 21.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5L21.2 6.8Zm-6.2-1.8 4 4" />
+                  </svg>
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="danger"
+                  onClick={() => {
+                    haptics.tap()
+                    setOpenMenuId(null)
+                    setConfirmDeleteId(g.id)
+                  }}
+                  aria-label={`Delete ${g.name}`}
+                >
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v6m4-6v6" />
+                  </svg>
+                  Delete
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
     )

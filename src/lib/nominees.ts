@@ -53,7 +53,7 @@ export function groupFoliosForFamily(holdings: Holding[], nominees: NomineeMap):
     if (h.valuePending || Math.round(h.currentValue) <= 0) continue
     const key = normalizeFolioKey(h.folio ?? undefined) || h.id
     const existing = map.get(key)
-    const nominee = nominees[key]?.trim() || null
+    const nominee = (nominees[key] ?? nominees[key.replace(/\/0+$/, '')])?.trim() || null
     if (existing) {
       if (!existing.funds.includes(h.name)) existing.funds.push(h.name)
       existing.totalValue += h.currentValue

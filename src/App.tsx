@@ -22,6 +22,7 @@ import { allocationMoveEvents } from './lib/activity'
 import { computeHeaderDayChange } from './lib/dayChange'
 import { mergeCasHoldings } from './lib/cas'
 import { haptics } from './lib/haptics'
+import { saveNominee } from './lib/nominees'
 import { logout, subscribeAuth } from './lib/firebase'
 import {
   deleteAllCasHistory,
@@ -600,6 +601,11 @@ export default function App() {
   const headerDayChange = useMemo(() => computeHeaderDayChange(visibleHoldings), [visibleHoldings])
 
   const applyParsed = (parsed: ParsedCas, mode: 'replace' | 'merge') => {
+    if (parsed.nominees) {
+      for (const [folio, name] of Object.entries(parsed.nominees)) {
+        saveNominee(folio, name)
+      }
+    }
     const incoming = parsedToHoldings(parsed)
     let holdings: Holding[]
     if (mode === 'replace') {
@@ -912,31 +918,6 @@ export default function App() {
           </div>
           <button
             type="button"
-            className="gt-refresh-btn"
-            disabled={refreshing}
-            onClick={() => {
-              haptics.tap()
-              handleRefreshNav()
-            }}
-            aria-label="Refresh NAV"
-            title="Refresh NAV"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className={refreshing ? 'spin' : ''}
-              aria-hidden
-            >
-              <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
-            </svg>
-            {refreshing ? 'Refreshing…' : 'Refresh NAV'}
-          </button>
-          <button
-            type="button"
             className="gt-icon-btn gt-help-btn"
             onClick={() => {
               haptics.tap()
@@ -950,22 +931,26 @@ export default function App() {
           <button
             type="button"
             className="gt-icon-btn"
+            disabled={refreshing}
             onClick={() => {
-              haptics.tap()
-              setTheme(theme === 'dark' ? 'light' : 'dark')
+              haptics.primary()
+              handleRefreshNav()
             }}
-            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-label="Refresh NAV"
+            title="Refresh NAV"
           >
-            {theme === 'dark' ? (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M12 17a5 5 0 1 1 0-10 5 5 0 0 1 0 10Zm0-15v2m0 16v2M2 12h2m16 0h2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4m0-14.2-1.4 1.4M6.3 17.7l-1.4 1.4" />
-              </svg>
-            ) : (
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                <path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z" />
-              </svg>
-            )}
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.9"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={refreshing ? 'spin' : ''}
+              aria-hidden
+            >
+              <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
+            </svg>
           </button>
           <button
             type="button"
