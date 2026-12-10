@@ -359,7 +359,7 @@ export default function App() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     const metaTheme = document.querySelector('meta[name="theme-color"]')
-    if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#fbf5f4' : '#0B1526')
+    if (metaTheme) metaTheme.setAttribute('content', theme === 'light' ? '#ffffff' : '#101F38')
     try {
       localStorage.setItem('mf-goal-tracker-theme', theme)
     } catch {
@@ -881,7 +881,6 @@ export default function App() {
     }
   }
 
-  const gtAppNavPadding = 'pb-24 md:pb-12'
   return (
     <div className="gt-stage">
       <div className="gt-phone">
@@ -1126,7 +1125,7 @@ export default function App() {
             )}
       </header>
 
-      <main id="gt-app-body" className={`gt-app-body ${gtAppNavPadding}`}>
+      <main id="gt-app-body" className="gt-app-body">
         {notice && !(tab === 'analysis' && notice === 'NAV refreshed from mfapi.in (AMFI data).') && (
           <div
             className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm"
