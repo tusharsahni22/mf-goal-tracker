@@ -596,18 +596,33 @@ export default function AnalysisTab({
                 </p>
               )
             }
-            const firstVal = pts[0].value || 1
-            const vals = pts.map((p) => p.value)
+            const firstVal = pts[0].value || 0
             let niftyVals: number[] | null = null
             if (nifty && nifty.length >= 2) {
               const nMap = new Map(nifty.map((n) => [n.date, n.nav]))
               const baseN = nifty.find((n) => n.date >= pts[0].date)?.nav ?? nifty[0].nav
               if (baseN > 0) {
+                const txns = holdings
+                  .flatMap((h) => h.transactions ?? [])
+                  .filter((t) => t.date > pts[0].date && t.date <= pts[pts.length - 1].date)
+                  .sort((a, b) => a.date.localeCompare(b.date))
+                let txIdx = 0
                 let lastN = baseN
-                niftyVals = pts.map((p) => {
+                let niftyUnits = firstVal / baseN
+                niftyVals = pts.map((p, idx) => {
                   const hit = nMap.get(p.date)
                   if (hit != null) lastN = hit
-                  return (lastN / baseN) * firstVal
+                  if (idx > 0 && lastN > 0) {
+                    let netFlow = 0
+                    while (txIdx < txns.length && txns[txIdx].date <= p.date) {
+                      netFlow += txns[txIdx].amount
+                      txIdx += 1
+                    }
+                    if (netFlow !== 0) {
+                      niftyUnits = Math.max(0, niftyUnits + netFlow / lastN)
+                    }
+                  }
+                  return niftyUnits * lastN
                 })
               }
             }
@@ -629,7 +644,7 @@ export default function AnalysisTab({
               <PrototypeLineChart
                 series={[
                   { name: 'Your portfolio', color: 'var(--primary)', width: 3, data: sVals },
-                  ...(sNifty ? [{ name: 'Nifty 50 (scaled)', color: 'var(--blue)', data: sNifty }] : []),
+                  ...(sNifty ? [{ name: 'Nifty 50 (same cashflows)', color: 'var(--blue)', data: sNifty }] : []),
                 ]}
                 rightLabel={analysisRange}
                 xLabels={sXLabels}
