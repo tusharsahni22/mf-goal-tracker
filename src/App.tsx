@@ -324,6 +324,11 @@ export default function App() {
               hydratedBuckets.length > 0
                 ? allocationsFromBuckets(hydratedBuckets, cloud.holdings ?? [], cloud.goals ?? [])
                 : (cloud.allocations ?? {})
+            if (cloud.nominees) {
+              for (const [folio, name] of Object.entries(cloud.nominees)) {
+                saveNominee(folio, name)
+              }
+            }
             setState({ ...cloud, buckets: hydratedBuckets, allocations: syncedAllocations, navError: null, navFailedFunds: [] })
             cloudHydratedRef.current = true
             setSyncStatus('synced')
@@ -601,7 +606,9 @@ export default function App() {
   const headerDayChange = useMemo(() => computeHeaderDayChange(visibleHoldings), [visibleHoldings])
 
   const applyParsed = (parsed: ParsedCas, mode: 'replace' | 'merge') => {
-    if (parsed.nominees) {
+    let mergedNominees = state.nominees ? { ...state.nominees } : undefined
+    if (parsed.nominees && Object.keys(parsed.nominees).length > 0) {
+      mergedNominees = { ...(state.nominees ?? {}), ...parsed.nominees }
       for (const [folio, name] of Object.entries(parsed.nominees)) {
         saveNominee(folio, name)
       }
@@ -640,9 +647,9 @@ export default function App() {
       } catch {
         // ignore
       }
-      update({ holdings, allocations, buckets, preCombine: null })
+      update({ holdings, allocations, buckets, preCombine: null, ...(mergedNominees ? { nominees: mergedNominees } : {}) })
     } else {
-      update({ holdings, allocations, buckets })
+      update({ holdings, allocations, buckets, ...(mergedNominees ? { nominees: mergedNominees } : {}) })
     }
     showNotice(
       mode === 'replace'
@@ -1397,6 +1404,7 @@ export default function App() {
             allocations={state.allocations}
             buckets={state.buckets ?? []}
             lastNavRefresh={state.lastNavRefresh}
+            nominees={state.nominees}
           />
         )}
         {tab === 'year' && (

@@ -517,8 +517,8 @@ export default function GoalsTab({
 
     const mcProb = mc.probabilityPct
     const mcTone = mcProb === 0 ? 'red' : mcProb < 5 ? 'amber' : mcProb >= 99.5 ? 'green' : 'gold'
-    const mcEnds = mcProb === 0 ? [92, 104, 116, 128] : mcProb < 5 ? [58, 84, 108, 130] : mcProb >= 99.5 ? [18, 30, 44, 62] : [24, 48, 76, 112]
-    const mcColors = ['var(--green)', 'var(--primary)', 'var(--blue)', 'var(--red)']
+    const mcEnds = mcProb === 0 ? [92, 110, 128] : mcProb < 5 ? [58, 94, 130] : mcProb >= 99.5 ? [18, 40, 62] : [24, 68, 112]
+    const mcColors = ['var(--green)', 'var(--blue)', 'var(--red)']
 
     return (
       <div className="space-y-4">
@@ -728,7 +728,7 @@ export default function GoalsTab({
             </svg>
             <div className="gt-legend">
               <span><i style={{ background: 'var(--green)' }} />Good markets</span>
-              <span><i style={{ background: 'var(--primary)' }} />Median</span>
+              <span><i style={{ background: 'var(--blue)' }} />Median</span>
               <span><i style={{ background: 'var(--red)' }} />Poor markets</span>
             </div>
           </div>

@@ -10,6 +10,7 @@ interface FamilyViewProps {
   allocations: Allocations
   buckets: Bucket[]
   lastNavRefresh?: string | null
+  nominees?: Record<string, string>
 }
 
 export default function FamilyView({
@@ -18,10 +19,14 @@ export default function FamilyView({
   allocations,
   buckets: _buckets,
   lastNavRefresh,
+  nominees: propNominees,
 }: FamilyViewProps) {
   // Always starts visible in-app and resets when leaving the screen
   const [hideAmounts, setHideAmounts] = useState(false)
-  const [nominees] = useState(() => getNominees())
+  const nominees = useMemo(
+    () => ({ ...getNominees(), ...(propNominees ?? {}) }),
+    [propNominees],
+  )
   const [copied, setCopied] = useState(false)
 
   const stats = useMemo(

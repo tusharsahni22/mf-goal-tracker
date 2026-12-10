@@ -238,6 +238,8 @@ export interface AppState {
   preCombine?: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null
   /** Date of birth (YYYY-MM-DD) for the Retirement tab's age maths. Defaults to 22/07/2000. */
   dateOfBirth?: string
+  /** Folio -> nominee name(s) extracted from CAS PDFs, synced with cloud/backup. */
+  nominees?: Record<string, string>
 }
 
 export interface ParsedHolding {
