@@ -77,6 +77,8 @@ export interface Holding {
   metalPricePerGram?: number | null
   metalPriceUpdatedAt?: string | null
   purchaseDate?: string | null
+  /** Hidden from totals and main list until "Show hidden" is toggled. */
+  hidden?: boolean
 }
 
 export interface Goal {

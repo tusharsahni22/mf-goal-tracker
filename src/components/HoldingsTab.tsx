@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Allocations, AssetType, Bucket, Goal, Holding } from '../lib/types'
 import { classifyHolding, dayChangeForHolding } from '../lib/analysis'
 import { fmtDate, inr, inrShort, localDateString, pct, uid } from '../lib/format'
@@ -187,8 +188,12 @@ export default function HoldingsTab({
     [holdings],
   )
   const activeHoldings = useMemo(
-    () => (showZeroValue ? holdings : holdings.filter((h) => h.valuePending || Math.round(h.currentValue) > 0)),
+    () => holdings.filter((h) => !h.hidden && (showZeroValue || h.valuePending || Math.round(h.currentValue) > 0)),
     [holdings, showZeroValue],
+  )
+  const hiddenMfHoldings = useMemo(
+    () => holdings.filter((h) => Boolean(h.hidden) && (h.assetType ?? 'mf') === 'mf'),
+    [holdings],
   )
 
   const duplicateGroupCount = useMemo(() => countDuplicateGroups(activeHoldings), [activeHoldings])
@@ -251,7 +256,80 @@ export default function HoldingsTab({
     })
   }, [displayHoldings, sourceIdsByPrimaryId, buckets, listSearch, listType, listLink, listSort])
 
-  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [activeAssetIdx, setActiveAssetIdx] = useState(0)
+  const [openFundId, setOpenFundId] = useState<string | null>(null)
+  const [openAssetScreenId, setOpenAssetScreenId] = useState<AssetType | null>(null)
+  const [showHiddenMf, setShowHiddenMf] = useState(false)
+  const [showHiddenAssetEntries, setShowHiddenAssetEntries] = useState(false)
+  const [openMenuEntryId, setOpenMenuEntryId] = useState<string | null>(null)
+  const [withdrawAssetId, setWithdrawAssetId] = useState<AssetType | null>(null)
+  const [withdrawAmt, setWithdrawAmt] = useState('')
+  const [withdrawDate, setWithdrawDate] = useState(() => localDateString())
+  const [withdrawNote, setWithdrawNote] = useState('')
+  const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<AssetType | null>(null)
+  const [openAssetSheetId, setOpenAssetSheetId] = useState<AssetType | null>(null)
+  const [assetStep, setAssetStep] = useState<'account' | 'choose' | 'form'>('account')
+  const [assetTxnType, setAssetTxnType] = useState<'amount' | 'extra'>('amount')
+  const [assetTxnAmt, setAssetTxnAmt] = useState('')
+  const [assetTxnDate, setAssetTxnDate] = useState(() => localDateString())
+  const [assetTxnNote, setAssetTxnNote] = useState('')
+  const [assetTxnFy, setAssetTxnFy] = useState(() => {
+    const now = new Date()
+    const start = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1
+    return `${start}–${String(start + 1).slice(2)}`
+  })
+  const assetStripRef = useRef<HTMLDivElement>(null)
+  const [openMenuHoldingId, setOpenMenuHoldingId] = useState<string | null>(null)
+  const [holdingMenuUp, setHoldingMenuUp] = useState(false)
+
+  useEffect(() => {
+    if (!openMenuHoldingId && !openMenuEntryId) return
+    const onDocClick = (ev: MouseEvent) => {
+      if (!(ev.target as HTMLElement)?.closest?.('.gt-kebab-wrap')) {
+        setOpenMenuHoldingId(null)
+        setOpenMenuEntryId(null)
+      }
+    }
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setOpenMenuHoldingId(null)
+        setOpenMenuEntryId(null)
+      }
+    }
+    document.addEventListener('click', onDocClick)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('click', onDocClick)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [openMenuHoldingId, openMenuEntryId])
+
+  const sortedOtherAssets = useMemo(() => {
+    const defs: {
+      id: AssetType
+      name: string
+      sub: string
+      full: string
+      tone: 'gold' | 'amber' | 'blue' | 'green'
+      iconPath: string
+    }[] = [
+      { id: 'ppf', name: 'PPF', sub: 'Public Provident Fund', full: 'Public Provident Fund', tone: 'gold', iconPath: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' },
+      { id: 'gold', name: 'Gold', sub: 'Gold you hold', full: 'Gold holdings', tone: 'amber', iconPath: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6' },
+      { id: 'fd', name: 'Bank FD', sub: 'Bank fixed deposit', full: 'Bank Fixed Deposit', tone: 'blue', iconPath: 'M3 21h18M5 21v-8m4.5 8v-8m5 8v-8M19 21v-8M2.5 10 12 3l9.5 7h-19Z' },
+      { id: 'rd', name: 'RD', sub: 'Recurring deposit', full: 'Recurring Deposit', tone: 'green', iconPath: 'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4' },
+      { id: 'epf', name: 'EPF', sub: 'Employee Provident Fund', full: 'Employee Provident Fund', tone: 'blue', iconPath: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2' },
+      { id: 'stock', name: 'Stocks', sub: 'Shares you hold', full: 'Stock holdings', tone: 'green', iconPath: 'm3 17 6-6 4 4 8-8m0 0h-5m5 0v5' },
+    ]
+    return defs
+      .map((d, idx) => {
+        const matched = holdings.filter((h) => (h.assetType ?? 'mf') === d.id && !h.valuePending && !h.hidden)
+        const hiddenItems = holdings.filter((h) => (h.assetType ?? 'mf') === d.id && Boolean(h.hidden))
+        const balance = matched.reduce((s, h) => s + h.currentValue, 0)
+        const invested = matched.reduce((s, h) => s + h.invested, 0)
+        return { ...d, idx, balance, invested, count: matched.length, items: matched, hiddenItems }
+      })
+      .sort((a, b) => (b.balance !== a.balance ? b.balance - a.balance : a.idx - b.idx))
+  }, [holdings])
 
   // Totals mirror the Dashboard: pending-NAV holdings are excluded, and the
   // strip says so — never a total that silently mixes known + unknown values.
@@ -371,6 +449,31 @@ export default function HoldingsTab({
           ? metalCurrentValue(grams, liveSpot, assetType, metalPurity)
           : parseFloat(assetCurrentVal) || inv
     if (cur <= 0 && inv <= 0) return
+    const existingPpf = assetType === 'ppf' ? holdings.find((x) => (x.assetType ?? 'mf') === 'ppf') : undefined
+    if (existingPpf) {
+      const addInv = inv > 0 ? inv : cur
+      onUpdateHoldings(
+        holdings.map((x) =>
+          x.id === existingPpf.id
+            ? {
+                ...x,
+                invested: x.invested + addInv,
+                currentValue: x.currentValue + cur,
+                transactions: [
+                  { date: purchaseDate || localDateString(), amount: cur, description: name },
+                  ...(x.transactions ?? []),
+                ],
+              }
+            : x,
+        ),
+      )
+      setAssetName('')
+      setInvested('')
+      setAssetCurrentVal('')
+      setShowAdd(false)
+      haptics.success()
+      return
+    }
     const id = uid('h')
     // Non-MF values are entered by the user, so the value is known (not pending).
     const targetGoalId = assignGoal && goals.some((g) => g.id === assignGoal) ? assignGoal : null
@@ -424,6 +527,211 @@ export default function HoldingsTab({
 
   return (
     <div className="space-y-6">
+      {openFundId && !openAssetScreenId ? (() => {
+        const h = displayHoldings.find((x) => x.id === openFundId) ?? holdings.find((x) => x.id === openFundId)
+        if (!h) {
+          setOpenFundId(null)
+          return null
+        }
+        const pending = h.valuePending === true
+        const gain = pending ? 0 : h.currentValue - h.invested
+        const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
+        const dc = pending ? null : dayChangeForHolding(h)
+        const effectiveTxns =
+          h.transactions && h.transactions.length > 0
+            ? h.transactions
+            : h.purchaseDate && h.invested > 0
+              ? [{ date: h.purchaseDate, amount: h.invested }]
+              : []
+        const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
+        const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
+        const slices = buckets.flatMap((b) =>
+          b.members.filter((m) => sourceIds.includes(m.holdingId)).map((m) => ({ bucket: b, percent: m.percent })),
+        )
+        const assignedPct = slices.reduce((s, x) => s + x.percent, 0)
+        const via = brokerDisplayName(h.broker)
+        const primaryGoal = slices[0] ? goals.find((g) => g.id === slices[0].bucket.goalId)?.name ?? slices[0].bucket.name : 'Unlinked'
+        const txList = [...(h.transactions ?? [])].sort((a, b) => b.date.localeCompare(a.date))
+
+        return (
+          <div>
+            <button
+              type="button"
+              className="gt-ppf-back"
+              onClick={() => {
+                haptics.tap()
+                setOpenFundId(null)
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
+              Back to Holdings
+            </button>
+            <div className="gt-hero-label">
+              {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
+              {h.folio ? ` · folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : ''}
+              {via ? ` · ${via}` : ''}
+            </div>
+            <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
+              {shortName(h.name)}
+            </div>
+            <div className="gt-hero-num" style={{ marginTop: 14 }}>
+              {pending ? '— pending NAV' : inr(h.currentValue)}
+            </div>
+            <p className="gt-sub" style={{ marginTop: 8 }}>
+              Invested {inr(h.invested)}
+              {!pending && h.invested > 0 && (
+                <>
+                  {' · '}
+                  <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
+                    {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))} ({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})
+                  </span>
+                  {xirr != null ? ` · XIRR ${pct(xirr * 100, 1)}` : ''}
+                </>
+              )}
+            </p>
+            <div className="gt-kpi-pair">
+              <div className="gt-kpi">
+                <span>NAV</span>
+                <b>{h.nav != null ? `₹${h.nav.toLocaleString('en-IN')}` : '—'}</b>
+                <small>{h.navDate ? fmtDate(h.navDate) : 'Latest NAV'}</small>
+              </div>
+              <div className="gt-kpi">
+                <span>Units</span>
+                <b>{h.units != null ? h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</b>
+                <small>{h.folio ? `Folio ${h.folio}` : 'Units held'}</small>
+              </div>
+              <div className="gt-kpi">
+                <span>Linked goal</span>
+                <b style={{ fontSize: 16 }}>{primaryGoal}</b>
+                <small>{assignedPct > 0 ? `${Math.round(assignedPct)}% of this holding` : 'In Unassigned'}</small>
+              </div>
+              <div className="gt-kpi">
+                <span>Today</span>
+                <b style={{ fontSize: 16, color: dc ? (dc.amount >= 0 ? 'var(--green)' : 'var(--red)') : undefined }}>
+                  {dc ? `${dc.amount >= 0 ? '+' : '−'}${inr(Math.abs(dc.amount))}` : '—'}
+                </b>
+                <small>{dc ? `${dc.pct >= 0 ? '+' : ''}${pct(dc.pct, 2)}` : '1-day change'}</small>
+              </div>
+            </div>
+
+            {(h.transactions ?? []).length > 0 && <HoldingChart holding={h} />}
+
+            <div className="gt-sec-head">
+              <h3>Goal split</h3>
+              {onManageBuckets && (
+                <button type="button" className="gt-link" onClick={onManageBuckets}>
+                  Edit
+                </button>
+              )}
+            </div>
+            {slices.length === 0 ? (
+              <div className="gt-bar-row">
+                <span className="bl">Unassigned</span>
+                <span className="bt"><i style={{ width: '100%', background: 'var(--blue)' }} /></span>
+                <span className="bv">100%</span>
+              </div>
+            ) : (
+              <>
+                {slices.map(({ bucket, percent }) => {
+                  const goalName = goals.find((g) => g.id === bucket.goalId)?.name ?? bucket.name
+                  return (
+                    <div key={bucket.id} className="gt-bar-row">
+                      <span className="bl">{goalName}</span>
+                      <span className="bt"><i style={{ width: `${Math.min(100, percent)}%`, background: 'var(--primary)' }} /></span>
+                      <span className="bv">{Math.round(percent)}%</span>
+                    </div>
+                  )
+                })}
+                {assignedPct < 100 && (
+                  <div className="gt-bar-row">
+                    <span className="bl">Unassigned</span>
+                    <span className="bt"><i style={{ width: `${Math.max(0, 100 - assignedPct)}%`, background: 'var(--blue)' }} /></span>
+                    <span className="bv">{Math.round(100 - assignedPct)}%</span>
+                  </div>
+                )}
+              </>
+            )}
+
+            <div className="gt-sec-head">
+              <h3>Recent transactions</h3>
+              <span className="gt-sub">{txList.length} total</span>
+            </div>
+            {txList.length === 0 ? (
+              <div className="gt-empty">
+                <b>No transactions recorded</b>
+                Import a Detailed CAS or add a transaction from the list.
+              </div>
+            ) : (
+              <div className="gt-rows">
+                {txList.slice(0, 12).map((tx, idx) => {
+                  const isSell = tx.amount < 0
+                  return (
+                    <div key={`${tx.date}-${idx}`} className="gt-row">
+                      <span className={`ic ${isSell ? 'gt-ic-red' : 'gt-ic-green'}`} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d={isSell ? 'M7 17 17 7m0 0H9m8 0v8' : 'M12 5v14M5 12h14'} />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>{tx.description || (isSell ? 'Redemption' : 'Purchase')}</b>
+                        <span>
+                          {fmtDate(tx.date)}
+                          {tx.nav ? ` · NAV ₹${tx.nav.toLocaleString('en-IN')}` : ''}
+                          {tx.units ? ` · ${tx.units.toFixed(3)} units` : ''}
+                        </span>
+                      </span>
+                      <span className="amt">
+                        <b className={isSell ? 'gt-gain-neg' : undefined}>
+                          {isSell ? '−' : '+'}{inr(Math.abs(tx.amount))}
+                        </b>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+
+            <div className="gt-goal-actions" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', paddingTop: 16 }}>
+              {onPreviewTax && (h.transactions ?? []).length > 0 && (
+                <button
+                  type="button"
+                  className="gt-mini-btn"
+                  onClick={() => {
+                    haptics.tap()
+                    onPreviewTax(h.id)
+                  }}
+                >
+                  Redeem preview
+                </button>
+              )}
+              <button
+                type="button"
+                className="gt-mini-btn"
+                onClick={() => {
+                  haptics.tap()
+                  onUpdateHoldings(holdings.map((x) => (x.id === h.id ? { ...x, hidden: !x.hidden } : x)))
+                  setOpenFundId(null)
+                }}
+              >
+                {h.hidden ? 'Unhide' : 'Hide'}
+              </button>
+              <button
+                type="button"
+                className="gt-mini-btn danger"
+                onClick={() => {
+                  haptics.tap()
+                  setConfirmRemoveId(h.id)
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        )
+      })() : !openAssetScreenId ? (
+        <>
       {holdings.length === 0 && (
         <p className="rounded-xl border px-4 py-3 text-sm leading-relaxed" style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}>
           No holdings yet. Add your first fund below, or import a Detailed CAS on the Upload tab —
@@ -446,6 +754,87 @@ export default function HoldingsTab({
           </p>
         </div>
       )}
+
+      {/* Other assets swipeable carousel (sorted highest balance first) */}
+      <div>
+        <div className="gt-sec-head gt-asset-head" style={{ marginTop: 8 }}>
+          <h3>Other assets</h3>
+          <span className="gt-sub">Swipe left for more →</span>
+        </div>
+        <div
+          ref={assetStripRef}
+          className="gt-asset-strip"
+          aria-label="Other assets — swipe left for PPF, Gold, Bank FD, RD, EPF and Stocks"
+          onScroll={() => {
+            const strip = assetStripRef.current
+            if (!strip) return
+            const firstCard = strip.children[0] as HTMLElement | undefined
+            if (!firstCard) return
+            const idx = Math.max(
+              0,
+              Math.min(
+                sortedOtherAssets.length - 1,
+                Math.round(strip.scrollLeft / (firstCard.offsetWidth + 12)),
+              ),
+            )
+            if (idx !== activeAssetIdx) setActiveAssetIdx(idx)
+          }}
+        >
+          {sortedOtherAssets.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              className="gt-asset-card"
+              onClick={() => {
+                haptics.tap()
+                setShowHiddenAssetEntries(false)
+                setOpenMenuEntryId(null)
+                setOpenAssetScreenId(a.id)
+                document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+              }}
+              aria-label={`${a.name} account, balance ${inr(a.balance)}. Tap to open.`}
+            >
+              <span className="gt-asset-top">
+                <span className={`ic gt-ic-${a.tone}`} aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d={a.iconPath} />
+                  </svg>
+                </span>
+                <span className="chev" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="m9 5 7 7-7 7" />
+                  </svg>
+                </span>
+              </span>
+              <span className="gt-asset-name">{a.name}</span>
+              <span className="gt-asset-sub">{a.sub}</span>
+              <span className="gt-asset-amt">{inr(a.balance)}</span>
+              <span className="gt-asset-note">Separate from mutual funds</span>
+            </button>
+          ))}
+        </div>
+        <div className="gt-asset-dots">
+          {sortedOtherAssets.map((a, i) => (
+            <button
+              key={a.id}
+              type="button"
+              className={`gt-asset-dot${i === activeAssetIdx ? ' on' : ''}`}
+              aria-label={`Show ${a.name} card`}
+              onClick={() => {
+                haptics.tap()
+                const strip = assetStripRef.current
+                const card = strip?.children[i] as HTMLElement | undefined
+                if (strip && card) {
+                  setActiveAssetIdx(i)
+                  strip.scrollTo({ left: card.offsetLeft - 20, behavior: 'smooth' })
+                }
+              }}
+            >
+              <i />
+            </button>
+          ))}
+        </div>
+      </div>
 
       {/* Prototype toggle rows: Combine same funds + Show ₹0 holdings */}
       {holdings.length > 0 && (
@@ -948,108 +1337,71 @@ export default function HoldingsTab({
       )}
 
       {activeHoldings.length > 0 && (
-        <div className="space-y-2 rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-3 shadow-sm">
-          {/* Mobile compact bar: search + Filters toggle + count */}
-          <div className="flex items-center gap-2 sm:hidden">
+        <>
+          <div className="gt-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm10 3-4.3-4.3" />
+            </svg>
             <input
               type="search"
               value={listSearch}
               onChange={(e) => setListSearch(e.target.value)}
               placeholder="Search fund, folio…"
-              className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs"
+              aria-label="Search funds"
             />
-            <button
-              type="button"
-              onClick={() => setFiltersOpen((v) => !v)}
-              aria-expanded={filtersOpen}
-              className="min-h-0 shrink-0 rounded-full border border-[var(--border-strong)] px-3 py-1 text-xs font-semibold text-[var(--text-secondary)]"
+          </div>
+          <div className="gt-chips">
+            {([
+              ['all', 'All'],
+              ['equity', 'Equity'],
+              ['debt', 'Debt'],
+              ['metal', 'Gold'],
+            ] as const).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                className={listType === k ? 'on' : ''}
+                onClick={() => {
+                  haptics.tap()
+                  setListType(k)
+                }}
+              >
+                {label}
+              </button>
+            ))}
+            <select
+              value={listSort}
+              onChange={(e) => setListSort(e.target.value as typeof listSort)}
+              aria-label="Sort funds"
+              style={{
+                marginLeft: 'auto',
+                background: 'var(--row)',
+                border: '1px solid var(--border)',
+                borderRadius: 999,
+                padding: '9px 12px',
+                fontWeight: 700,
+                minHeight: 40,
+                color: 'var(--text)',
+              }}
             >
-              Filters{(listType !== 'all' || listLink !== 'all') ? ` (${(listType !== 'all' ? 1 : 0) + (listLink !== 'all' ? 1 : 0)})` : ''} {filtersOpen ? '▴' : '▾'}
-            </button>
-            <span className="shrink-0 text-[11px] text-[var(--muted)]">
-              {filteredSortedHoldings.length} of {displayHoldings.length} funds
-            </span>
+              <option value="current">Value</option>
+              <option value="gain">Gain</option>
+              <option value="gainPct">Gain %</option>
+              <option value="invested">Invested</option>
+              <option value="name">Name</option>
+            </select>
           </div>
-
-          <div className={`${filtersOpen ? 'flex' : 'hidden'} flex-wrap items-center justify-between gap-2 sm:flex`}>
-            <div className="flex flex-wrap items-center gap-1.5">
-              {([
-                ['all', 'All'],
-                ['equity', 'Equity'],
-                ['debt', 'Debt'],
-                ['metal', 'Metal'],
-                ['bank', 'Bank'],
-              ] as const).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setListType(k)}
-                  className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-                  style={
-                    listType === k
-                      ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
-                      : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-              <span className="mx-1 hidden h-4 w-px bg-[var(--border)] sm:inline-block" aria-hidden />
-              {([
-                ['all', 'All links'],
-                ['linked', 'Linked'],
-                ['unassigned', 'Unassigned'],
-              ] as const).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  onClick={() => setListLink(k)}
-                  className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-                  style={
-                    listLink === k
-                      ? { borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--primary)' }
-                      : { borderColor: 'var(--border)', color: 'var(--text-secondary)' }
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-              <input
-                type="search"
-                value={listSearch}
-                onChange={(e) => setListSearch(e.target.value)}
-                placeholder="Search fund, folio, broker…"
-                className="hidden min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:block sm:w-52 sm:flex-none"
-              />
-              <SegmentedSelect
-                value={listSort}
-                options={[
-                  { value: 'current', label: 'Value: High → Low' },
-                  { value: 'gain', label: 'Gain ₹: High → Low' },
-                  { value: 'gainPct', label: 'Gain %: High → Low' },
-                  { value: 'invested', label: 'Invested: High → Low' },
-                  { value: 'name', label: 'Name: A → Z' },
-                ]}
-                onChange={(v) => setListSort(v as typeof listSort)}
-                ariaLabel="Sort holdings"
-              />
-              <span className="hidden text-[11px] text-[var(--muted)] sm:inline">
-                {filteredSortedHoldings.length} of {activeHoldings.length} funds
-              </span>
-            </div>
-          </div>
-        </div>
+        </>
       )}
 
       {activeHoldings.length > 0 && filteredSortedHoldings.length === 0 && (
-        <p className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-4 py-8 text-center text-sm text-[var(--muted)]">
-          No holdings match your search or filter.
-        </p>
+        <div className="gt-empty">
+          <b>No funds match</b>
+          Try a different search or category.
+        </div>
       )}
 
-      <div className="space-y-4">
+      <div className="gt-rows">
         {filteredSortedHoldings.map((h) => {
           const isLinking = linkingId === h.id
           const pending = h.valuePending === true
@@ -1071,47 +1423,53 @@ export default function HoldingsTab({
           const slices = buckets.flatMap((b) =>
             b.members.filter((m) => sourceIds.includes(m.holdingId)).map((m) => ({ bucket: b, percent: m.percent })),
           )
+          const via = brokerDisplayName(h.broker)
           return (
-            <div key={h.id} id={`holding-card-${h.id}`}>
+            <div key={h.id} id={`holding-card-${h.id}`} className="gt-goal-item">
+              <div className="gt-goal-row-wrap" style={{ alignItems: 'flex-start' }}>
+                <div className="min-w-0 flex-1">
               <Collapsible
                 open={expandedId === h.id}
-                onToggle={() => toggleHolding(h.id)}
+                onToggle={() => {
+                  haptics.tap()
+                  if (expandedId === h.id) {
+                    setExpandedId(null)
+                  } else {
+                    setOpenFundId(h.id)
+                    document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                  }
+                }}
                 ariaLabel={`${shortName(h.name)} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}`}
-                className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] px-5 py-3 shadow-sm"
+                headerClassName="py-3"
+                bodyClassName="pb-4 pt-1"
+                hideChevron
                 summary={
-                  <span className="block min-w-0">
-                    <span className="flex items-baseline justify-between gap-2">
-                      <span className="min-w-0 flex-1 font-semibold text-[var(--text)]">
+                  <span className="gt-row" style={{ borderTop: 0, padding: 0 }}>
+                    <span className={`ic ${pending ? 'gt-ic-amber' : gain >= 0 ? 'gt-ic-green' : 'gt-ic-red'}`} aria-hidden="true">
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6" />
+                      </svg>
+                    </span>
+                    <span className="main">
+                      <b>
                         {shortName(h.name)}
-                        {displayHoldings.filter((x) => x.name === h.name).length > 1 && h.folio && (
-                          <span className="ml-1.5 inline-block rounded-full border border-[var(--border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--muted)]">
-                            Folio …{h.folio.replace(/\s+/g, '').slice(-4)}
-                          </span>
-                        )}
-                      </span>
-                      <span
-                        className="shrink-0 whitespace-nowrap text-sm font-semibold"
-                        style={{ color: pending ? 'var(--amber)' : 'var(--text)' }}
-                      >
-                        {pending ? '— pending NAV' : inr(h.currentValue)}
+                        {via && <span className="gt-pill gt-pill-grey" style={{ marginLeft: 6 }}>{via}</span>}
+                      </b>
+                      <span>
+                        {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
+                        {h.folio ? ` · folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : ''}
+                        {!pending && xirr != null ? ` · XIRR ${pct(xirr * 100, 1)}` : ''}
+                        {!pending && dc ? ` · Today ${dc.amount >= 0 ? '+' : '−'}${inr(Math.abs(dc.amount))}` : ''}
                       </span>
                     </span>
-                    <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-                      {pending ? (
-                        <span style={{ color: 'var(--amber)' }}>NAV not loaded yet</span>
-                      ) : (
-                        <>
-                          <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--rose)' }} className="font-semibold">
-                            {gain >= 0 ? '+' : ''}{inr(gain)} ({gain >= 0 ? '+' : ''}{pct(gainPct)})
-                          </span>
-                          {dc ? (
-                            <span style={{ color: dc.amount >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-                              Today {dc.amount >= 0 ? '+' : ''}{inr(dc.amount)} ({dc.pct >= 0 ? '+' : ''}{pct(dc.pct)})
-                            </span>
-                          ) : (
-                            <span style={{ color: 'var(--muted)' }}>Today —</span>
-                          )}
-                        </>
+                    <span className="amt">
+                      <b style={pending ? { color: 'var(--amber)' } : undefined}>
+                        {pending ? '— pending NAV' : inr(h.currentValue)}
+                      </b>
+                      {!pending && (
+                        <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
+                          {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
+                        </span>
                       )}
                     </span>
                   </span>
@@ -1756,10 +2114,451 @@ export default function HoldingsTab({
                 )}
               </div>
               </Collapsible>
+                </div>
+                <div className="gt-kebab-wrap" style={{ paddingTop: 10 }}>
+                  <button
+                    type="button"
+                    className="gt-kebab-btn"
+                    aria-label={`More actions for ${shortName(h.name)}`}
+                    aria-haspopup="menu"
+                    aria-expanded={openMenuHoldingId === h.id}
+                    onClick={(e) => {
+                      haptics.tap()
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      const scroller = document.getElementById('gt-app-body')
+                      const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
+                      setHoldingMenuUp(rect.bottom + 180 > bottomLimit)
+                      setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="5" r="1.9" />
+                      <circle cx="12" cy="12" r="1.9" />
+                      <circle cx="12" cy="19" r="1.9" />
+                    </svg>
+                  </button>
+                  {openMenuHoldingId === h.id && (
+                    <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu" aria-label={`${shortName(h.name)} actions`}>
+                      {onPreviewTax && (h.transactions ?? []).length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            haptics.tap()
+                            setOpenMenuHoldingId(null)
+                            onPreviewTax(h.id)
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M19 5 5 19M7.5 9a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm9 11a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
+                          </svg>
+                          Redeem preview
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuHoldingId(null)
+                          onUpdateHoldings(
+                            holdings.map((x) => (sourceIds.includes(x.id) ? { ...x, hidden: !x.hidden } : x)),
+                          )
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2" />
+                        </svg>
+                        Hide
+                      </button>
+                      {!isCombinedRow && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="danger"
+                          onClick={() => {
+                            haptics.tap()
+                            setOpenMenuHoldingId(null)
+                            setConfirmRemoveId(h.id)
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v6m4-6v6" />
+                          </svg>
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )
         })}
+        {hiddenMfHoldings.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="gt-show-hidden-row"
+              aria-expanded={showHiddenMf}
+              onClick={() => {
+                haptics.tap()
+                setShowHiddenMf((v) => !v)
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={showHiddenMf
+                  ? 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2'
+                  : 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'} />
+              </svg>
+              <span className="main">
+                {showHiddenMf ? 'Hide hidden' : 'Show hidden'}
+                <span>
+                  {hiddenMfHoldings.length} hidden holding{hiddenMfHoldings.length === 1 ? '' : 's'} · not in totals
+                </span>
+              </span>
+              <span className={`gt-expand-chev${showHiddenMf ? ' open' : ''}`} aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 5 7 7-7 7" />
+                </svg>
+              </span>
+            </button>
+            {showHiddenMf &&
+              hiddenMfHoldings.map((h) => {
+                const gain = h.currentValue - h.invested
+                return (
+                  <div key={h.id} className="gt-fund-item gt-hidden-item">
+                    <div className="gt-fund-row-wrap">
+                      <div className="gt-row" style={{ flex: 1, minWidth: 0 }}>
+                        <span className={`ic ${gain >= 0 ? 'gt-ic-green' : 'gt-ic-red'}`} aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6" />
+                          </svg>
+                        </span>
+                        <span className="main">
+                          <b>{shortName(h.name)}</b>
+                          <span>{h.folio ? `Folio …${h.folio.replace(/\s+/g, '').slice(-4)} · ` : ''}Hidden</span>
+                        </span>
+                        <span className="amt">
+                          <b>{inr(h.currentValue)}</b>
+                          <span className={gain >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                            {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="gt-kebab-wrap">
+                        <button
+                          type="button"
+                          className="gt-kebab-btn"
+                          aria-label={`More actions for ${shortName(h.name)}`}
+                          aria-haspopup="menu"
+                          aria-expanded={openMenuHoldingId === h.id}
+                          onClick={() => {
+                            haptics.tap()
+                            setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <circle cx="12" cy="5" r="1.9" />
+                            <circle cx="12" cy="12" r="1.9" />
+                            <circle cx="12" cy="19" r="1.9" />
+                          </svg>
+                        </button>
+                        {openMenuHoldingId === h.id && (
+                          <div className="gt-goal-menu up" role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                haptics.tap()
+                                setOpenMenuHoldingId(null)
+                                onUpdateHoldings(
+                                  holdings.map((x) => (x.id === h.id ? { ...x, hidden: false } : x)),
+                                )
+                              }}
+                            >
+                              Unhide
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="danger"
+                              onClick={() => {
+                                haptics.tap()
+                                setOpenMenuHoldingId(null)
+                                setConfirmRemoveId(h.id)
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+          </>
+        )}
       </div>
+        </>
+      ) : (() => {
+        const asset = sortedOtherAssets.find((a) => a.id === openAssetScreenId)
+        if (!asset) return null
+        const gain = asset.balance - asset.invested
+        const kpi2Label = asset.id === 'stock' ? 'Gain' : asset.id === 'gold' ? 'Value added' : 'Interest earned'
+        const kpi2Sub = asset.id === 'stock' ? 'Current value minus invested' : asset.id === 'gold' ? 'Increase in gold value' : asset.id === 'ppf' || asset.id === 'epf' ? 'Credited to the account' : 'Credited by the bank'
+        const hasMultipleOpts = asset.id !== 'stock'
+        const allAssetItems = [...asset.items, ...asset.hiddenItems]
+        const assetTxns = allAssetItems
+          .flatMap((it) => (it.transactions ?? []).map((tx) => ({ ...tx, holdingName: it.name })))
+          .sort((a, b) => b.date.localeCompare(a.date))
+
+        const renderEntryRow = (e: Holding, isHidden: boolean) => {
+          const eg = e.currentValue - e.invested
+          const sub = `${asset.name} · invested ${inr(e.invested)}`
+          return (
+            <div key={e.id} className={`gt-fund-item${isHidden ? ' gt-hidden-item' : ''}`}>
+              <div className="gt-fund-row-wrap">
+                <div className="gt-row" style={{ flex: 1, minWidth: 0 }}>
+                  <span className={`ic ${eg >= 0 ? 'gt-ic-green' : 'gt-ic-red'}`} aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={asset.iconPath} />
+                    </svg>
+                  </span>
+                  <span className="main">
+                    <b title={e.name}>{e.name}</b>
+                    <span>{sub}</span>
+                  </span>
+                  <span className="amt">
+                    <b>{inr(e.currentValue)}</b>
+                    <span className={eg >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                      {eg >= 0 ? '+' : '−'}{inr(Math.abs(eg))}
+                    </span>
+                  </span>
+                </div>
+                <div className="gt-kebab-wrap">
+                  <button
+                    type="button"
+                    className="gt-kebab-btn"
+                    aria-label={`More actions for ${e.name}`}
+                    aria-haspopup="menu"
+                    aria-expanded={openMenuEntryId === e.id}
+                    onClick={() => {
+                      haptics.tap()
+                      setOpenMenuEntryId((cur) => (cur === e.id ? null : e.id))
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="5" r="1.9" />
+                      <circle cx="12" cy="12" r="1.9" />
+                      <circle cx="12" cy="19" r="1.9" />
+                    </svg>
+                  </button>
+                  {openMenuEntryId === e.id && (
+                    <div className="gt-goal-menu" role="menu" aria-label={`${e.name} actions`}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuEntryId(null)
+                          onUpdateHoldings(
+                            holdings.map((x) => (x.id === e.id ? { ...x, hidden: !e.hidden } : x)),
+                          )
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d={e.hidden
+                            ? 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'
+                            : 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2'} />
+                        </svg>
+                        {e.hidden ? 'Unhide' : 'Hide'}
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        className="danger"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuEntryId(null)
+                          setConfirmRemoveId(e.id)
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v6m4-6v6" />
+                        </svg>
+                        Remove
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        }
+
+        return (
+          <div>
+            <button
+              type="button"
+              className="gt-ppf-back"
+              onClick={() => {
+                haptics.tap()
+                setOpenAssetScreenId(null)
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M15 5l-7 7 7 7" />
+              </svg>
+              Back to Holdings
+            </button>
+            <div className="gt-hero-label">{asset.full}</div>
+            <div className="gt-hero-num">{inr(asset.balance)}</div>
+            <p className="gt-sub" style={{ marginTop: 8 }}>
+              {asset.items.length > 0 || assetTxns.length > 0
+                ? `Total invested ${inr(asset.invested)} · ${kpi2Label.toLowerCase()} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
+                : 'No transactions yet — add an entry or transaction below.'}
+            </p>
+            <div className="gt-kpi-pair">
+              <div className="gt-kpi">
+                <span>Total invested</span>
+                <b>{inr(asset.invested)}</b>
+                <small>{asset.id === 'ppf' ? 'Deposits you made' : 'Money you put in'}</small>
+              </div>
+              <div className="gt-kpi">
+                <span>{kpi2Label}</span>
+                <b>{gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}</b>
+                <small>{kpi2Sub}</small>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="gt-btn"
+              onClick={() => {
+                haptics.tap()
+                setAssetTxnAmt('')
+                setAssetTxnNote('')
+                setAssetTxnDate(localDateString())
+                setAssetTxnType('amount')
+                setAssetStep(hasMultipleOpts ? 'choose' : 'form')
+                setOpenAssetSheetId(asset.id)
+              }}
+            >
+              + Add transaction
+            </button>
+            {asset.id !== 'stock' && (
+              <div className="gt-asset-actions">
+                <button
+                  type="button"
+                  className="gt-btn ghost"
+                  disabled={asset.balance <= 0}
+                  onClick={() => {
+                    haptics.tap()
+                    setWithdrawAmt('')
+                    setWithdrawDate(localDateString())
+                    setWithdrawNote('')
+                    setWithdrawAssetId(asset.id)
+                  }}
+                >
+                  Withdraw
+                </button>
+                <button
+                  type="button"
+                  className="gt-btn ghost"
+                  style={{ color: 'var(--red)' }}
+                  onClick={() => {
+                    haptics.tap()
+                    setConfirmRemoveAssetId(asset.id)
+                  }}
+                >
+                  Remove {asset.name}
+                </button>
+              </div>
+            )}
+
+            <div className="gt-sec-head">
+              <h3>Entries</h3>
+              <span className="gt-sub">{asset.items.length} shown</span>
+            </div>
+            {asset.items.length === 0 && asset.hiddenItems.length === 0 ? (
+              <div className="gt-empty">
+                <b>No entries yet</b>
+                Add a transaction to create the first entry.
+              </div>
+            ) : (
+              <div className="gt-rows">
+                {asset.items.map((e) => renderEntryRow(e, false))}
+                {asset.hiddenItems.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="gt-show-hidden-row"
+                      aria-expanded={showHiddenAssetEntries}
+                      onClick={() => {
+                        haptics.tap()
+                        setShowHiddenAssetEntries((v) => !v)
+                      }}
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d={showHiddenAssetEntries
+                          ? 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2'
+                          : 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'} />
+                      </svg>
+                      <span className="main">
+                        {showHiddenAssetEntries ? 'Hide hidden' : 'Show hidden'}
+                        <span>
+                          {asset.hiddenItems.length} hidden {asset.hiddenItems.length === 1 ? 'entry' : 'entries'} · not in totals
+                        </span>
+                      </span>
+                      <span className={`gt-expand-chev${showHiddenAssetEntries ? ' open' : ''}`} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m9 5 7 7-7 7" />
+                        </svg>
+                      </span>
+                    </button>
+                    {showHiddenAssetEntries && asset.hiddenItems.map((e) => renderEntryRow(e, true))}
+                  </>
+                )}
+              </div>
+            )}
+
+            <div className="gt-sec-head">
+              <h3>Recent transactions</h3>
+            </div>
+            {assetTxns.length === 0 ? (
+              <div className="gt-empty">
+                <b>No {asset.name} transactions yet</b>
+                Your additions and withdrawals will show here.
+              </div>
+            ) : (
+              <div className="gt-rows">
+                {assetTxns.map((tx, idx) => {
+                  const isWd = tx.amount < 0
+                  return (
+                    <div key={`${tx.date}-${idx}`} className="gt-row">
+                      <span className={`ic ${isWd ? 'gt-ic-red' : `gt-ic-${asset.tone}`}`} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d={isWd ? 'M7 17 17 7m0 0H9m8 0v8' : asset.iconPath} />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>{tx.description || (isWd ? 'Withdrawn' : asset.name)}</b>
+                        <span>{fmtDate(tx.date)}{tx.holdingName ? ` · ${tx.holdingName}` : ''}</span>
+                      </span>
+                      <span className="amt">
+                        <b className={isWd ? 'gt-gain-neg' : undefined}>
+                          {isWd ? '−' : '+'}{inr(Math.abs(tx.amount))}
+                        </b>
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        )
+      })()}
 
       {confirmRemoveId && (
         <ConfirmSheet
@@ -1775,6 +2574,553 @@ export default function HoldingsTab({
           onCancel={() => setConfirmRemoveId(null)}
         />
       )}
+
+      {confirmRemoveAssetId && (() => {
+        const asset = sortedOtherAssets.find((a) => a.id === confirmRemoveAssetId)
+        if (!asset) return null
+        const count = asset.items.length + asset.hiddenItems.length
+        return (
+          <ConfirmSheet
+            open
+            title={`Remove ${asset.name}?`}
+            body={
+              count > 0
+                ? `All ${count} ${count === 1 ? 'entry' : 'entries'} (${inr(asset.balance)}) and its transaction history will be removed permanently. This cannot be undone.`
+                : 'This asset has no entries. Removing clears its view.'
+            }
+            confirmLabel="Remove"
+            danger
+            onConfirm={() => {
+              onUpdateHoldings(holdings.filter((x) => (x.assetType ?? 'mf') !== confirmRemoveAssetId))
+              setConfirmRemoveAssetId(null)
+              setOpenAssetScreenId(null)
+              setShowHiddenAssetEntries(false)
+            }}
+            onCancel={() => setConfirmRemoveAssetId(null)}
+          />
+        )
+      })()}
+
+      {withdrawAssetId && (() => {
+        const asset = sortedOtherAssets.find((a) => a.id === withdrawAssetId)
+        if (!asset) return null
+        const parsedWdAmt = Math.max(0, Math.round(Number(withdrawAmt.replace(/[^0-9.]/g, '')) || 0))
+        const canWithdraw = parsedWdAmt > 0 && parsedWdAmt <= asset.balance && Boolean(withdrawDate)
+        const handleWithdraw = () => {
+          if (!canWithdraw) return
+          let left = parsedWdAmt
+          const sortedIds = [...asset.items].sort((a, b) => b.currentValue - a.currentValue).map((e) => e.id)
+          const cuts = new Map<string, number>()
+          for (const id of sortedIds) {
+            if (left <= 0) break
+            const item = asset.items.find((e) => e.id === id)
+            if (!item || item.currentValue <= 0) continue
+            const cut = Math.min(left, item.currentValue)
+            cuts.set(id, cut)
+            left -= cut
+          }
+          const wdTx = {
+            date: withdrawDate || localDateString(),
+            amount: -parsedWdAmt,
+            description: withdrawNote.trim() || 'Withdrawn',
+          }
+          let txAttached = false
+          onUpdateHoldings(
+            holdings.map((x) => {
+              const cut = cuts.get(x.id)
+              if (!cut) return x
+              const invCut = x.currentValue > 0 ? (x.invested * cut) / x.currentValue : 0
+              const attachTx = !txAttached
+              txAttached = true
+              return {
+                ...x,
+                currentValue: Math.max(0, Math.round(x.currentValue - cut)),
+                invested: Math.max(0, Math.round(x.invested - invCut)),
+                transactions: attachTx ? [wdTx, ...(x.transactions ?? [])] : x.transactions,
+              }
+            }),
+          )
+          haptics.success()
+          setWithdrawAssetId(null)
+        }
+        return createPortal(
+          <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={`Withdraw from ${asset.name}`}>
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setWithdrawAssetId(null)
+              }}
+            />
+            <div
+              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              style={{
+                background: 'var(--surface)',
+                borderTop: '1px solid var(--border)',
+                borderRadius: '32px 32px 0 0',
+                maxHeight: '88vh',
+                paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                color: 'var(--text)',
+              }}
+            >
+              <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
+              <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                Withdraw from {asset.name}
+              </h3>
+              <p className="gt-sub mt-1">
+                Current balance {inr(asset.balance)}. The withdrawal is recorded in {asset.name} history.
+              </p>
+              <div className="gt-field">
+                <label htmlFor="gtWithdrawAmt">Amount (₹)</label>
+                <div className="gt-amount-input gt-ppf-amount">
+                  <span>₹</span>
+                  <input
+                    id="gtWithdrawAmt"
+                    inputMode="numeric"
+                    placeholder="e.g. 1,000"
+                    value={withdrawAmt}
+                    onChange={(e) => setWithdrawAmt(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="gt-chips gt-ppf-quick">
+                {[1000, 5000, 10000, 25000].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => {
+                      haptics.tap()
+                      setWithdrawAmt(v.toLocaleString('en-IN'))
+                    }}
+                  >
+                    {inr(v)}
+                  </button>
+                ))}
+              </div>
+              <div className="gt-ppf-preview">
+                New balance {inr(Math.max(0, asset.balance - parsedWdAmt))} · available {inr(asset.balance)}
+              </div>
+              <div className="gt-field">
+                <label htmlFor="gtWithdrawDate">Date</label>
+                <input
+                  id="gtWithdrawDate"
+                  type="date"
+                  value={withdrawDate}
+                  max={localDateString()}
+                  onChange={(e) => setWithdrawDate(e.target.value)}
+                />
+              </div>
+              <div className="gt-field">
+                <label htmlFor="gtWithdrawNote">Note (optional)</label>
+                <input
+                  id="gtWithdrawNote"
+                  placeholder="e.g. Sold / withdrawn"
+                  value={withdrawNote}
+                  onChange={(e) => setWithdrawNote(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="gt-btn"
+                disabled={!canWithdraw}
+                onClick={handleWithdraw}
+              >
+                Withdraw
+              </button>
+              <button
+                type="button"
+                className="gt-btn ghost"
+                onClick={() => {
+                  haptics.tap()
+                  setWithdrawAssetId(null)
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )
+      })()}
+
+      {openAssetSheetId && (() => {
+        const asset = sortedOtherAssets.find((a) => a.id === openAssetSheetId)
+        if (!asset) return null
+        const gain = asset.balance - asset.invested
+        const assetTxns = asset.items
+          .flatMap((it) => (it.transactions ?? []).map((tx) => ({ ...tx, holdingName: it.name })))
+          .sort((a, b) => b.date.localeCompare(a.date))
+
+        const assetOptionsMap: Record<string, { type: 'amount' | 'extra'; label: string; sub: string; tone: 'gold' | 'green' | 'blue' | 'amber'; notePlaceholder: string }[]> = {
+          ppf: [
+            { type: 'amount', label: 'Add Amount', sub: 'Deposit you made into PPF', tone: 'gold', notePlaceholder: 'e.g. Monthly deposit' },
+            { type: 'extra', label: 'Add Interest', sub: 'Interest credited by the bank', tone: 'green', notePlaceholder: 'e.g. FY interest' },
+          ],
+          gold: [
+            { type: 'amount', label: 'Add Gold', sub: 'Gold you bought', tone: 'amber', notePlaceholder: 'e.g. Gold coin / jewellery' },
+            { type: 'extra', label: 'Add Value', sub: 'Increase in gold value', tone: 'green', notePlaceholder: 'e.g. Price went up' },
+          ],
+          fd: [
+            { type: 'amount', label: 'Add FD', sub: 'Fixed deposit you opened', tone: 'blue', notePlaceholder: 'e.g. HDFC Bank · 1 year' },
+            { type: 'extra', label: 'Add Interest', sub: 'Interest credited by the bank', tone: 'green', notePlaceholder: 'e.g. Quarterly interest' },
+          ],
+          rd: [
+            { type: 'amount', label: 'Add RD', sub: 'Instalment you deposited', tone: 'green', notePlaceholder: 'e.g. Monthly instalment' },
+            { type: 'extra', label: 'Add Interest', sub: 'Interest credited by the bank', tone: 'green', notePlaceholder: 'e.g. Quarterly interest' },
+          ],
+          epf: [
+            { type: 'amount', label: 'Add Contribution', sub: 'Contribution deducted / deposited', tone: 'blue', notePlaceholder: 'e.g. Monthly contribution' },
+            { type: 'extra', label: 'Add Interest', sub: 'Interest credited to the account', tone: 'green', notePlaceholder: 'e.g. Yearly interest' },
+          ],
+          stock: [
+            { type: 'amount', label: 'Add Stock', sub: 'Stock you bought', tone: 'green', notePlaceholder: 'e.g. Company name' },
+          ],
+        }
+        const options = assetOptionsMap[asset.id] ?? assetOptionsMap.ppf
+        const activeOption = options.find((o) => o.type === assetTxnType) ?? options[0]
+        const parsedTxnAmt = Math.max(0, Math.round(Number(assetTxnAmt.replace(/[^0-9.]/g, '')) || 0))
+        const quickChips = asset.id === 'ppf' ? [5000, 10000, 12500, 25000] : [5000, 10000, 25000, 50000]
+        const kpi2Label = asset.id === 'stock' ? 'Gain' : asset.id === 'gold' ? 'Value added' : 'Interest earned'
+
+        const saveAssetTransaction = () => {
+          if (parsedTxnAmt <= 0) return
+          const existing = asset.items[0]
+          const desc =
+            assetTxnType === 'amount'
+              ? assetTxnNote.trim() || activeOption.label
+              : asset.id === 'ppf'
+                ? `Interest credited (FY ${assetTxnFy})`
+                : assetTxnNote.trim() || activeOption.label
+          const newTx = {
+            date: assetTxnDate || localDateString(),
+            amount: parsedTxnAmt,
+            description: desc,
+          }
+          // PPF must always remain a single account; extra/interest updates the first entry;
+          // non-PPF principal additions create a named entry if none exists or a new entry is added.
+          if (existing && (asset.id === 'ppf' || assetTxnType === 'extra')) {
+            onUpdateHoldings(
+              holdings.map((x) =>
+                x.id === existing.id
+                  ? {
+                      ...x,
+                      invested: x.invested + (assetTxnType === 'amount' ? parsedTxnAmt : 0),
+                      currentValue: x.currentValue + parsedTxnAmt,
+                      transactions: [newTx, ...(x.transactions ?? [])],
+                    }
+                  : x,
+              ),
+            )
+          } else {
+            onAddHolding({
+              id: uid('asset'),
+              name: asset.id === 'ppf' ? 'PPF Account' : assetTxnNote.trim() || asset.name,
+              assetType: asset.id,
+              invested: assetTxnType === 'amount' ? parsedTxnAmt : 0,
+              currentValue: parsedTxnAmt,
+              source: 'manual',
+              snapshotDate: assetTxnDate || localDateString(),
+              purchaseDate: assetTxnDate || localDateString(),
+              transactions: [newTx],
+            })
+          }
+          haptics.success()
+          setAssetTxnAmt('')
+          setAssetTxnNote('')
+          setOpenAssetSheetId(null)
+        }
+
+        const nowYear = new Date().getFullYear()
+        const fyStart = new Date().getMonth() >= 3 ? nowYear : nowYear - 1
+        const fyOptions = Array.from({ length: 5 }, (_, i) => `${fyStart - i}–${String(fyStart - i + 1).slice(2)}`)
+
+        return createPortal(
+          <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={`${asset.name} account`}>
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setOpenAssetSheetId(null)
+              }}
+            />
+            <div
+              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              style={{
+                background: 'var(--surface)',
+                borderTop: '1px solid var(--border)',
+                borderRadius: '32px 32px 0 0',
+                maxHeight: '88vh',
+                paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                color: 'var(--text)',
+              }}
+            >
+              <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
+
+              {assetStep === 'account' && (
+                <>
+                  <div className="gt-hero-label">{asset.sub}</div>
+                  <div className="gt-hero-num">{inr(asset.balance)}</div>
+                  <p className="gt-sub mt-2">
+                    {asset.count > 0
+                      ? `Total invested ${inr(asset.invested)} · ${kpi2Label.toLowerCase()} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
+                      : `No transactions yet — add an amount you deposited, or interest credited to the account.`}
+                  </p>
+                  <div className="gt-kpi-pair">
+                    <div className="gt-kpi">
+                      <span>Total invested</span>
+                      <b>{inr(asset.invested)}</b>
+                      <small>Money you put in</small>
+                    </div>
+                    <div className="gt-kpi">
+                      <span>{kpi2Label}</span>
+                      <b>{gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}</b>
+                      <small>Credited / value change</small>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="gt-btn"
+                    onClick={() => {
+                      haptics.tap()
+                      if (options.length === 1) {
+                        setAssetTxnType(options[0].type)
+                        setAssetStep('form')
+                      } else {
+                        setAssetStep('choose')
+                      }
+                    }}
+                  >
+                    + Add transaction
+                  </button>
+                  <div className="gt-sec-head">
+                    <h3>Recent transactions</h3>
+                  </div>
+                  {assetTxns.length === 0 && asset.items.length === 0 ? (
+                    <div className="gt-empty">
+                      <b>No {asset.name} transactions yet</b>
+                      Your deposits and credits will show here.
+                    </div>
+                  ) : (
+                    <div className="gt-rows">
+                      {assetTxns.length > 0
+                        ? assetTxns.map((tx, idx) => (
+                            <div key={`${tx.date}-${idx}`} className="gt-row">
+                              <span className="ic gt-ic-gold" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d={asset.iconPath} />
+                                </svg>
+                              </span>
+                              <span className="main">
+                                <b>{tx.description || asset.name}</b>
+                                <span>{fmtDate(tx.date)}</span>
+                              </span>
+                              <span className="amt">
+                                <b>{tx.amount >= 0 ? '+' : '−'}{inr(Math.abs(tx.amount))}</b>
+                              </span>
+                            </div>
+                          ))
+                        : asset.items.map((item) => (
+                            <div key={item.id} className="gt-row">
+                              <span className="main">
+                                <b>{item.name}</b>
+                                <span>Invested {inr(item.invested)}</span>
+                              </span>
+                              <span className="amt">
+                                <b>{inr(item.currentValue)}</b>
+                              </span>
+                            </div>
+                          ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="gt-btn ghost"
+                    onClick={() => {
+                      haptics.tap()
+                      setOpenAssetSheetId(null)
+                    }}
+                  >
+                    Close
+                  </button>
+                </>
+              )}
+
+              {assetStep === 'choose' && (
+                <>
+                  <button
+                    type="button"
+                    className="gt-ppf-back"
+                    onClick={() => {
+                      haptics.tap()
+                      setOpenAssetSheetId(null)
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M15 5l-7 7 7 7" />
+                    </svg>
+                    Back to {asset.name}
+                  </button>
+                  <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                    Add transaction
+                  </h3>
+                  <p className="gt-sub mt-1">
+                    {asset.name} account · current balance {inr(asset.balance)}. What are you adding?
+                  </p>
+                  {options.map((opt) => (
+                    <button
+                      key={opt.type}
+                      type="button"
+                      className="gt-ppf-option"
+                      onClick={() => {
+                        haptics.tap()
+                        setAssetTxnType(opt.type)
+                        setAssetStep('form')
+                      }}
+                    >
+                      <span className={`ic gt-ic-${opt.tone}`} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d={opt.type === 'amount' ? asset.iconPath : 'M19 5 5 19M7.5 9a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm9 11a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z'} />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>{opt.label}</b>
+                        <span>{opt.sub}</span>
+                      </span>
+                      <span className="chev" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m9 5 7 7-7 7" />
+                        </svg>
+                      </span>
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    className="gt-btn ghost"
+                    onClick={() => {
+                      haptics.tap()
+                      setOpenAssetSheetId(null)
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+
+              {assetStep === 'form' && (
+                <>
+                  <button
+                    type="button"
+                    className="gt-ppf-back"
+                    onClick={() => {
+                      haptics.tap()
+                      if (options.length > 1) setAssetStep('choose')
+                      else setOpenAssetSheetId(null)
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M15 5l-7 7 7 7" />
+                    </svg>
+                    {options.length > 1 ? 'Change type' : `Back to ${asset.name}`}
+                  </button>
+                  <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                    {activeOption.label}
+                  </h3>
+                  <p className="gt-sub mt-1">
+                    {activeOption.sub} · current balance {inr(asset.balance)}
+                  </p>
+                  <div className="gt-field">
+                    <label htmlFor="gtAssetAmt">Amount (₹)</label>
+                    <div className="gt-amount-input gt-ppf-amount">
+                      <span>₹</span>
+                      <input
+                        id="gtAssetAmt"
+                        inputMode="numeric"
+                        placeholder={asset.id === 'ppf' && assetTxnType === 'amount' ? '12,500' : 'e.g. 10,000'}
+                        value={assetTxnAmt}
+                        onChange={(e) => setAssetTxnAmt(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="gt-chips gt-ppf-quick">
+                    {quickChips.map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => {
+                          haptics.tap()
+                          setAssetTxnAmt(v.toLocaleString('en-IN'))
+                        }}
+                      >
+                        {inr(v)}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="gt-ppf-preview">
+                    {assetTxnType === 'amount'
+                      ? `New balance ${inr(asset.balance + parsedTxnAmt)} · Total invested ${inr(asset.invested + parsedTxnAmt)}`
+                      : `New balance ${inr(asset.balance + parsedTxnAmt)} · ${kpi2Label} ${inr(gain + parsedTxnAmt)}`}
+                  </div>
+                  <div className="gt-field">
+                    <label htmlFor="gtAssetDate">Date</label>
+                    <input
+                      id="gtAssetDate"
+                      type="date"
+                      value={assetTxnDate}
+                      max={localDateString()}
+                      onChange={(e) => setAssetTxnDate(e.target.value)}
+                    />
+                  </div>
+                  {asset.id === 'ppf' && assetTxnType === 'extra' ? (
+                    <div className="gt-field">
+                      <label htmlFor="gtAssetFy">Financial year</label>
+                      <select
+                        id="gtAssetFy"
+                        value={assetTxnFy}
+                        onChange={(e) => setAssetTxnFy(e.target.value)}
+                      >
+                        {fyOptions.map((fy) => (
+                          <option key={fy} value={fy}>{fy}</option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div className="gt-field">
+                      <label htmlFor="gtAssetNote">Note (optional)</label>
+                      <input
+                        id="gtAssetNote"
+                        placeholder={activeOption.notePlaceholder}
+                        value={assetTxnNote}
+                        onChange={(e) => setAssetTxnNote(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="gt-btn"
+                    disabled={parsedTxnAmt <= 0}
+                    onClick={saveAssetTransaction}
+                  >
+                    {activeOption.label.replace('Add ', 'Save ')}
+                  </button>
+                  <button
+                    type="button"
+                    className="gt-btn ghost"
+                    onClick={() => {
+                      haptics.tap()
+                      setOpenAssetSheetId(null)
+                    }}
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )
+      })()}
     </div>
   )
 }

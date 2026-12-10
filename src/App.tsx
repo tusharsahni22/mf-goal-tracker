@@ -287,14 +287,70 @@ export default function App() {
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
     setSyncStatus('syncing')
     syncTimerRef.current = setTimeout(() => {
+      syncTimerRef.current = null
       saveCloudState(state)
         .then(() => setSyncStatus('synced'))
         .catch(() => setSyncStatus('error'))
-    }, 900)
+    }, 350)
     return () => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
     }
   }, [state, user])
+
+  // Flush pending cloud save on background/close, and pull latest cloud state when PWA returns to foreground.
+  useEffect(() => {
+    if (!user) return
+    const flushNow = () => {
+      if (!cloudHydratedRef.current || !syncTimerRef.current) return
+      clearTimeout(syncTimerRef.current)
+      syncTimerRef.current = null
+      void saveCloudState(state)
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('error'))
+    }
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        flushNow()
+      } else if (document.visibilityState === 'visible' && cloudHydratedRef.current && !syncTimerRef.current) {
+        fetchCloudState()
+          .then(({ exists, state: cloud }) => {
+            if (!exists || !cloud || syncTimerRef.current) return
+            const migratedBuckets = Array.isArray(cloud.buckets) ? migrateBucketShapes(cloud.buckets) : []
+            const hydratedBuckets =
+              migratedBuckets.length === 0 && (cloud.holdings?.length ?? 0) > 0 && (cloud.goals?.length ?? 0) > 0
+                ? bucketsFromAllocations(cloud.allocations ?? {}, cloud.holdings, cloud.goals)
+                : migratedBuckets
+            const syncedAllocations =
+              hydratedBuckets.length > 0
+                ? allocationsFromBuckets(hydratedBuckets, cloud.holdings ?? [], cloud.goals ?? [])
+                : (cloud.allocations ?? {})
+            const cloudNominees = cloud.nominees && typeof cloud.nominees === 'object' ? cloud.nominees : {}
+            const mergedNominees = { ...getNominees(), ...cloudNominees }
+            for (const [folio, name] of Object.entries(mergedNominees)) {
+              saveNominee(folio, name)
+            }
+            setState({
+              ...cloud,
+              buckets: hydratedBuckets,
+              allocations: syncedAllocations,
+              nominees: mergedNominees,
+              navError: null,
+              navFailedFunds: [],
+            })
+            setSyncStatus('synced')
+          })
+          .catch(() => {
+            // Keep local state if background refresh fails
+          })
+      }
+    }
+    document.addEventListener('visibilitychange', onVis)
+    window.addEventListener('pagehide', flushNow)
+    return () => {
+      document.removeEventListener('visibilitychange', onVis)
+      window.removeEventListener('pagehide', flushNow)
+    }
+  }, [user, state])
 
   // Firebase Auth listener + initial MongoDB hydration
   useEffect(() => {

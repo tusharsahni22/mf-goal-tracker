@@ -288,26 +288,6 @@ export function LineChart({
           </div>
         )}
       </div>
-      {sel != null && selX != null && (
-        <p className="mt-1 text-center text-sm" style={{ color: 'var(--text-secondary)' }}>
-          <strong style={{ color: 'var(--text-primary)' }}>{xFmt(selX)}</strong>
-          {' — '}
-          {series
-            .map((s, idx) => `${s.label}: ${valFmt(selPoints[idx]?.y ?? 0)}`)
-            .join(' · ')}
-          {showDiff && series.length >= 2 && selPoints[0] && selPoints[1] && (() => {
-            const v = selPoints[0].y
-            const inv = selPoints[1].y
-            const diff = v - inv
-            const pctDiff = inv > 0 ? (diff / inv) * 100 : 0
-            return (
-              <span className="ml-2 font-semibold" style={{ color: diff >= 0 ? 'var(--green)' : 'var(--rose)' }}>
-                · {diff >= 0 ? 'Profit' : 'Loss'}: {diff >= 0 ? '+' : ''}{valFmt(diff)} ({pctDiff >= 0 ? '+' : ''}{pctDiff.toFixed(1)}%)
-              </span>
-            )
-          })()}
-        </p>
-      )}
       <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
         {series.map((s) => (
           <span key={s.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>

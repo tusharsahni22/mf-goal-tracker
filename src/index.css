@@ -1649,12 +1649,18 @@ nav.bottom-nav,
   display: block;
   line-height: 1.35;
 }
-.gt-row .main span {
+.gt-row .main > span {
   color: var(--muted);
   font-size: 12.5px;
   display: block;
   margin-top: 2px;
   line-height: 1.45;
+}
+.gt-row .main .gt-pill {
+  display: inline-flex;
+  width: auto;
+  margin-top: 0;
+  vertical-align: middle;
 }
 .gt-row .amt {
   text-align: right;
@@ -1841,6 +1847,353 @@ nav.bottom-nav,
   background: var(--red-soft);
   color: var(--red);
   border-color: transparent;
+}
+.gt-ppf-option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  background: var(--row);
+  border: 1px solid var(--border);
+  border-radius: 24px !important;
+  padding: 18px;
+  margin-top: 14px;
+  min-height: 88px;
+}
+.gt-ppf-option:hover,
+.gt-ppf-option:focus-visible {
+  border-color: var(--primary);
+  background: var(--elev);
+}
+.gt-ppf-option .ic {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.gt-ppf-option .ic svg {
+  width: 22px;
+  height: 22px;
+}
+.gt-ppf-option .main {
+  flex: 1;
+  min-width: 0;
+}
+.gt-ppf-option .main b {
+  font-size: 16.5px;
+  display: block;
+  line-height: 1.35;
+}
+.gt-ppf-option .main span {
+  color: var(--muted);
+  font-size: 13px;
+  display: block;
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.gt-ppf-option .chev {
+  color: var(--muted);
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+}
+.gt-ppf-option .chev svg {
+  width: 18px;
+  height: 18px;
+}
+.gt-ppf-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 13.5px;
+  padding: 6px 0;
+  margin-bottom: 8px;
+  min-height: 40px;
+}
+.gt-ppf-back svg {
+  width: 16px;
+  height: 16px;
+}
+.gt-ppf-amount {
+  margin-top: 0;
+  padding: 8px 18px;
+}
+.gt-ppf-amount input {
+  font-size: 20px;
+  min-height: 44px;
+}
+.gt-ppf-preview {
+  margin-top: 16px;
+  background: var(--primary-soft);
+  border-radius: 20px !important;
+  padding: 13px 16px;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.55;
+}
+.gt-ppf-quick {
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+.gt-ppf-quick button {
+  min-height: 44px;
+  padding: 9px 6px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+/* Other assets swipeable carousel (PPF, Gold, Bank FD, RD, EPF, Stocks) */
+.gt-asset-head {
+  margin-top: 22px;
+}
+.gt-asset-head .gt-sub {
+  font-weight: 700;
+  color: var(--primary);
+  white-space: nowrap;
+}
+.gt-asset-strip {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scroll-padding: 0 20px;
+  margin: 10px -20px 0;
+  padding: 4px 20px 8px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+}
+.gt-asset-strip::-webkit-scrollbar {
+  display: none;
+}
+.gt-asset-card {
+  flex: 0 0 78%;
+  scroll-snap-align: start;
+  text-align: left;
+  background: var(--row);
+  border: 1px solid var(--border);
+  border-radius: 26px !important;
+  padding: 18px;
+  min-height: 172px;
+  display: flex;
+  flex-direction: column;
+}
+.gt-asset-card:hover,
+.gt-asset-card:focus-visible {
+  border-color: var(--primary);
+  background: var(--elev);
+}
+.gt-asset-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.gt-asset-top .ic {
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+}
+.gt-asset-top .ic svg {
+  width: 21px;
+  height: 21px;
+}
+.gt-asset-top .chev {
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.gt-asset-top .chev svg {
+  width: 18px;
+  height: 18px;
+}
+.gt-asset-name {
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  margin-top: 14px;
+  display: block;
+}
+.gt-asset-sub {
+  color: var(--muted);
+  font-size: 12.5px;
+  margin-top: 2px;
+  display: block;
+  line-height: 1.45;
+}
+.gt-asset-amt {
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin-top: auto;
+  padding-top: 14px;
+  display: block;
+}
+.gt-asset-note {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  margin-top: 2px;
+  display: block;
+}
+.gt-asset-dots {
+  display: flex;
+  gap: 6px;
+  justify-content: center;
+  margin-top: 2px;
+}
+.gt-asset-dot {
+  width: 28px;
+  height: 28px;
+  min-height: 28px;
+  border-radius: 50% !important;
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.gt-asset-dot i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--border);
+  display: block;
+  transition: width 0.2s, background 0.2s;
+}
+.gt-asset-dot.on i {
+  background: var(--primary);
+  width: 22px;
+  border-radius: 999px;
+}
+.gt-empty {
+  text-align: center;
+  padding: 36px 16px;
+  color: var(--muted);
+}
+.gt-empty b {
+  color: var(--text);
+  display: block;
+  font-size: 16px;
+  margin-bottom: 6px;
+}
+.gt-fund-item {
+  border-top: 1px solid var(--border);
+}
+.gt-fund-item:first-child {
+  border-top: 0;
+}
+.gt-fund-row-wrap {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.gt-fund-row-wrap > .gt-row {
+  flex: 1;
+  min-width: 0;
+  border-top: 0;
+  padding: 13px 0;
+  gap: 11px;
+}
+.gt-fund-row-wrap .main b {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gt-fund-row-wrap .main span {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.gt-fund-row-wrap .amt b {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gt-fund-row-wrap .amt span {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  font-weight: 700;
+}
+.gt-gain-pos {
+  color: var(--green) !important;
+}
+.gt-gain-neg {
+  color: var(--red) !important;
+}
+.gt-folio-subrows {
+  margin: 0 0 8px 51px;
+  border-top: 1px dashed var(--border);
+}
+.gt-folio-subrows .gt-fund-item {
+  border-top: 1px solid var(--border);
+}
+.gt-folio-subrows .gt-fund-item:first-child {
+  border-top: 0;
+}
+.gt-folio-subrows .gt-row {
+  padding: 11px 0;
+}
+.gt-folio-subrows .ic {
+  width: 32px;
+  height: 32px;
+}
+.gt-expand-chev {
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: 0 0 auto;
+  transition: transform 0.2s;
+}
+.gt-expand-chev svg {
+  width: 17px;
+  height: 17px;
+}
+.gt-expand-chev.open {
+  transform: rotate(90deg);
+}
+.gt-show-hidden-row {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  width: 100%;
+  text-align: left;
+  padding: 15px 0;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-weight: 700;
+  font-size: 14px;
+}
+.gt-show-hidden-row .main {
+  flex: 1;
+  min-width: 0;
+}
+.gt-show-hidden-row .main span {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-top: 2px;
+}
+.gt-show-hidden-row svg {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+}
+.gt-hidden-item {
+  opacity: 0.62;
+}
+.gt-asset-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 20px;
+}
+.gt-asset-actions .gt-btn {
+  margin-top: 0;
+  flex: 1;
+  padding-left: 10px;
+  padding-right: 10px;
 }
 .gt-insight {
   display: flex;

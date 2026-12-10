@@ -55,7 +55,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
   }
 
   return (
-    <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-3">
+    <div className="gt-chart">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
           {mode === 'growth' ? (
@@ -155,11 +155,6 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
           ]}
         />
       )}
-
-      <p className="mt-1 text-xs text-[var(--muted)]">
-        Latest NAV ₹{hist[hist.length - 1]?.nav.toFixed(2) ?? '—'} as on{' '}
-        {hist[hist.length - 1]?.date ?? '—'} · Invested {inr(holding.invested)} · Value {inrShort(holding.currentValue)}.
-      </p>
     </div>
   )
 }
