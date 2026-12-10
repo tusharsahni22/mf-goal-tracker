@@ -19,7 +19,8 @@ import {
   toMs,
   twrSeries,
 } from '../lib/charts'
-import { GroupedBars, LineChart } from './charts'
+import { GroupedBars, LineChart, PrototypeLineChart } from './charts'
+import { signedInr } from '../lib/dayChange'
 import ConfirmSheet from './ConfirmSheet'
 import {
   bucketPercentTotals,
@@ -428,8 +429,8 @@ export default function AnalysisTab({
   // --- Capital gains (FIFO) ---
   const gains = holdings.map((h) => ({ holding: h, g: fifoGains(h) }))
   const anyTxns = gains.some((x) => x.g.hasTransactions)
-  const totalLtcg = gains.reduce((s, x) => s + Math.max(0, x.g.ltcg), 0)
-  const totalStcg = gains.reduce((s, x) => s + Math.max(0, x.g.stcg), 0)
+  const totalLtcg = gains.reduce((s, x) => s + x.g.ltcg, 0)
+  const totalStcg = gains.reduce((s, x) => s + x.g.stcg, 0)
   const totalTaxableLtcg = Math.max(0, totalLtcg - 125000)
 
   // --- Risk + vs Nifty, from NAV history ---
@@ -610,33 +611,56 @@ export default function AnalysisTab({
                 })
               }
             }
-            const all = niftyVals ? [...vals, ...niftyVals] : vals
-            const min = Math.min(...all)
-            const max = Math.max(...all)
-            const span = max - min || 1
-            const w = 340
-            const h = 150
-            const pad = 8
-            const toPts = (arr: number[]) =>
-              arr
-                .map((v, i) => `${(pad + (i * (w - 2 * pad)) / (arr.length - 1)).toFixed(1)},${(h - 14 - ((v - min) / span) * (h - 34)).toFixed(1)}`)
-                .join(' ')
+            const sampleCount = Math.min(8, pts.length)
+            const sampledIdx = Array.from({ length: sampleCount }, (_, k) =>
+              k === sampleCount - 1 ? pts.length - 1 : Math.round((k * (pts.length - 1)) / (sampleCount - 1)),
+            )
+            const sVals = sampledIdx.map((i) => Math.round(pts[i].value))
+            const sNifty = niftyVals ? sampledIdx.map((i) => Math.round(niftyVals![i])) : null
+            const fmtShortDate = (iso: string) =>
+              new Date(`${iso}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })
+            const sTips = sampledIdx.map((i) => fmtShortDate(pts[i].date))
+            const sXLabels = sampledIdx.map((i, k) =>
+              k === 0 || k === sampledIdx.length - 1 || k === Math.floor(sampledIdx.length / 2)
+                ? new Date(`${pts[i].date}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                : '',
+            )
             return (
-              <>
-                <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Portfolio vs Nifty 50">
-                  <polyline points={toPts(vals)} fill="none" stroke="var(--primary)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-                  {niftyVals && (
-                    <polyline points={toPts(niftyVals)} fill="none" stroke="var(--blue)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-                  )}
-                </svg>
-                <div className="gt-legend">
-                  <span><i style={{ background: 'var(--primary)' }} />Your portfolio</span>
-                  {niftyVals && <span><i style={{ background: 'var(--blue)' }} />Nifty 50 (scaled)</span>}
-                  <span style={{ marginLeft: 'auto' }}>{analysisRange}</span>
-                </div>
-              </>
+              <PrototypeLineChart
+                series={[
+                  { name: 'Your portfolio', color: 'var(--primary)', width: 3, data: sVals },
+                  ...(sNifty ? [{ name: 'Nifty 50 (scaled)', color: 'var(--blue)', data: sNifty }] : []),
+                ]}
+                rightLabel={analysisRange}
+                xLabels={sXLabels}
+                tipLabels={sTips}
+                ariaLabel={`Portfolio versus Nifty 50, ${analysisRange}`}
+              />
             )
           })()}
+        </div>
+        <div className="gt-sub-head">Rolling returns</div>
+        <div className="gt-fifo" role="table" aria-label="Rolling returns">
+          <div className="gt-fifo-row head" role="row">
+            <span>Period</span>
+            <span className="num">Portfolio</span>
+            <span className="num">Status</span>
+          </div>
+          <div className="gt-fifo-row" role="row">
+            <span>1Y</span>
+            <span className="num">{rolling1y != null ? pct(rolling1y, 1) : '—'}</span>
+            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling1y != null ? 'Live' : 'Needs 1Y'}</span>
+          </div>
+          <div className="gt-fifo-row" role="row">
+            <span>3Y</span>
+            <span className="num">{rolling3y != null ? pct(rolling3y, 1) : '—'}</span>
+            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling3y != null ? 'Live' : 'Needs 3Y'}</span>
+          </div>
+          <div className="gt-fifo-row" role="row">
+            <span>5Y</span>
+            <span className="num">{rolling5y != null ? pct(rolling5y, 1) : '—'}</span>
+            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling5y != null ? 'Live' : 'Needs 5Y'}</span>
+          </div>
         </div>
       </div>
 
@@ -659,12 +683,25 @@ export default function AnalysisTab({
               'auto-equity': 'var(--primary)',
               'auto-gold': 'var(--amber)',
             }
-            return autoBuckets.map((b) => {
-              const val = b.members.reduce((s, m) => {
+            const rawVals = autoBuckets.map((b) =>
+              b.members.reduce((s, m) => {
                 const h = holdings.find((x) => x.id === m.holdingId)
                 return s + (h ? (h.currentValue * m.percent) / 100 : 0)
-              }, 0)
-              const p = totalCurrent > 0 ? Math.round((val / totalCurrent) * 100) : 0
+              }, 0),
+            )
+            const sumVals = rawVals.reduce((a, v) => a + v, 0)
+            const rawPcts = rawVals.map((v) => (sumVals > 0 ? (v / sumVals) * 100 : 0))
+            const floors = rawPcts.map((p) => Math.floor(p))
+            const left = sumVals > 0 ? 100 - floors.reduce((a, v) => a + v, 0) : 0
+            rawPcts
+              .map((p, i) => ({ i, frac: p - Math.floor(p) }))
+              .sort((a, b) => b.frac - a.frac)
+              .slice(0, Math.max(0, left))
+              .forEach((o) => {
+                floors[o.i] += 1
+              })
+            return autoBuckets.map((b, idx) => {
+              const p = floors[idx] ?? 0
               return (
                 <div key={b.id} className="gt-bar-row">
                   <span className="bl">{b.name}</span>
@@ -898,39 +935,142 @@ export default function AnalysisTab({
         </div>
       </div>
 
-      {/* Prototype: Tax harvest */}
+      {/* Prototype: Actions (glide & rebalance advice) */}
       <div>
         <div className="gt-sec-head">
-          <h3>Tax harvest</h3>
+          <h3 style={{ fontSize: 19 }}>Actions</h3>
+          <button
+            type="button"
+            className="link"
+            onClick={() => setOpenGroup(openGroup === 'actions' ? null : 'actions')}
+          >
+            Glide &amp; rebalance
+          </button>
+        </div>
+        <p className="gt-sub" style={{ margin: '2px 0 0' }}>Glide and rebalance advice by goal.</p>
+        <div className="gt-rows">
+          {rebalance.map((r) => {
+            const a = rebalanceAction(r)
+            const onTarget = r.action === 'on-track'
+            const noHoldings = r.action === 'no-holdings'
+            const toDebt = r.action === 'equity-to-safe'
+            return (
+              <div key={r.goal.id} className="gt-row">
+                <span className={`ic ${onTarget ? 'green' : noHoldings ? 'grey' : toDebt ? 'amber' : 'blue'}`} aria-hidden>
+                  {onTarget ? (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m4.5 12.5 5 5 10-11" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M12 4v16m-6 0h12M6 7l-3 6a3.5 3.5 0 0 0 6 0L6 7Zm12 0-3 6a3.5 3.5 0 0 0 6 0l-3-6ZM6 7h12" />
+                    </svg>
+                  )}
+                </span>
+                <span className="main">
+                  <b>{r.goal.name}</b>
+                  <span>{onTarget ? `On target — ${driftText(r)}` : noHoldings ? 'No holdings linked' : a.label}</span>
+                </span>
+                {onTarget ? (
+                  <span className="gt-pill green">On target</span>
+                ) : noHoldings ? (
+                  <span className="gt-pill grey">—</span>
+                ) : (
+                  <span className="amt">
+                    <b>{inr(r.moveAmount)}</b>
+                    <span>{toDebt ? 'equity → debt' : 'debt → equity'}</span>
+                  </span>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
+      {/* Prototype: Tax */}
+      <div>
+        <div className="gt-sec-head">
+          <h3 style={{ fontSize: 19 }}>Tax</h3>
+          <span className="gt-pill gold">Before 31 Mar</span>
+        </div>
+        <div className="gt-sub-head">Tax harvest</div>
+        <div className="gt-hero-label" style={{ marginTop: 8 }}>LTCG exemption used this FY</div>
+        <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text)' }}>
+          {anyTxns ? inr(exemptionUsed) : '₹0'}{' '}
+          <span style={{ fontSize: 16, color: 'var(--muted)', fontWeight: 700 }}>/ {inr(LTCG_EXEMPTION)}</span>
+        </div>
+        <div className="gt-progress">
+          <i style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%` }} />
         </div>
         <TaxHarvestSection holdings={holdings} />
       </div>
 
-      {/* Prototype: Capital gains (FIFO) */}
+      {/* Prototype: Capital gains (FIFO) — unclamped STCG losses shown */}
       <div>
-        <div className="gt-sec-head">
-          <h3>Capital gains (FIFO)</h3>
-        </div>
+        <div className="gt-sub-head">Capital gains (FIFO)</div>
         <div className="gt-rows">
           <div className="gt-row">
-            <span className="main"><b>Long-term gains this FY</b><span>Realised so far</span></span>
-            <span className="amt"><b>{anyTxns ? inr(ytd.ltcg) : '—'}</b></span>
+            <span className="main"><b>Realised gains this FY · STCG</b><span>Short-term, realised so far</span></span>
+            <span className="amt"><b>{anyTxns ? signedInr(ytd.stcg) : '—'}</b></span>
           </div>
           <div className="gt-row">
-            <span className="main"><b>Unrealised LTCG</b><span>Across equity funds</span></span>
+            <span className="main"><b>Realised gains this FY · LTCG</b><span>Long-term, realised so far</span></span>
+            <span className="amt"><b>{anyTxns ? signedInr(ytd.ltcg) : '—'}</b></span>
+          </div>
+          <div className="gt-row">
+            <span className="main"><b>Unrealised LTCG</b><span>Across all holdings</span></span>
             <span className="amt"><b>{anyTxns ? inr(totalLtcg) : '—'}</b></span>
           </div>
           <div className="gt-row">
-            <span className="main"><b>Short-term / debt gains</b><span>Slab &amp; STCG lots</span></span>
-            <span className="amt"><b>{anyTxns ? inr(totalStcg) : '—'}</b></span>
+            <span className="main"><b>Unrealised STCG / debt gains</b><span>Slab &amp; short-term lots</span></span>
+            <span className="amt">
+              <b style={{ color: totalStcg < 0 ? 'var(--red)' : 'var(--text)' }}>
+                {anyTxns ? (totalStcg < 0 ? `−${inr(Math.abs(totalStcg))}` : inr(totalStcg)) : '—'}
+              </b>
+            </span>
           </div>
         </div>
+        {anyTxns && (
+          <>
+            <div className="gt-fifo" role="table" aria-label="FIFO gains by fund">
+              <div className="gt-fifo-row head" role="row">
+                <span>Fund</span>
+                <span className="num">LTCG</span>
+                <span className="num">STCG</span>
+              </div>
+              <div className="gt-fifo-row total" role="row">
+                <span>All funds</span>
+                <span className="num">{inr(totalLtcg)}</span>
+                <span className={`num ${totalStcg < 0 ? 'loss' : ''}`}>
+                  {totalStcg < 0 ? `−${inr(Math.abs(totalStcg))}` : inr(totalStcg)}
+                </span>
+              </div>
+              {gains
+                .filter((x) => x.g.hasTransactions)
+                .map((x) => (
+                  <div key={x.holding.id} className="gt-fifo-row" role="row">
+                    <span className="truncate">{x.holding.name.split(' — ')[0]}</span>
+                    <span className={`num ${x.g.ltcg < 0 ? 'loss' : ''}`}>
+                      {x.g.ltcg < 0 ? `−${inr(Math.abs(x.g.ltcg))}` : inr(x.g.ltcg)}
+                    </span>
+                    <span className={`num ${x.g.stcg < 0 ? 'loss' : ''}`}>
+                      {x.g.stcg < 0 ? `−${inr(Math.abs(x.g.stcg))}` : inr(x.g.stcg)}
+                    </span>
+                  </div>
+                ))}
+            </div>
+            <p className="gt-sub" style={{ margin: '8px 0 0' }}>
+              Short-term losses offset gains — they are shown, not hidden.
+            </p>
+          </>
+        )}
         <button
           type="button"
           className="gt-btn"
           onClick={() => {
             haptics.tap()
             setRedeemMode('amount')
+            setRedeemCapped(false)
             setRedeemSheetOpen(true)
           }}
         >
@@ -2462,7 +2602,12 @@ export default function AnalysisTab({
                         <div key={x.holding.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
                           <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{x.holding.name}</p>
                           <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</p>
-                          <p className="mt-1 text-sm" style={{ color: 'var(--text-primary)' }}>LTCG {inr(Math.max(0, x.g.ltcg))} · STCG {inr(Math.max(0, x.g.stcg))}</p>
+                          <p className="mt-1 text-sm" style={{ color: 'var(--text-primary)' }}>
+                            LTCG {x.g.ltcg < 0 ? `−${inr(Math.abs(x.g.ltcg))}` : inr(x.g.ltcg)} · STCG{' '}
+                            <span style={{ color: x.g.stcg < 0 ? 'var(--red)' : 'var(--text-primary)' }}>
+                              {x.g.stcg < 0 ? `−${inr(Math.abs(x.g.stcg))}` : inr(x.g.stcg)}
+                            </span>
+                          </p>
                         </div>
                       ))}
                     </div>
@@ -2481,8 +2626,12 @@ export default function AnalysisTab({
                             <tr key={x.holding.id} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
                               <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{x.holding.name}</td>
                               <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</td>
-                              <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{inr(Math.max(0, x.g.ltcg))}</td>
-                              <td className="py-2" style={{ color: 'var(--text-primary)' }}>{inr(Math.max(0, x.g.stcg))}</td>
+                              <td className="py-2 pr-3" style={{ color: x.g.ltcg < 0 ? 'var(--red)' : 'var(--text-primary)' }}>
+                                {x.g.ltcg < 0 ? `−${inr(Math.abs(x.g.ltcg))}` : inr(x.g.ltcg)}
+                              </td>
+                              <td className="py-2" style={{ color: x.g.stcg < 0 ? 'var(--red)' : 'var(--text-primary)' }}>
+                                {x.g.stcg < 0 ? `−${inr(Math.abs(x.g.stcg))}` : inr(x.g.stcg)}
+                              </td>
                             </tr>
                           ))}
                         </tbody>

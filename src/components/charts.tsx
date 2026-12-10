@@ -623,3 +623,214 @@ export function GroupedBars({
     </div>
   )
 }
+
+export interface ProtoLineSeries {
+  name: string
+  legend?: string
+  color: string
+  data: number[]
+  width?: number
+  dash?: boolean
+}
+
+export function PrototypeLineChart({
+  series,
+  rightLabel,
+  yMin: optYMin,
+  yMax: optYMax,
+  yFormat = 'inr',
+  xLabels = [],
+  tipLabels,
+  targetValue,
+  targetText,
+  endText,
+  ariaLabel = 'Line chart',
+}: {
+  series: ProtoLineSeries[]
+  rightLabel?: string
+  yMin?: number
+  yMax?: number
+  yFormat?: 'inr' | 'pct'
+  xLabels?: string[]
+  tipLabels?: string[]
+  targetValue?: number
+  targetText?: string
+  endText?: string
+  ariaLabel?: string
+}) {
+  const [activeIdx, setActiveIdx] = useState<number | null>(null)
+  const w = 340
+  const h = 196
+  const padL = 58
+  const padR = 14
+  const padT = 20
+  const padB = 30
+  const all = series.flatMap((s) => s.data)
+  if (all.length === 0) return null
+  const rawMin = Math.min(...all)
+  const rawMax = Math.max(...all)
+  const rawSpan = rawMax - rawMin || 1
+  const yMin = optYMin !== undefined ? optYMin : rawMin - rawSpan * 0.15
+  let yMax = optYMax !== undefined ? optYMax : rawMax + rawSpan * 0.15
+  if (yMax <= yMin) yMax = yMin + 1
+  const n = Math.max(1, ...series.map((s) => s.data.length))
+  const X = (i: number) => padL + (n === 1 ? 0 : (i * (w - padL - padR)) / (n - 1))
+  const Y = (v: number) => padT + (1 - (v - yMin) / (yMax - yMin)) * (h - padT - padB)
+  const fmtAxis = (v: number) => {
+    if (yFormat === 'pct') return `${Math.round(v)}%`
+    if (Math.abs(v) >= 1e7) return `₹${(v / 1e7).toFixed(2)} Cr`
+    if (Math.abs(v) >= 1e5) return `₹${(v / 1e5).toFixed(2)} L`
+    if (Math.abs(v) >= 1000) return `₹${(v / 1000).toFixed(1)}k`
+    return `₹${Math.round(v).toLocaleString('en-IN')}`
+  }
+  const fmtTip = (v: number) =>
+    yFormat === 'pct' ? `${Math.round(v)}%` : `₹${Math.round(v).toLocaleString('en-IN')}`
+  const tips = tipLabels ?? xLabels
+  const segW = (w - padL - padR) / Math.max(1, n - 1)
+  const activeXPct = activeIdx !== null ? Math.max(36, Math.min(64, (X(activeIdx) / w) * 100)) : 50
+  const activeYPct =
+    activeIdx !== null && series[0]
+      ? (Y(series[0].data[Math.min(activeIdx, series[0].data.length - 1)]) / h) * 100
+      : 50
+
+  return (
+    <>
+      <div
+        className="gt-chart-wrap"
+        onMouseLeave={() => setActiveIdx(null)}
+      >
+        <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={ariaLabel}>
+          {[yMin, (yMin + yMax) / 2, yMax].map((v, idx) => {
+            const yy = Y(v)
+            return (
+              <g key={idx}>
+                <line x1={padL} y1={yy} x2={w - padR} y2={yy} stroke="var(--border)" strokeWidth="1" />
+                <text
+                  x={padL - 7}
+                  y={yy + 3.5}
+                  textAnchor="end"
+                  fill="var(--muted)"
+                  fontSize="10.5"
+                  fontWeight="600"
+                >
+                  {fmtAxis(v)}
+                </text>
+              </g>
+            )
+          })}
+          <line x1={padL} y1={padT} x2={padL} y2={h - padB} stroke="var(--border)" strokeWidth="1.2" />
+          <line x1={padL} y1={h - padB} x2={w - padR} y2={h - padB} stroke="var(--border)" strokeWidth="1.2" />
+          {targetText && targetValue !== undefined && (
+            <text
+              x={w - padR}
+              y={Y(targetValue) - 7}
+              textAnchor="end"
+              fill="var(--blue)"
+              fontSize="11"
+              fontWeight="800"
+            >
+              {targetText}
+            </text>
+          )}
+          {series.map((sr, sIdx) => {
+            const pts = sr.data.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(' ')
+            return (
+              <g key={sIdx}>
+                <polyline
+                  points={pts}
+                  fill="none"
+                  stroke={sr.color}
+                  strokeWidth={sr.width ?? 2.8}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={sr.dash ? '6 5' : undefined}
+                />
+                {sr.data.map((v, i) => (
+                  <circle
+                    key={i}
+                    cx={X(i)}
+                    cy={Y(v)}
+                    r={activeIdx === i ? 4.6 : 3.4}
+                    fill={sr.color}
+                    stroke="var(--surface)"
+                    strokeWidth="1.4"
+                  />
+                ))}
+              </g>
+            )
+          })}
+          {endText && series[0] && (
+            <text
+              x={w - padR}
+              y={Y(series[0].data[series[0].data.length - 1]) - 9}
+              textAnchor="end"
+              fill="var(--primary)"
+              fontSize="11.5"
+              fontWeight="800"
+            >
+              {endText}
+            </text>
+          )}
+          {Array.from({ length: n }).map((_, i) =>
+            xLabels[i] ? (
+              <text
+                key={i}
+                x={X(i)}
+                y={h - 9}
+                textAnchor={i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'}
+                fill="var(--muted)"
+                fontSize="10.5"
+                fontWeight="600"
+              >
+                {xLabels[i]}
+              </text>
+            ) : null,
+          )}
+          {Array.from({ length: n }).map((_, j) => {
+            const rx = Math.max(padL, X(j) - segW / 2)
+            const rw = Math.min(w - padR, X(j) + segW / 2) - rx
+            const tipLabel = tips[j] ?? `Point ${j + 1}`
+            return (
+              <rect
+                key={j}
+                className="gt-chart-hit"
+                x={rx}
+                y={padT}
+                width={rw}
+                height={h - padT - padB}
+                tabIndex={0}
+                role="button"
+                aria-label={`${tipLabel}: ${series.map((sr) => `${sr.name} ${fmtTip(sr.data[Math.min(j, sr.data.length - 1)])}`).join(', ')}`}
+                onMouseEnter={() => setActiveIdx(j)}
+                onClick={() => setActiveIdx((cur) => (cur === j ? null : j))}
+                onFocus={() => setActiveIdx(j)}
+                onBlur={() => setActiveIdx(null)}
+              />
+            )
+          })}
+        </svg>
+        {activeIdx !== null && (
+          <div
+            className={`gt-chart-tip show${activeYPct < 30 ? ' below' : ''}`}
+            style={{ left: `${activeXPct}%`, top: `${activeYPct}%` }}
+            role="status"
+          >
+            {[
+              tips[activeIdx] ?? `Point ${activeIdx + 1}`,
+              ...series.map((sr) => `${sr.name}: ${fmtTip(sr.data[Math.min(activeIdx, sr.data.length - 1)])}`),
+            ].join('\n')}
+          </div>
+        )}
+      </div>
+      <div className="gt-legend">
+        {series.map((sr, idx) => (
+          <span key={idx}>
+            <i style={{ background: sr.color }} />
+            {sr.legend ?? sr.name}
+          </span>
+        ))}
+        {rightLabel && <span style={{ marginLeft: 'auto' }}>{rightLabel}</span>}
+      </div>
+    </>
+  )
+}

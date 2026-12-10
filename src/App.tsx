@@ -33,6 +33,7 @@ import {
 } from './lib/api'
 import AuthModal from './components/AuthModal'
 import HelpModal from './components/HelpModal'
+import ProfileSheet from './components/ProfileSheet'
 import DayChangeSheet from './components/DayChangeSheet'
 import NotificationsSheet, { buildNotifications } from './components/NotificationsSheet'
 import GoalSelector from './components/GoalSelector'
@@ -136,6 +137,7 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  const [profileOpen, setProfileOpen] = useState(false)
   const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [photoError, setPhotoError] = useState(false)
   const userMenuRef = useRef<HTMLDivElement>(null)
@@ -903,6 +905,31 @@ export default function App() {
           </div>
           <button
             type="button"
+            className="gt-refresh-btn"
+            disabled={refreshing}
+            onClick={() => {
+              haptics.tap()
+              handleRefreshNav()
+            }}
+            aria-label="Refresh NAV"
+            title="Refresh NAV"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className={refreshing ? 'spin' : ''}
+              aria-hidden
+            >
+              <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
+            </svg>
+            {refreshing ? 'Refreshing…' : 'Refresh NAV'}
+          </button>
+          <button
+            type="button"
             className="gt-icon-btn gt-help-btn"
             onClick={() => {
               haptics.tap()
@@ -960,7 +987,7 @@ export default function App() {
                 className="gt-avatar"
                 onClick={() => {
                   haptics.tap()
-                  setUserMenuOpen((v) => !v)
+                  setProfileOpen(true)
                 }}
                 title={user.email ?? 'Profile and settings'}
                 aria-label="Profile and settings"
@@ -1089,10 +1116,10 @@ export default function App() {
                 className="gt-avatar"
                 onClick={() => {
                   haptics.tap()
-                  setAuthModalOpen(true)
+                  setProfileOpen(true)
                 }}
-                aria-label="Sign in"
-                title="Sign in"
+                aria-label="Profile and settings"
+                title="Profile and settings"
               >
                 T
               </button>
@@ -1299,6 +1326,8 @@ export default function App() {
             syncStatus={syncStatus}
             theme={theme}
             onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+            onOpenAuth={() => setAuthModalOpen(true)}
+            onSignOut={() => void logout()}
             onImport={(s) => {
               const migratedBuckets = Array.isArray(s.buckets) ? migrateBucketShapes(s.buckets) : []
               const hydratedBuckets =
@@ -1395,6 +1424,7 @@ export default function App() {
             folioCount={new Set(visibleHoldings.map((h) => h.folio).filter(Boolean)).size}
             xirrPct={liveXirr != null ? liveXirr * 100 : state.snapshotXirr > 0 ? state.snapshotXirr : null}
             onNavigate={(t) => goTab(t)}
+            onOpenProfile={() => setProfileOpen(true)}
             onOpenAuth={() => setAuthModalOpen(true)}
             onSignOut={() => void logout()}
           />
@@ -1551,6 +1581,19 @@ export default function App() {
       <HelpModal
         open={helpOpen}
         onClose={() => setHelpOpen(false)}
+      />
+      <ProfileSheet
+        open={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        user={user}
+        goalsCount={state.goals.length}
+        holdingsCount={visibleHoldings.length}
+        folioCount={new Set(visibleHoldings.map((h) => h.folio).filter(Boolean)).size}
+        totalValue={visibleHoldings.reduce((s, h) => s + (h.valuePending ? 0 : h.currentValue), 0)}
+        monthlyCommitment={extractSipsFromHoldings(visibleHoldings).reduce((s, x) => s + x.amount, 0)}
+        onOpenBackup={() => goTab('backup')}
+        onOpenAuth={() => setAuthModalOpen(true)}
+        onSignOut={() => void logout()}
       />
     </div>
   )

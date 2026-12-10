@@ -20,6 +20,7 @@ interface MoreTabProps {
   folioCount: number
   xirrPct: number | null
   onNavigate: (tab: MoreTarget) => void
+  onOpenProfile: () => void
   onOpenAuth: () => void
   onSignOut: () => void
 }
@@ -74,6 +75,7 @@ export default function MoreTab({
   folioCount,
   xirrPct,
   onNavigate,
+  onOpenProfile,
   onOpenAuth,
   onSignOut,
 }: MoreTabProps) {
@@ -118,9 +120,9 @@ export default function MoreTab({
           <button
             type="button"
             className="gt-btn small ghost"
-            onClick={user ? onOpenAuth : onOpenAuth}
+            onClick={onOpenProfile}
           >
-            {user ? 'Account' : 'Sign in'}
+            Profile
           </button>
         </div>
       </div>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { PrototypeLineChart } from './charts'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats } from '../lib/goals'
 import GoalCharts from './GoalCharts'
@@ -503,20 +504,6 @@ export default function GoalsTab({
     const r = 50
     const circ = 2 * Math.PI * r
     const dashOff = circ * (1 - ringPct / 100)
-    const projPts = [
-      s.current,
-      s.current + (range.expected - s.current) * 0.3,
-      s.current + (range.expected - s.current) * 0.62,
-      range.expected,
-    ]
-    const allChartVals = [...projPts, g.targetAmount]
-    const cMin = Math.min(...allChartVals)
-    const cMax = Math.max(...allChartVals)
-    const cSpan = cMax - cMin || 1
-    const toChartPts = (arr: number[]) =>
-      arr
-        .map((v, i) => `${(8 + (i * 324) / (arr.length - 1)).toFixed(1)},${(136 - ((v - cMin) / cSpan) * 116).toFixed(1)}`)
-        .join(' ')
 
     const mcProb = mc.probabilityPct
     const mcTone = mcProb === 0 ? 'red' : mcProb < 5 ? 'amber' : mcProb >= 99.5 ? 'green' : 'gold'
@@ -617,24 +604,88 @@ export default function GoalsTab({
           </button>
         </div>
 
+        {/* Per-goal SIP needed at 10% p.a. */}
+        <div className="gt-rows" style={{ marginTop: 10 }}>
+          {sip > 0 && (
+            <div className="gt-row">
+              <span className="main">
+                <b>Planned SIP</b>
+                <span>Monthly contribution</span>
+              </span>
+              <span className="amt"><b>{inr(sip)}/mo planned</b></span>
+            </div>
+          )}
+          <div className="gt-row">
+            <span className="main">
+              <b>SIP needed</b>
+              <span>Monthly SIP required to hit the target at 10% p.a.</span>
+            </span>
+            <span className="amt"><b>{inr(s.sipAt10)}/mo</b></span>
+          </div>
+        </div>
+        <p className="gt-sub" style={{ margin: '8px 0 0' }}>
+          SIP needed assumes a 10% p.a. return and equal monthly SIPs — illustrative only, not a guarantee.
+        </p>
+
         {/* Where it lands */}
         <div>
           <div className="gt-sec-head">
             <h3>Where it lands</h3>
           </div>
           <div className="gt-chart">
-            <svg viewBox="0 0 340 150" role="img" aria-label={`Where ${g.name} lands`}>
-              <polyline points={toChartPts(projPts)} fill="none" stroke="var(--primary)" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
-              <polyline points={toChartPts([g.targetAmount, g.targetAmount, g.targetAmount, g.targetAmount])} fill="none" stroke="var(--blue)" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <div className="gt-legend">
-              <span><i style={{ background: 'var(--primary)' }} />Projected</span>
-              <span><i style={{ background: 'var(--blue)' }} />Target</span>
-              <span style={{ marginLeft: 'auto' }}>{fmtDate(g.targetDate)}</span>
-            </div>
-            <p className="gt-sub" style={{ marginTop: 12 }}>
-              At the current SIP this goal lands near <b style={{ color: 'var(--text)' }}>{inrShort(range.expected)}</b> against a {inrShort(g.targetAmount)} target.
-            </p>
+            {(() => {
+              const steps = [0, 0.18, 0.36, 0.54, 0.72, 0.88, 1]
+              const projData = steps.map((f) =>
+                Math.round(s.current + (range.expected - s.current) * Math.pow(f, sip > 0 ? 1.15 : 1.35)),
+              )
+              const targetData = steps.map(() => g.targetAmount)
+              const endLabel = fmtDate(g.targetDate)
+              const midLabel =
+                s.monthsLeft >= 24
+                  ? `${Math.round(s.monthsLeft / 24)} yr${Math.round(s.monthsLeft / 24) === 1 ? '' : 's'}`
+                  : `${Math.max(1, Math.round(s.monthsLeft / 2))} mo`
+              const xLabels = ['Now', '', '', midLabel, '', '', endLabel]
+              const tipLabels = steps.map((f, idx) =>
+                idx === 0
+                  ? 'Now'
+                  : idx === steps.length - 1
+                    ? endLabel
+                    : `Month ${Math.max(1, Math.round(s.monthsLeft * f))}`,
+              )
+              return (
+                <>
+                  <PrototypeLineChart
+                    series={[
+                      {
+                        name: 'Projected value at 11% (no extra SIP)',
+                        legend: 'Projected at 11%',
+                        color: 'var(--primary)',
+                        width: 3.2,
+                        data: projData,
+                      },
+                      {
+                        name: 'Target',
+                        legend: `Target ${inrShort(g.targetAmount)}`,
+                        color: 'var(--blue)',
+                        dash: true,
+                        data: targetData,
+                      },
+                    ]}
+                    yMin={0}
+                    yMax={Math.max(g.targetAmount, range.expected) * 1.08}
+                    xLabels={xLabels}
+                    tipLabels={tipLabels}
+                    targetValue={g.targetAmount}
+                    targetText={`Target ${inrShort(g.targetAmount)}`}
+                    endText={inrShort(range.expected)}
+                    ariaLabel={`Where ${g.name} lands: projected ${inrShort(range.expected)} against a ${inrShort(g.targetAmount)} target`}
+                  />
+                  <p className="gt-sub" style={{ marginTop: 12 }}>
+                    At 11% with no extra SIP you land near <b style={{ color: 'var(--text)' }}>{inrShort(range.expected)}</b> against a {inrShort(g.targetAmount)} target.
+                  </p>
+                </>
+              )
+            })()}
           </div>
         </div>
 

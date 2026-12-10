@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { buildYearReview } from '../lib/yearReview'
+import { haptics } from '../lib/haptics'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 
 interface YearReviewProps {
@@ -8,6 +9,30 @@ interface YearReviewProps {
   allocations: Allocations
   buckets: Bucket[]
   onDone?: () => void
+}
+
+function SlideIcon({ name }: { name: string }) {
+  const path =
+    name === 'layers'
+      ? 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5'
+      : name === 'chart'
+        ? 'M4 20V10m6 10V4m6 16v-7m4 7H2'
+        : name === 'trophy'
+          ? 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z'
+          : 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z'
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d={path} />
+    </svg>
+  )
 }
 
 export default function YearReview({
@@ -62,52 +87,50 @@ export default function YearReview({
   }
 
   return (
-    <div className="py-4 text-center">
-      <div
-        className="mx-auto mb-5 grid h-20 w-20 place-items-center rounded-full text-2xl font-extrabold"
-        style={{ background: 'var(--primary-soft)', color: 'var(--primary)' }}
-        aria-hidden
-      >
-        {s.icon === 'layers' ? '₹' : s.icon === 'chart' ? '%' : s.icon === 'trophy' ? '★' : '◎'}
+    <div>
+      <div className="gt-big-slide">
+        <div className="orb">
+          <SlideIcon name={s.icon} />
+        </div>
+        <div className="gt-hero-label">{s.label}</div>
+        <div className="big">{s.big}</div>
+        <p className="gt-sub" style={{ maxWidth: 300, margin: '0 auto' }}>
+          {s.body}
+        </p>
+        <div className="gt-dots">
+          {review.slides.map((sl, i) => (
+            <button
+              key={sl.id}
+              type="button"
+              aria-label={`Slide ${i + 1}`}
+              className={i === slideIdx ? 'on' : ''}
+              onClick={() => {
+                haptics.tap()
+                setSlideIdx(i)
+              }}
+            />
+          ))}
+        </div>
       </div>
 
-      <div className="gt-hero-label">{s.label}</div>
-      <div className="my-2 text-4xl font-extrabold tracking-tight" style={{ color: 'var(--text)' }}>
-        {s.big}
-      </div>
-      <p className="gt-sub mx-auto max-w-xs">{s.body}</p>
-
-      <div className="my-6 flex justify-center gap-2">
-        {review.slides.map((sl, i) => (
-          <button
-            key={sl.id}
-            type="button"
-            aria-label={`Slide ${i + 1}`}
-            onClick={() => setSlideIdx(i)}
-            className="h-2 rounded-full transition-all"
-            style={{
-              width: i === slideIdx ? 22 : 8,
-              background: i === slideIdx ? 'var(--primary)' : 'var(--border)',
-            }}
-          />
-        ))}
-      </div>
-
-      <div className="flex gap-3">
+      <div className="gt-btn-row">
         <button
           type="button"
           className="gt-btn ghost"
-          style={{ marginTop: 0, opacity: slideIdx === 0 ? 0.4 : 1 }}
+          style={{ opacity: slideIdx === 0 ? 0.4 : 1 }}
           disabled={slideIdx === 0}
-          onClick={() => setSlideIdx((i) => Math.max(0, i - 1))}
+          onClick={() => {
+            haptics.tap()
+            setSlideIdx((i) => Math.max(0, i - 1))
+          }}
         >
           Back
         </button>
         <button
           type="button"
           className="gt-btn"
-          style={{ marginTop: 0 }}
           onClick={() => {
+            haptics.tap()
             if (isLast) {
               markViewed()
             } else {
@@ -122,7 +145,7 @@ export default function YearReview({
       {isLast && (
         <button
           type="button"
-          className="gt-btn ghost mt-3"
+          className="gt-btn ghost"
           onClick={() => void handleShare()}
         >
           {copied ? 'Summary copied ✓' : 'Share summary'}

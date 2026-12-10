@@ -23,16 +23,24 @@ export default function DayChangeSheet({
   onSelectHolding?: (holdingId: string) => void
 }) {
   const [dayFilter, setDayFilter] = useState<'All' | 'Gainers' | 'Losers'>('All')
+  const [dayQuery, setDayQuery] = useState('')
+  const [daySort, setDaySort] = useState<'amount' | 'pct' | 'name'>('amount')
 
   const filteredFunds = useMemo(() => {
     if (!dayChange) return []
+    const q = dayQuery.trim().toLowerCase()
     const list = dayChange.funds.filter((f) => {
-      if (dayFilter === 'Gainers') return f.change > 0
-      if (dayFilter === 'Losers') return f.change < 0
+      if (dayFilter === 'Gainers' && f.change <= 0) return false
+      if (dayFilter === 'Losers' && f.change >= 0) return false
+      if (q && !f.holding.name.toLowerCase().includes(q)) return false
       return true
     })
-    return [...list].sort((a, b) => Math.abs(b.change) - Math.abs(a.change))
-  }, [dayChange, dayFilter])
+    return [...list].sort((a, b) => {
+      if (daySort === 'pct') return b.changePct - a.changePct
+      if (daySort === 'name') return a.holding.name.localeCompare(b.holding.name)
+      return b.change - a.change
+    })
+  }, [dayChange, dayFilter, dayQuery, daySort])
 
   useEffect(() => {
     if (!open) return
@@ -102,20 +110,44 @@ export default function DayChangeSheet({
           )}
         </div>
 
-        <div className="gt-chips">
-          {(['All', 'Gainers', 'Losers'] as const).map((f) => (
-            <button
-              key={f}
-              type="button"
-              className={dayFilter === f ? 'on' : ''}
-              onClick={() => {
-                haptics.tap()
-                setDayFilter(f)
-              }}
-            >
-              {f}
-            </button>
-          ))}
+        <div className="gt-search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+            <path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm10 3-4.3-4.3" />
+          </svg>
+          <input
+            value={dayQuery}
+            onChange={(e) => setDayQuery(e.target.value)}
+            placeholder="Search funds"
+            aria-label="Search funds"
+          />
+        </div>
+
+        <div className="gt-day-controls">
+          <div className="gt-chips">
+            {(['All', 'Gainers', 'Losers'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                className={dayFilter === f ? 'on' : ''}
+                onClick={() => {
+                  haptics.tap()
+                  setDayFilter(f)
+                }}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+          <select
+            className="gt-day-sort"
+            value={daySort}
+            onChange={(e) => setDaySort(e.target.value as 'amount' | 'pct' | 'name')}
+            aria-label="Sort funds"
+          >
+            <option value="amount">By amount</option>
+            <option value="pct">By %</option>
+            <option value="name">By name</option>
+          </select>
         </div>
 
         {!dayChange?.complete && (

@@ -5,6 +5,10 @@ import type { Holding, SipEntry } from './types'
  * Extract active SIPs from CAS transactions:
  * Looks for systematic/SIP descriptions or repeated equal-amount purchases in the last 90 days.
  */
+export function cleanSipFundName(name: string): string {
+  return name.replace(/(\d)(Index\b)/g, '$1 $2')
+}
+
 export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date()): SipEntry[] {
   const cutoff = new Date(asOfDate)
   cutoff.setDate(cutoff.getDate() - 120)
@@ -24,7 +28,7 @@ export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date
       out.push({
         id: uid('sip'),
         holdingId: h.id,
-        name: h.name,
+        name: cleanSipFundName(h.name),
         amount: Math.round(candidate.amount),
         dayOfMonth: Math.min(28, Math.max(1, day)),
         active: true,
@@ -64,7 +68,7 @@ export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date
         out.push({
           id: uid('sip'),
           holdingId: h.id,
-          name: h.name,
+          name: cleanSipFundName(h.name),
           amount: amt,
           dayOfMonth: Math.min(28, Math.max(1, day)),
           active: true,
