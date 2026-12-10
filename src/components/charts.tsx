@@ -548,7 +548,9 @@ export function GroupedBars({
               <g
                 key={g.label}
                 onClick={() => setSel(sel === gi ? null : gi)}
-                onMouseEnter={() => setSel(gi)}
+                onPointerEnter={(e) => {
+                  if (e.pointerType !== 'touch') setSel(gi)
+                }}
                 style={{ cursor: 'pointer' }}
               >
                 {/* Invisible full-height hit target so hovering anywhere in the month column works */}
@@ -801,10 +803,16 @@ export function PrototypeLineChart({
                 tabIndex={0}
                 role="button"
                 aria-label={`${tipLabel}: ${series.map((sr) => `${sr.name} ${fmtTip(sr.data[Math.min(j, sr.data.length - 1)])}`).join(', ')}`}
-                onMouseEnter={() => setActiveIdx(j)}
+                onPointerEnter={(e) => {
+                  if (e.pointerType !== 'touch') setActiveIdx(j)
+                }}
                 onClick={() => setActiveIdx((cur) => (cur === j ? null : j))}
-                onFocus={() => setActiveIdx(j)}
-                onBlur={() => setActiveIdx(null)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setActiveIdx((cur) => (cur === j ? null : j))
+                  }
+                }}
               />
             )
           })}

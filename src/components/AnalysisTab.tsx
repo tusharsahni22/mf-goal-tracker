@@ -40,12 +40,12 @@ const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmar
 
 function Section({ title, sub, info, children }: { title: React.ReactNode; sub?: string; info?: React.ReactNode; children: React.ReactNode }) {
   return (
-    <div className="rounded-2xl border p-4 shadow-sm" style={{ background: 'var(--bg-surface)', borderColor: 'var(--card-border)' }}>
-      <h2 className="text-base font-semibold" style={{ color: 'var(--text-primary)' }}>
+    <div className="pt-3">
+      <div className="gt-sub-head" style={{ marginTop: 0 }}>
         {title} {info}
-      </h2>
-      {sub && <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{sub}</p>}
-      <div className="mt-4">{children}</div>
+      </div>
+      {sub && <p className="gt-sub" style={{ marginTop: 2 }}>{sub}</p>}
+      <div className="mt-2">{children}</div>
     </div>
   )
 }
@@ -1181,14 +1181,14 @@ export default function AnalysisTab({
         <span className="gt-sub">Buckets · Rebalance · Risk · Tax lots</span>
       </div>
 
-      <div className="space-y-4">
-        <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
+      <div className="gt-rows">
+        <div className="py-1">
           <Collapsible
             open={openGroup === 'buckets'}
             onToggle={() => toggleGroup('buckets')}
             ariaLabel="Buckets: custom buckets and auto views"
-            headerClassName="px-5 py-4 rounded-3xl hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
-            bodyClassName="px-5 pb-5"
+            headerClassName="px-1 py-3"
+            bodyClassName="pb-4 pt-1"
             summary={
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <b className="text-base" style={{ color: 'var(--text-primary)' }}>Buckets</b>
@@ -1310,76 +1310,45 @@ export default function AnalysisTab({
 
 
 
-                <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Auto views — never summed</p>
-
-                <div className="mt-2 grid gap-3 sm:grid-cols-3">
-
+                <div className="gt-sub-head">Auto views — never summed</div>
+                <div className="gt-rows">
                   {autoBuckets.map((b) => {
-
                     const v = bucketValue(b, holdings)
-
                     return (
-
-                      <div key={b.id} className="rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-
-                        <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-
-                          {b.name}{' '}
-
-                          <span className="rounded-full px-2 py-0.5 text-[11px] font-medium" style={{ background: 'var(--bg-base)', color: 'var(--text-secondary)' }}>view</span>{' '}
-
-                          <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>· {v.count} holdings</span>
-
-                        </p>
-
-                        <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(v.current)}</p>
-
-                        <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
-
-                        <p className="mt-1 text-xs font-medium" style={{ color: v.day >= 0 ? 'var(--success)' : 'var(--error)' }}>
-
-                          1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
-
-                        </p>
-
+                      <div key={b.id} className="gt-row">
+                        <span className="main">
+                          <b>
+                            {b.name}{' '}
+                            <span className="gt-pill" style={{ marginLeft: 4 }}>view</span>
+                          </b>
+                          <span>
+                            {v.count} holdings · Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}
+                          </span>
+                        </span>
+                        <span className="amt">
+                          <b>{inr(v.current)}</b>
+                          <span style={{ color: v.day >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                            1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : '−'}${inr(Math.abs(v.day))}` : '— (needs NAV)'}
+                          </span>
+                        </span>
                       </div>
-
                     )
-
                   })}
-
                 </div>
 
-
-
-                <div className="mt-5 scroll-mt-24">
-
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-
-                    <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Your buckets</p>
-
+                <div className="mt-4 scroll-mt-24">
+                  <div className="gt-sec-head" style={{ marginTop: 0 }}>
+                    <h3 style={{ fontSize: 16 }}>Your buckets</h3>
                     <button
-
                       type="button"
-
                       onClick={() => {
-
                         haptics.tap()
-
                         setBucketDraft({ id: null, name: '', goalId: null, targetAmount: '', members: {} })
-
                       }}
-
-                      className="rounded-lg px-3 py-1.5 text-xs font-semibold"
-
-                      style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-
+                      className="gt-btn small"
                     >
-
                       + New bucket
-
                     </button>
-
                   </div>
 
                   {buckets.length === 0 ? (
@@ -1823,13 +1792,13 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
 
-        <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
+        <div className="py-1" style={{ borderTop: '1px solid var(--border)' }}>
           <Collapsible
             open={openGroup === 'actions'}
             onToggle={() => toggleGroup('actions')}
             ariaLabel="Actions: rebalance and redeem preview"
-            headerClassName="px-5 py-4 rounded-3xl hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
-            bodyClassName="px-5 pb-5"
+            headerClassName="px-1 py-3"
+            bodyClassName="pb-4 pt-1"
             summary={
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <b className="text-base" style={{ color: 'var(--text-primary)' }}>Actions</b>
@@ -2214,13 +2183,13 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
 
-        <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
+        <div className="py-1" style={{ borderTop: '1px solid var(--border)' }}>
           <Collapsible
             open={openGroup === 'performance'}
             onToggle={() => toggleGroup('performance')}
             ariaLabel="Performance: risk, Nifty comparison and monthly SIP versus growth"
-            headerClassName="px-5 py-4 rounded-3xl hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
-            bodyClassName="px-5 pb-5"
+            headerClassName="px-1 py-3"
+            bodyClassName="pb-4 pt-1"
             summary={
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <b className="text-base" style={{ color: 'var(--text-primary)' }}>Performance</b>
@@ -2516,13 +2485,13 @@ export default function AnalysisTab({
           </Collapsible>
         </div>
 
-        <div className="rounded-3xl border shadow-sm" style={groupCardStyle}>
+        <div className="py-1" style={{ borderTop: '1px solid var(--border)' }}>
           <Collapsible
             open={openGroup === 'tax'}
             onToggle={() => toggleGroup('tax')}
             ariaLabel="Tax: capital gains and FIFO lots"
-            headerClassName="px-5 py-4 rounded-3xl hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
-            bodyClassName="px-5 pb-5"
+            headerClassName="px-1 py-3"
+            bodyClassName="pb-4 pt-1"
             summary={
               <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 <b className="text-base" style={{ color: 'var(--text-primary)' }}>Tax</b>
@@ -2800,6 +2769,7 @@ export default function AnalysisTab({
         const selectedHoldings = holdings.filter((h) => (bucketDraft.members[h.id] ?? 0) > 0)
         const availableHoldings = holdings.filter(
           (h) =>
+            h.currentValue > 0 &&
             (bucketDraft.members[h.id] ?? 0) <= 0 &&
             freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined) > 0,
         )
@@ -3136,7 +3106,7 @@ export default function AnalysisTab({
                   }
                 }}
               >
-                {holdings.filter((h) => (h.transactions ?? []).length > 0).map((h) => (
+                {holdings.filter((h) => (h.currentValue > 0 || h.id === redeemHolding.id) && (h.transactions ?? []).length > 0).map((h) => (
                   <option key={h.id} value={h.id}>
                     {h.name}{h.folio ? ` · ${h.folio}` : ''}
                   </option>

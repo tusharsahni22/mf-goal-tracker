@@ -156,11 +156,21 @@
 
 html {
   -webkit-text-size-adjust: 100%;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
   overscroll-behavior-y: contain;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   /* Sticky-header clearance: anchored/scrolled-to content never slides under
      the sticky glass header (audit issue). */
   scroll-padding-top: 76px;
+}
+
+input,
+textarea,
+select {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 button,
@@ -1448,11 +1458,16 @@ nav.bottom-nav,
 }
 .gt-chart-wrap {
   position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 .gt-chart-hit {
   fill: transparent;
   cursor: pointer;
   outline: none;
+  -webkit-tap-highlight-color: transparent;
 }
 .gt-chart-hit:focus {
   fill: var(--primary-soft);
@@ -2252,6 +2267,9 @@ nav.bottom-nav,
   font-size: 12px;
   color: var(--muted);
   font-weight: 600;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .gt-legend i {
   width: 10px;

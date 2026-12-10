@@ -242,7 +242,6 @@ export default function GoalsTab({
   const [goalSearch, setGoalSearch] = useState('')
   const [goalStatus, setGoalStatus] = useState<'all' | 'due_soon' | 'long_term' | 'not_started'>('all')
   const [goalSort, setGoalSort] = useState<'date' | 'progress' | 'current' | 'target' | 'name'>('date')
-  const [groupOpen, setGroupOpen] = useState(false)
   const formRef = useRef<HTMLDivElement>(null)
   // When the form OPENS (add or edit), scroll it into view and focus the
   // name field. Only on the open transition — never while the user is typing
@@ -296,14 +295,6 @@ export default function GoalsTab({
     if (!sel) return filteredSortedStats
     return [sel, ...filteredSortedStats.filter((s) => s.goal.id !== selectedGoalId)]
   }, [filteredSortedStats, selectedGoalId])
-  // "Lists stop at 3": with the default view (no search, all statuses) the
-  // first 3 goals are rows and the rest sit in one grouped row. Any search or
-  // filter shows every match as its own row.
-  const isDefaultView = goalSearch.trim() === '' && goalStatus === 'all'
-  const showGrouped = isDefaultView && orderedStats.length > 3
-  const topStats = showGrouped ? orderedStats.slice(0, 3) : orderedStats
-  const groupedStats = showGrouped ? orderedStats.slice(3) : []
-  const groupedCurrent = groupedStats.reduce((s, x) => s + x.current, 0)
 
   const toggleGoal = (id: string) => {
     haptics.tap()
@@ -1206,43 +1197,7 @@ export default function GoalsTab({
         </div>
       ) : (
         <div className="gt-rows" style={{ marginTop: 14 }}>
-          {topStats.map((s) => renderGoalRow(s))}
-          {showGrouped && (
-            groupedStats.length === 1 ? (
-              renderGoalRow(groupedStats[0])
-            ) : (
-              <div className="border-t" style={{ borderColor: 'var(--border)' }}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap()
-                    setGroupOpen((v) => !v)
-                  }}
-                  aria-expanded={groupOpen}
-                  className="gt-row"
-                  style={{ borderTop: 0 }}
-                >
-                  <span className="ic gt-ic-grey" aria-hidden>
-                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Z" />
-                    </svg>
-                  </span>
-                  <span className="main">
-                    <b>{groupedStats.map((s) => s.goal.name).join(' · ')}</b>
-                    <span>{groupedStats.length} more goals · tap to expand</span>
-                  </span>
-                  <span className="amt">
-                    <b>{inr(groupedCurrent)}</b>
-                  </span>
-                </button>
-                {groupOpen && (
-                  <div className="pl-3" style={{ borderLeft: '2px solid var(--border)' }}>
-                    {groupedStats.map((s) => renderGoalRow(s))}
-                  </div>
-                )}
-              </div>
-            )
-          )}
+          {orderedStats.map((s) => renderGoalRow(s))}
         </div>
       )}
 

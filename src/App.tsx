@@ -134,6 +134,14 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
   const [undoable, setUndoable] = useState(false)
+  useEffect(() => {
+    if (!notice) return
+    const t = window.setTimeout(() => {
+      setNotice('')
+      setUndoable(false)
+    }, 5000)
+    return () => window.clearTimeout(t)
+  }, [notice])
   const [user, setUser] = useState<User | null>(null)
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
