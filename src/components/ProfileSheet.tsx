@@ -43,7 +43,7 @@ export default function ProfileSheet({
 
   if (!open) return null
 
-  const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Tushar'
+  const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Local Tracker'
 
   return createPortal(
     <div

@@ -238,25 +238,31 @@ export default function BackupTab({
       {/* Account */}
       <div className="gt-menu-group">Account</div>
       <div className="gt-rows">
-        <button
-          type="button"
-          className="gt-row"
-          onClick={() => {
-            haptics.tap()
-            onOpenAuth?.()
-          }}
-        >
-          <span className="ic gold"><RowIcon name="mail" /></span>
-          <span className="main">
-            <b>{user ? 'Signed in' : 'Sign in'}</b>
-            <span>
-              {user
-                ? `${user.email ?? 'Signed in'} · goals and settings sync to the cloud`
-                : 'Sign-in syncs your goals and settings to the cloud'}
+        {user ? (
+          <div className="gt-row">
+            <span className="ic gold"><RowIcon name="mail" /></span>
+            <span className="main">
+              <b>Signed in</b>
+              <span>{user.email ?? 'Signed in'} · goals and settings sync to the cloud</span>
             </span>
-          </span>
-          <Chevron />
-        </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="gt-row"
+            onClick={() => {
+              haptics.tap()
+              onOpenAuth?.()
+            }}
+          >
+            <span className="ic gold"><RowIcon name="mail" /></span>
+            <span className="main">
+              <b>Sign in</b>
+              <span>Sign-in syncs your goals and settings to the cloud</span>
+            </span>
+            <Chevron />
+          </button>
+        )}
         {user && onSignOut && (
           <button
             type="button"

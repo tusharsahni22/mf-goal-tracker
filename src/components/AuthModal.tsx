@@ -88,139 +88,109 @@ export default function AuthModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Sign in to Goal Tracker">
-      <button
-        type="button"
-        onClick={onClose}
-        className="absolute inset-0 bg-black/65 backdrop-blur-sm"
-        aria-label="Close sign-in dialog"
+    <div
+      className="fixed inset-0 z-50 flex items-end justify-center"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Sign in"
+    >
+      <div
+        className="fixed inset-0"
+        style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+        onClick={() => {
+          haptics.tap()
+          onClose()
+        }}
       />
       <div
-        className="relative z-10 w-full max-w-md rounded-2xl border p-6 shadow-2xl"
+        className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
         style={{
-          background: 'var(--bg-surface)',
-          borderColor: 'var(--border-strong)',
+          background: 'var(--surface)',
+          borderTop: '1px solid var(--border)',
+          borderRadius: '32px 32px 0 0',
+          maxHeight: '88vh',
+          paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
           color: 'var(--text)',
         }}
       >
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold">
-              {mode === 'signin' ? 'Sign in to sync your portfolio' : 'Create your Goal Tracker account'}
-            </h2>
-            <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-              Save CAS snapshots, preserve older assets, and store each goal individually in MongoDB.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="rounded-lg px-2 py-1 text-sm font-bold"
-            style={{ color: 'var(--muted)' }}
-            aria-label="Close"
-          >
-            ✕
-          </button>
-        </div>
+        <div
+          style={{
+            width: 44,
+            height: 5,
+            borderRadius: 999,
+            background: 'var(--border)',
+            margin: '2px auto 16px',
+          }}
+          aria-hidden
+        />
+        <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+          {mode === 'signin' ? 'Sign in' : 'Create account'}
+        </h3>
+        <p className="gt-sub mt-1">
+          Sign-in syncs your goals, splits and settings to the cloud, so they are there on your next phone too. Holdings still come from your CAS.
+        </p>
 
         {!isFirebaseConfigured ? (
-          <div
-            className="mt-4 rounded-xl border p-4 text-xs leading-relaxed"
-            style={{
-              borderColor: 'rgba(245,158,11,0.4)',
-              background: 'var(--amber-soft)',
-              color: 'var(--text)',
-            }}
-          >
-            <p className="font-semibold">Firebase environment variables not configured yet.</p>
-            <p className="mt-1" style={{ color: 'var(--text-2)' }}>
+          <div className="gt-banner amber">
+            <b>Firebase environment variables not configured yet</b>
+            <p>
               Add <code>VITE_FIREBASE_API_KEY</code>, <code>VITE_FIREBASE_AUTH_DOMAIN</code>, and{' '}
-              <code>VITE_FIREBASE_PROJECT_ID</code> (plus <code>MONGODB_URI</code> &amp;{' '}
-              <code>FIREBASE_PROJECT_ID</code> on Netlify) to enable cloud login and MongoDB sync.
+              <code>VITE_FIREBASE_PROJECT_ID</code> to enable cloud login and MongoDB sync.
             </p>
           </div>
         ) : (
-          <>
+          <form onSubmit={handleEmailSubmit}>
+            <div className="gt-field">
+              <label htmlFor="signinEmail">Email</label>
+              <input
+                id="signinEmail"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                autoComplete="email"
+              />
+            </div>
+            <div className="gt-field">
+              <label htmlFor="signinPassword">Password</label>
+              <input
+                id="signinPassword"
+                type="password"
+                required
+                minLength={6}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                autoComplete={mode === 'signin' ? 'current-password' : 'new-password'}
+              />
+            </div>
+
+            {error && (
+              <div className="gt-banner red" style={{ marginTop: 14 }}>
+                <p style={{ margin: 0 }}>{error}</p>
+              </div>
+            )}
+            {info && (
+              <div className="gt-banner green" style={{ marginTop: 14 }}>
+                <p style={{ margin: 0 }}>{info}</p>
+              </div>
+            )}
+
+            <button type="submit" disabled={busy} className="gt-btn">
+              {busy ? 'Please wait…' : mode === 'signin' ? 'Continue with email' : 'Create account'}
+            </button>
+
             <button
               type="button"
               disabled={busy}
               onClick={handleGoogle}
-              className="mt-5 flex w-full items-center justify-center gap-2.5 rounded-xl border px-4 py-2.5 text-sm font-semibold transition hover:opacity-90 disabled:opacity-50"
-              style={{
-                borderColor: 'var(--border-strong)',
-                background: 'var(--card-bg)',
-                color: 'var(--text)',
-              }}
+              className="gt-btn ghost gt-google-btn"
+              style={{ marginTop: 12 }}
             >
-              <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  fill="#EA4335"
-                  d="M12 10.2v3.9h5.4c-.2 1.2-1.4 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
-                />
-              </svg>
+              <span className="g" aria-hidden="true">G</span>
               Continue with Google
             </button>
-
-            <div className="my-4 flex items-center gap-3 text-xs" style={{ color: 'var(--muted)' }}>
-              <div className="h-px flex-1" style={{ background: 'var(--border)' }} />
-              <span>or with email</span>
-              <div className="h-px flex-1" style={{ background: 'var(--border)' }} />
-            </div>
-
-            <form onSubmit={handleEmailSubmit} className="space-y-3">
-              <label className="block text-xs font-medium" style={{ color: 'var(--text-2)' }}>
-                Email
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none"
-                  style={{
-                    borderColor: 'var(--border-strong)',
-                    background: 'var(--input-bg)',
-                    color: 'var(--text)',
-                  }}
-                />
-              </label>
-              <label className="block text-xs font-medium" style={{ color: 'var(--text-2)' }}>
-                Password
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="mt-1 w-full rounded-xl border px-3 py-2 text-sm outline-none"
-                  style={{
-                    borderColor: 'var(--border-strong)',
-                    background: 'var(--input-bg)',
-                    color: 'var(--text)',
-                  }}
-                />
-              </label>
-
-              {error && (
-                <p className="rounded-lg px-3 py-2 text-xs font-medium" style={{ background: 'var(--rose-soft)', color: 'var(--rose)' }}>
-                  {error}
-                </p>
-              )}
-              {info && (
-                <p className="rounded-lg px-3 py-2 text-xs font-medium" style={{ background: 'var(--green-soft)', color: 'var(--green)' }}>
-                  {info}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={busy}
-                className="btn-primary w-full justify-center disabled:opacity-50"
-              >
-                {busy ? 'Please wait…' : mode === 'signin' ? 'Sign in' : 'Create account'}
-              </button>
-            </form>
 
             <div className="mt-4 flex items-center justify-between text-xs" style={{ color: 'var(--muted)' }}>
               <button
@@ -240,8 +210,20 @@ export default function AuthModal({
                 </button>
               )}
             </div>
-          </>
+          </form>
         )}
+
+        <button
+          type="button"
+          className="gt-btn ghost"
+          style={{ marginTop: 12 }}
+          onClick={() => {
+            haptics.tap()
+            onClose()
+          }}
+        >
+          Cancel
+        </button>
       </div>
     </div>
   )

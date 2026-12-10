@@ -40,6 +40,7 @@ export const handler: Handler = async (event) => {
         goalEvents: portfolio?.goalEvents ?? [],
         checkIns: portfolio?.checkIns ?? [],
         preCombine: portfolio?.preCombine ?? null,
+        nominees: portfolio?.nominees ?? {},
       }
 
       return json(200, { exists: true, state })
@@ -70,6 +71,7 @@ export const handler: Handler = async (event) => {
             goalEvents: Array.isArray(s.goalEvents) ? s.goalEvents : [],
             checkIns: Array.isArray(s.checkIns) ? s.checkIns : [],
             preCombine: s.preCombine ?? null,
+            nominees: s.nominees && typeof s.nominees === 'object' ? s.nominees : {},
             updatedAt: now,
           },
         },

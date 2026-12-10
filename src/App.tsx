@@ -22,7 +22,7 @@ import { allocationMoveEvents } from './lib/activity'
 import { computeHeaderDayChange } from './lib/dayChange'
 import { mergeCasHoldings } from './lib/cas'
 import { haptics } from './lib/haptics'
-import { saveNominee } from './lib/nominees'
+import { getNominees, saveNominee } from './lib/nominees'
 import { logout, subscribeAuth } from './lib/firebase'
 import {
   deleteAllCasHistory,
@@ -324,12 +324,21 @@ export default function App() {
               hydratedBuckets.length > 0
                 ? allocationsFromBuckets(hydratedBuckets, cloud.holdings ?? [], cloud.goals ?? [])
                 : (cloud.allocations ?? {})
-            if (cloud.nominees) {
-              for (const [folio, name] of Object.entries(cloud.nominees)) {
-                saveNominee(folio, name)
-              }
+            const cloudNominees =
+              cloud.nominees && typeof cloud.nominees === 'object' ? cloud.nominees : {}
+            const localNominees = getNominees()
+            const mergedNominees = { ...localNominees, ...cloudNominees }
+            for (const [folio, name] of Object.entries(mergedNominees)) {
+              saveNominee(folio, name)
             }
-            setState({ ...cloud, buckets: hydratedBuckets, allocations: syncedAllocations, navError: null, navFailedFunds: [] })
+            setState({
+              ...cloud,
+              buckets: hydratedBuckets,
+              allocations: syncedAllocations,
+              nominees: mergedNominees,
+              navError: null,
+              navFailedFunds: [],
+            })
             cloudHydratedRef.current = true
             setSyncStatus('synced')
             if (needsDailyNavRefresh(cloud.lastNavRefresh, cloud.holdings)) {
@@ -604,6 +613,35 @@ export default function App() {
   // Header chip: today's portfolio change — only when EVERY priceable fund
   // has a NAV + previous NAV (complete). Falls back to the date chip otherwise.
   const headerDayChange = useMemo(() => computeHeaderDayChange(visibleHoldings), [visibleHoldings])
+
+  const handleSignOut = async () => {
+    if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
+    if (user && cloudHydratedRef.current) {
+      try {
+        await saveCloudState(state)
+      } catch {
+        // best-effort flush before sign out
+      }
+    }
+    cloudHydratedRef.current = false
+    setUserMenuOpen(false)
+    clearState()
+    try {
+      localStorage.removeItem('mf-goal-tracker-selected-goal')
+      localStorage.removeItem('mf-goal-tracker-pre-combine')
+      localStorage.removeItem('mf-goal-tracker-nominees')
+    } catch {
+      // ignore
+    }
+    setSelectedGoalId(null)
+    setRedeemHoldingId(null)
+    setFocusBucketId(null)
+    setProfileOpen(false)
+    setState(emptyState())
+    await logout()
+    setNotice('Signed out — local data cleared.')
+    goTab('dashboard', 'none', true)
+  }
 
   const applyParsed = (parsed: ParsedCas, mode: 'replace' | 'merge') => {
     let mergedNominees = state.nominees ? { ...state.nominees } : undefined
@@ -1000,7 +1038,7 @@ export default function App() {
                     className="h-full w-full rounded-full object-cover"
                   />
                 ) : (
-                  (user.displayName || user.email || 'T').slice(0, 1).toUpperCase()
+                  (user.displayName || user.email || 'U').slice(0, 1).toUpperCase()
                 )}
               </button>
               {userMenuOpen && (
@@ -1120,7 +1158,9 @@ export default function App() {
                 aria-label="Profile and settings"
                 title="Profile and settings"
               >
-                T
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" width="18" height="18" aria-hidden>
+                  <path d="M20 21a8 8 0 0 0-16 0M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z" />
+                </svg>
               </button>
             )}
       </header>
@@ -1326,7 +1366,7 @@ export default function App() {
             theme={theme}
             onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             onOpenAuth={() => setAuthModalOpen(true)}
-            onSignOut={() => void logout()}
+            onSignOut={() => void handleSignOut()}
             onImport={(s) => {
               const migratedBuckets = Array.isArray(s.buckets) ? migrateBucketShapes(s.buckets) : []
               const hydratedBuckets =
@@ -1426,7 +1466,7 @@ export default function App() {
             onNavigate={(t) => goTab(t)}
             onOpenProfile={() => setProfileOpen(true)}
             onOpenAuth={() => setAuthModalOpen(true)}
-            onSignOut={() => void logout()}
+            onSignOut={() => void handleSignOut()}
           />
         )}
         </div>
@@ -1593,7 +1633,7 @@ export default function App() {
         monthlyCommitment={extractSipsFromHoldings(visibleHoldings).reduce((s, x) => s + x.amount, 0)}
         onOpenBackup={() => goTab('backup')}
         onOpenAuth={() => setAuthModalOpen(true)}
-        onSignOut={() => void logout()}
+        onSignOut={() => void handleSignOut()}
       />
     </div>
   )

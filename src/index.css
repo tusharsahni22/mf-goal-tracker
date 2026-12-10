@@ -1722,6 +1722,23 @@ nav.bottom-nav,
   background: var(--red);
   color: #fff;
 }
+.gt-google-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.gt-google-btn .g {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  display: grid;
+  place-items: center;
+  font-weight: 800;
+  color: var(--primary);
+}
 .gt-goal-item {
   border-top: 1px solid var(--border);
 }
