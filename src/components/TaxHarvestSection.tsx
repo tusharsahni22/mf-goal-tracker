@@ -88,7 +88,6 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
               <span className="main">
                 <b>
                   Best candidate: {activeCandidate.name}
-                  {activeCandidate.folio ? ` · Folio …${activeCandidate.folio.replace(/\s+/g, '').slice(-4)}` : ''}
                 </b>
                 <span>
                   Long-term lots only · unrealised LTCG {inr(activeCandidate.unrealisedLtcg)} ({pct(activeCandidate.gainPct, 1)} of value)

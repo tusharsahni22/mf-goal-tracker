@@ -915,8 +915,9 @@ export default function GoalsTab({
             <span className="main">
               <b>{g.name}</b>
               <span>
-                {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap to target {inrShort(s.gap)}
-                {g.monthlySip != null && g.monthlySip > 0 ? ` · SIP ${inr(g.monthlySip)}/mo` : ''}
+                {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap {inrShort(s.gap)} (target − current value)
+                {g.monthlySip != null && g.monthlySip > 0 ? ` · SIP ${inr(g.monthlySip)}/mo` : ' · no SIP set'}
+                {s.sipAt10 > 0 ? ` · SIP needed ${inr(s.sipAt10)}/mo (10%)` : ''}
               </span>
               <span className="gt-progress" style={{ display: 'block' }}>
                 <i style={{ width: `${Math.min(100, s.progressPct)}%` }} />

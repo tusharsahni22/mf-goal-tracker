@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { HeaderDayChange, signedInr, signedPct } from '../lib/dayChange'
-import { fmtDate, inrPrecise } from '../lib/format'
+import { fmtDate, inr, inrPrecise } from '../lib/format'
 import { haptics } from '../lib/haptics'
 
 function shortName(name: string): string {
@@ -183,8 +183,7 @@ export default function DayChangeSheet({
                   <span className="main">
                     <b className="truncate">{shortName(f.holding.name)}</b>
                     <span>
-                      {f.holding.folio ? `Folio ${f.holding.folio} · ` : ''}
-                      NAV {inrPrecise(f.holding.nav ?? 0)}
+                      {inr(f.holding.currentValue)} · NAV {inrPrecise(f.holding.nav ?? 0)}
                       {f.holding.navDate ? ` (${fmtDate(f.holding.navDate)})` : ''}
                     </span>
                   </span>

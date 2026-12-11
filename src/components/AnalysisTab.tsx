@@ -697,8 +697,7 @@ export default function AnalysisTab({
                   if (!h) return null
                   const amt = Math.round((h.currentValue * m.percent) / 100)
                   const shortH = h.name.split(' — ')[0].split('-')[0].trim()
-                  const folioTag = h.folio ? ` …/${h.folio.slice(-2)}` : ''
-                  return `${shortH}${folioTag} ${inr(amt)}`
+                  return `${shortH} ${inr(amt)}`
                 })
                 .filter(Boolean)
                 .join(' · ')
@@ -912,12 +911,22 @@ export default function AnalysisTab({
                         <span>
                           {unassignedCount === 0
                             ? 'Every holding is 100% assigned to buckets'
-                            : `${unassignedCount} ${unassignedCount === 1 ? 'fund' : 'funds'} · ${unassignedPct.toFixed(1).replace(/\.0$/, '')}% not linked to a goal`}
+                            : (() => {
+                                const unHoldings = holdings.filter((h) => (bucketTotals[h.id] ?? 0) < 100)
+                                const mfU = unHoldings.filter((h) => !h.assetType || h.assetType === 'mf').length
+                                const otherU = unHoldings.length - mfU
+                                const parts = [
+                                  mfU > 0 ? `${mfU} mutual fund${mfU === 1 ? '' : 's'}` : '',
+                                  otherU > 0 ? `${otherU} other asset${otherU === 1 ? '' : 's'}` : '',
+                                ].filter(Boolean)
+                                return `${parts.join(' + ')} · ${unassignedPct.toFixed(1).replace(/\.0$/, '')}% of ${inr(totalCurrent)} total`
+                              })()}
                         </span>
                       </span>
                       <span className="amt">
+                        <span className="gt-amt-label">Current value</span>
                         <b>{inr(unassigned.current)}</b>
-                        <span>{unassignedCount} {unassignedCount === 1 ? 'fund' : 'funds'}</span>
+                        <span>{unassignedCount} {unassignedCount === 1 ? 'holding' : 'holdings'}</span>
                       </span>
                     </div>
                   </div>
@@ -1003,7 +1012,6 @@ export default function AnalysisTab({
                   <div className="gt-hero-label" style={{ marginBottom: 4 }}>Redeem preview</div>
                   <b style={{ fontSize: 16, lineHeight: 1.4, display: 'block' }}>
                     Sell {inr(defaultRedeemPreview.value)} from {redeemHolding.name.split(' — ')[0]}
-                    {redeemHolding.folio ? ` …/${redeemHolding.folio.slice(-2)}` : ''}
                   </b>
                   <p className="gt-sub" style={{ margin: '5px 0 0' }}>
                     Sample {inr(defaultRedeemPreview.value)} withdrawal from your largest liquid fund · {redeemHolding.units != null ? `${redeemHolding.units.toFixed(3)} units held · ` : ''}
@@ -1023,7 +1031,7 @@ export default function AnalysisTab({
                     id="redeemPreviewBtn"
                     ref={redeemBtnRef}
                     type="button"
-                    className="gt-btn ghost scroll-mt-24"
+                    className="gt-btn scroll-mt-24"
                     onClick={() => {
                       haptics.tap()
                       setRedeemMode('amount')
@@ -1349,7 +1357,7 @@ export default function AnalysisTab({
                         <div key={h.id} className="gt-row">
                           <span className="main">
                             <b>{h.name.split(' — ')[0]}</b>
-                            {h.folio && <span>Folio …{h.folio.replace(/\s+/g, '').slice(-4)}</span>}
+                            <span>{inr(h.currentValue)} · Mutual fund</span>
                           </span>
                           <span className="amt">
                             <b className={pos ? 'gt-gain-pos' : 'gt-gain-neg'}>
@@ -1640,7 +1648,6 @@ export default function AnalysisTab({
                         <tr key={holding.id}>
                           <td>
                             {holding.name.split(' — ')[0]}
-                            {holding.folio ? ` …${holding.folio.replace(/\s+/g, '').slice(-4)}` : ''}
                           </td>
                           <td>{lotsCount}</td>
                           <td>{holding.units != null ? holding.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>
@@ -1739,7 +1746,6 @@ export default function AnalysisTab({
                       <span className="main">
                         <b>
                           {h.name}
-                          {h.folio ? ` · Folio ${h.folio}` : ''}
                         </b>
                         <span>
                           {sharePct.toFixed(1)}% of this bucket
@@ -1936,8 +1942,7 @@ export default function AnalysisTab({
                     >
                       {availableHoldings.map((h) => (
                         <option key={h.id} value={h.id}>
-                          {h.name}
-                          {h.folio ? ` ${h.folio}` : ''} · {inr(h.currentValue)}
+                          {h.name} · {inr(h.currentValue)}
                         </option>
                       ))}
                     </select>
@@ -1975,7 +1980,6 @@ export default function AnalysisTab({
                         <span className="main">
                           <b>
                             {h.name}
-                            {h.folio ? ` ${h.folio}` : ''}
                           </b>
                           <span>
                             {inr(inBucketAmt)} in this bucket
@@ -2146,7 +2150,7 @@ export default function AnalysisTab({
               >
                 {holdings.filter((h) => (h.currentValue > 0 || h.id === redeemHolding.id) && (h.transactions ?? []).length > 0).map((h) => (
                   <option key={h.id} value={h.id}>
-                    {h.name}{h.folio ? ` · ${h.folio}` : ''}
+                    {h.name} · {inr(h.currentValue)}
                   </option>
                 ))}
               </select>
@@ -2154,7 +2158,7 @@ export default function AnalysisTab({
             <div className="gt-redeem-avail">
               <span className="main">
                 <b>Available to redeem</b>
-                <span>{redeemHolding.name}{redeemHolding.folio ? ` ${redeemHolding.folio}` : ''}</span>
+                <span>{redeemHolding.name}</span>
               </span>
               <span className="amt">
                 <b>{inr(maxVal)}</b>
@@ -2252,7 +2256,7 @@ export default function AnalysisTab({
                 <div className="gt-row">
                   <span className="main">
                     <b>You redeem</b>
-                    <span>{redeemHolding.name}{redeemHolding.folio ? ` · ${redeemHolding.folio}` : ''}</span>
+                    <span>{redeemHolding.name}</span>
                   </span>
                   <span className="amt"><b>{inr(preview.value)}</b></span>
                 </div>

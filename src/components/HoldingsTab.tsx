@@ -1074,11 +1074,10 @@ export default function HoldingsTab({
                   </span>
                 </span>
                 <span className="gt-asset-amt-label">
-                  {a.id === 'fd' ? 'Principal' : a.id === 'rd' ? 'Amount paid' : 'Current value'}
+                  {a.id === 'fd' ? 'Principal' : a.id === 'rd' || a.id === 'gold' || a.id === 'stock' ? 'Amount paid' : 'Current value'}
                 </span>
                 <span className="gt-asset-amt">{inr(a.balance)}</span>
                 {cardMeta && <span className="gt-asset-meta">{cardMeta}</span>}
-                <span className="gt-asset-note">Separate from mutual funds</span>
               </button>
             )
           })}
@@ -1640,50 +1639,51 @@ export default function HoldingsTab({
               type="search"
               value={listSearch}
               onChange={(e) => setListSearch(e.target.value)}
-              placeholder="Search fund, folio…"
-              aria-label="Search funds"
+              placeholder="Search mutual fund, goal or broker…"
+              aria-label="Search mutual funds"
             />
           </div>
-          <div className="gt-chips">
-            {([
-              ['all', 'All'],
-              ['equity', 'Equity'],
-              ['debt', 'Debt'],
-              ['metal', 'Gold fund'],
-            ] as const).map(([k, label]) => (
-              <button
-                key={k}
-                type="button"
-                className={listType === k ? 'on' : ''}
-                onClick={() => {
-                  haptics.tap()
-                  setListType(k)
-                }}
+          <div className="gt-fund-controls">
+            <div className="gt-fund-filters" role="group" aria-label="Filter mutual funds by category">
+              {([
+                ['all', 'All'],
+                ['equity', 'Equity'],
+                ['debt', 'Debt'],
+                ['metal', 'Gold fund'],
+              ] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={listType === k}
+                  className={listType === k ? 'on' : ''}
+                  onClick={() => {
+                    haptics.tap()
+                    setListType(k)
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="gt-fund-sort-wrap">
+              <svg className="sort-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M7 4v13m0 0-3.5-3.5M7 17l3.5-3.5M17 20V7m0 0 3.5 3.5M17 7l-3.5 3.5" />
+              </svg>
+              <select
+                value={listSort}
+                onChange={(e) => setListSort(e.target.value as typeof listSort)}
+                aria-label="Sort mutual funds"
               >
-                {label}
-              </button>
-            ))}
-            <select
-              value={listSort}
-              onChange={(e) => setListSort(e.target.value as typeof listSort)}
-              aria-label="Sort funds"
-              style={{
-                marginLeft: 'auto',
-                background: 'var(--row)',
-                border: '1px solid var(--border)',
-                borderRadius: 999,
-                padding: '9px 12px',
-                fontWeight: 700,
-                minHeight: 40,
-                color: 'var(--text)',
-              }}
-            >
-              <option value="current">Value</option>
-              <option value="gain">Gain</option>
-              <option value="gainPct">Gain %</option>
-              <option value="invested">Invested</option>
-              <option value="name">Name</option>
-            </select>
+                <option value="current">Value</option>
+                <option value="gain">Gain</option>
+                <option value="gainPct">Gain %</option>
+                <option value="invested">Invested</option>
+                <option value="name">Name</option>
+              </select>
+              <svg className="sort-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </span>
           </div>
         </>
       )}
@@ -1695,12 +1695,9 @@ export default function HoldingsTab({
         </div>
       )}
 
-      <div className="gt-rows">
+      <div className="gt-rows gt-fund-rows">
         {filteredSortedHoldings.map((h) => {
-          const isLinking = linkingId === h.id
           const pending = h.valuePending === true
-          // Gain is meaningless while the value is pending (currentValue only
-          // holds the invested amount as a storage placeholder) — never show it.
           const gain = pending ? 0 : h.currentValue - h.invested
           const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
           const dc = pending ? null : dayChangeForHolding(h)
@@ -1713,706 +1710,60 @@ export default function HoldingsTab({
           const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
           const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
           const isCombinedRow = combineView && sourceIds.length > 1
-          // Read-only bucket slices for this holding (buckets are the routing layer).
           const slices = buckets.flatMap((b) =>
             b.members.filter((m) => sourceIds.includes(m.holdingId)).map((m) => ({ bucket: b, percent: m.percent })),
           )
           const via = brokerDisplayName(h.broker)
+          const fullSchemeName = h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index').trim()
+          const primaryGoalLabel = slices.length > 0
+            ? slices.map((s) => goals.find((g) => g.id === s.bucket.goalId)?.name ?? s.bucket.name).filter((v, i, a) => a.indexOf(v) === i).join(', ')
+            : 'Unassigned'
+          const rowExpanded = expandedId === h.id
           return (
             <div key={h.id} id={`holding-card-${h.id}`} className="gt-goal-item">
-              <div className="gt-goal-row-wrap" style={{ alignItems: 'flex-start' }}>
-                <div className="min-w-0 flex-1">
-              <Collapsible
-                open={expandedId === h.id}
-                onToggle={() => {
-                  haptics.tap()
-                  if (expandedId === h.id) {
-                    setExpandedId(null)
-                  } else {
-                    setOpenFundId(h.id)
-                    document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
-                  }
-                }}
-                ariaLabel={`${shortName(h.name)} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}`}
-                headerClassName="py-3"
-                bodyClassName="pb-4 pt-1"
-                hideChevron
-                summary={
-                  <span className="gt-row" style={{ borderTop: 0, padding: 0 }}>
-                    <span className={`ic ${pending ? 'gt-ic-amber' : 'gt-ic-gold'}`} aria-hidden="true">
-                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
-                      </svg>
-                    </span>
-                    <span className="main">
-                      <b>
-                        {shortName(h.name)}
-                        {via && <span className="gt-pill gt-pill-grey" style={{ marginLeft: 6 }}>{via}</span>}
-                      </b>
-                      <span>
-                        {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
-                        {!pending ? formatHoldingXirr(xirr, h) : ''}
-                        {!pending && dc ? ` · Today ${dc.amount >= 0 ? '+' : '−'}${inr(Math.abs(dc.amount))}` : ''}
-                      </span>
-                    </span>
-                    <span className="amt">
-                      <b style={pending ? { color: 'var(--amber)' } : undefined}>
-                        {pending ? '— pending NAV' : inr(h.currentValue)}
-                      </b>
-                      {!pending && (
-                        <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                          {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
-                        </span>
-                      )}
+              <div className="gt-fund-row-wrap">
+                <button
+                  type="button"
+                  className="gt-row-btn"
+                  aria-expanded={rowExpanded}
+                  aria-label={`${fullSchemeName} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}. Tap to ${rowExpanded ? 'hide' : 'show'} details.`}
+                  onClick={() => {
+                    haptics.tap()
+                    setOpenMenuHoldingId(null)
+                    setExpandedId((cur) => (cur === h.id ? null : h.id))
+                  }}
+                >
+                  <span className={`ic ${pending ? 'gt-ic-amber' : 'gt-ic-gold'}`} aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
+                    </svg>
+                  </span>
+                  <span className="main">
+                    <b title={fullSchemeName}>{fullSchemeName}</b>
+                    <span className="gt-fund-broker-line">
+                      {via && <span className="gt-broker-pill">{via}</span>}
                     </span>
                   </span>
-                }
-              >
-                {pending && (
-                  <p className="mt-1 text-xs leading-relaxed text-[var(--amber)]">
-                    Current value not known yet — the NAV has not loaded. It is not counted in
-                    totals until then.{' '}
-                    <button
-                      type="button"
-                      disabled={retryingId === h.id}
-                      onClick={() => {
-                        setRetryingId(h.id)
-                        onRefreshHoldingNav?.(h.id)
-                        window.setTimeout(() => setRetryingId((cur) => (cur === h.id ? null : cur)), 5000)
-                      }}
-                      className="font-semibold underline disabled:opacity-50"
-                    >
-                      {retryingId === h.id ? 'Retrying…' : 'Retry NAV'}
-                    </button>
-                  </p>
-                )}
-                <dl className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-sm sm:grid-cols-3">
-                  <div>
-                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Units</dt>
-                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
-                      {h.units != null ? h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : 'Unknown'}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>NAV</dt>
-                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
-                      {h.nav != null ? (
-                        <>₹{h.nav}{h.navDate ? ` (${h.navDate})` : ''}</>
-                      ) : h.schemeCode ? (
-                        'Not loaded yet'
-                      ) : (
-                        'NAV not linked'
-                      )}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Invested</dt>
-                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>{inr(h.invested)}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Current value</dt>
-                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
+                  <span className="amt">
+                    <span className="gt-amt-label">Current value</span>
+                    <b style={pending ? { color: 'var(--amber)' } : undefined}>
                       {pending ? '— pending NAV' : inr(h.currentValue)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>XIRR (yearly return)</dt>
-                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
-                      {xirr != null && Number.isFinite(xirr)
-                        ? pct(xirr * 100)
-                        : effectiveTxns.length === 0
-                          ? 'Needs purchase dates'
-                          : `${pct(gainPct)} abs. (short period)`}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt className="text-[11px]" style={{ color: 'var(--text-2)' }}>Scheme</dt>
-                    <dd className="font-semibold" style={{ color: 'var(--text)' }}>
-                      {h.schemeCode ? `AMFI ${h.schemeCode}` : 'Not linked'}
-                    </dd>
-                  </div>
-                </dl>
-                <Explain label="What is XIRR?">
-                  XIRR is your real yearly return — it looks at WHEN you put money in and took it
-                  out, not just how much. It needs your purchase dates to calculate.
-                </Explain>
-                {(() => {
-                  const via = brokerDisplayName(h.broker)
-                  const at = h.assetType ?? 'mf'
-                  const bits = [
-                    via ? `via ${via}` : null,
-                    at === 'bank' && h.bankAccountType ? `${h.bankAccountType} account` : null,
-                    h.folio ? (at === 'bank' ? `A/c ••${h.folio}` : `Folio ${h.folio}`) : null,
-                    (at === 'gold' || at === 'silver') && h.metalPurity ? `${h.metalPurity}` : null,
-                    (at === 'gold' || at === 'silver') && h.metalGrams ? `${h.metalGrams}g` : null,
-                    (at === 'gold' || at === 'silver') && h.purchaseDate ? `Bought ${fmtDate(h.purchaseDate)}` : null,
-                    (at === 'gold' || at === 'silver') && h.metalPricePerGram ? `Live spot ${inr(Math.round(h.metalPricePerGram * metalPurityFactor(at, h.metalPurity)))}/g` : null,
-                  ].filter(Boolean)
-                  return bits.length > 0 ? (
-                    <p className="mt-2 text-xs font-medium text-[var(--muted)]">{bits.join(' · ')}</p>
-                  ) : null
-                })()}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  {h.schemeCode && (
-                    <button
-                      onClick={() => setExpandedChart(expandedChart === h.id ? null : h.id)}
-                      className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
-                      aria-expanded={expandedChart === h.id}
-                    >
-                      {expandedChart === h.id ? 'Hide P&L / NAV chart' : 'Growth & P/L chart'}
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setExpandedOrders(expandedOrders === h.id ? null : h.id)}
-                    className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
-                    aria-expanded={expandedOrders === h.id}
-                  >
-                    {expandedOrders === h.id
-                      ? 'Hide orders'
-                      : `Orders & monthly (${(h.transactions ?? []).length})`}
-                  </button>
-                  {!isCombinedRow && (
-                    <>
-                      <button
-                        onClick={() => {
-                          if (editingHoldingId === h.id) {
-                            setEditingHoldingId(null)
-                          } else {
-                            setEditingHoldingId(h.id)
-                            setEditDraft({
-                              name: h.name,
-                              invested: String(h.invested),
-                              currentValue: String(h.currentValue),
-                              units: h.units != null ? String(h.units) : '',
-                            })
-                          }
-                        }}
-                        className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
-                      >
-                        {editingHoldingId === h.id ? 'Cancel edit' : 'Edit asset'}
-                      </button>
-                      {!h.schemeCode && (
-                        <button
-                          onClick={() => { setLinkingId(isLinking ? null : h.id); setLinkResults([]); setLinkQuery('') }}
-                          className="rounded-lg border border-[var(--border-strong)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--input-bg)]"
-                        >
-                          Link NAV scheme
-                        </button>
-                      )}
-                      <button
-                        onClick={() => setConfirmRemoveId(h.id)}
-                        className="rounded-lg border px-3 py-1.5 text-xs font-medium hover:bg-[var(--rose-soft)]" style={{ borderColor: 'color-mix(in srgb, var(--error) 45%, transparent)', color: 'var(--error)' }}
-                      >
-                        Remove
-                      </button>
-                    </>
-                  )}
-                </div>
-                {isCombinedRow && (
-                  <p className="mt-2 text-xs text-[var(--muted)]">
-                    Combined view ({sourceIds.length} folios) — tap &ldquo;Separate combined funds&rdquo; above to edit or remove individual folios. Goal &amp; bucket allocations stay separate per folio.
-                  </p>
-                )}
-
-              {editingHoldingId === h.id && (
-                <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-3">
-                  <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
-                    Manage asset details
-                  </p>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
-                    <label className="text-xs text-[var(--muted)]">
-                      Name
-                      <input
-                        value={editDraft.name}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, name: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
-                      />
-                    </label>
-                    <label className="text-xs text-[var(--muted)]">
-                      Invested (₹)
-                      <input
-                        type="number"
-                        value={editDraft.invested}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, invested: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
-                      />
-                    </label>
-                    <label className="text-xs text-[var(--muted)]">
-                      Current Value (₹)
-                      <input
-                        type="number"
-                        value={editDraft.currentValue}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, currentValue: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
-                      />
-                    </label>
-                    <label className="text-xs text-[var(--muted)]">
-                      Units (optional)
-                      <input
-                        type="number"
-                        step="any"
-                        value={editDraft.units}
-                        onChange={(e) => setEditDraft((d) => ({ ...d, units: e.target.value }))}
-                        className="mt-1 w-full rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-sm"
-                      />
-                    </label>
-                  </div>
-                  <div className="mt-2 flex gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onUpdateHoldings(
-                          holdings.map((x) =>
-                            x.id === h.id
-                              ? {
-                                  ...x,
-                                  name: editDraft.name.trim() || x.name,
-                                  invested: Number(editDraft.invested) || 0,
-                                  // A hand-entered value is known — it clears the pending flag.
-                                  currentValue: Number(editDraft.currentValue) || 0,
-                                  valuePending: false,
-                                  units: editDraft.units.trim() ? Number(editDraft.units) || 0 : null,
-                                }
-                              : x,
-                          ),
-                        )
-                        setEditingHoldingId(null)
-                        haptics.success()
-                      }}
-                      className="rounded-lg px-3 py-1.5 text-xs font-semibold"
-                      style={{ minHeight: 0, background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-                    >
-                      Save asset
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {expandedChart === h.id && <HoldingChart holding={h} />}
-
-              {expandedOrders === h.id && (() => {
-                const txns = [...(h.transactions ?? [])].sort((a, b) => b.date.localeCompare(a.date))
-                const monthlyMap = new Map<string, { orders: number; added: number }>()
-                for (const t of txns) {
-                  const ym = t.date.slice(0, 7)
-                  const cur = monthlyMap.get(ym) ?? { orders: 0, added: 0 }
-                  cur.orders += 1
-                  cur.added += t.amount
-                  monthlyMap.set(ym, cur)
-                }
-                let running = 0
-                const monthlyRows = [...monthlyMap.entries()]
-                  .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([ym, info]) => {
-                    running += info.added
-                    const label = new Date(`${ym}-01T00:00:00`).toLocaleDateString('en-IN', {
-                      month: 'short',
-                      year: 'numeric',
-                    })
-                    return { ym, label, orders: info.orders, added: info.added, cumulative: running }
-                  })
-                  .reverse()
-
-                const addOrderToHolding = () => {
-                  const rawAmt = parseFloat(newOrder.amount)
-                  if (!newOrder.date || !Number.isFinite(rawAmt) || rawAmt <= 0) return
-                  const signedAmt = newOrder.kind === 'sell' ? -Math.abs(rawAmt) : Math.abs(rawAmt)
-                  const rawUnits = parseFloat(newOrder.units)
-                  const signedUnits =
-                    Number.isFinite(rawUnits) && rawUnits > 0
-                      ? newOrder.kind === 'sell'
-                        ? -Math.abs(rawUnits)
-                        : Math.abs(rawUnits)
-                      : null
-                  const nextTxns = [
-                    ...(h.transactions ?? []),
-                    {
-                      date: newOrder.date,
-                      amount: signedAmt,
-                      units: signedUnits,
-                      description:
-                        newOrder.note.trim() || (newOrder.kind === 'sell' ? 'Redemption (Manual)' : 'Purchase / SIP (Manual)'),
-                    },
-                  ]
-                  onUpdateHoldings(
-                    holdings.map((x) =>
-                      x.id === h.id
-                        ? {
-                            ...x,
-                            transactions: nextTxns,
-                            invested: Math.max(0, x.invested + signedAmt),
-                            currentValue: Math.max(0, x.currentValue + signedAmt),
-                            units: signedUnits != null ? Math.max(0, (x.units ?? 0) + signedUnits) : x.units,
-                          }
-                        : x,
-                    ),
-                  )
-                  setNewOrder({
-                    date: localDateString(),
-                    kind: 'buy',
-                    amount: '',
-                    units: '',
-                    note: '',
-                  })
-                  haptics.success()
-                }
-
-                const deleteOrderFromHolding = (idxInSorted: number) => {
-                  const target = txns[idxInSorted]
-                  if (!target) return
-                  const remaining = [...(h.transactions ?? [])]
-                  const pos = remaining.findIndex(
-                    (t) => t.date === target.date && t.amount === target.amount && t.description === target.description,
-                  )
-                  if (pos >= 0) remaining.splice(pos, 1)
-                  onUpdateHoldings(
-                    holdings.map((x) =>
-                      x.id === h.id
-                        ? {
-                            ...x,
-                            transactions: remaining,
-                            invested: Math.max(0, x.invested - target.amount),
-                            units:
-                              target.units != null && x.units != null
-                                ? Math.max(0, x.units - target.units)
-                                : x.units,
-                          }
-                        : x,
-                    ),
-                  )
-                }
-
-                return (
-                  <div className="mt-3 space-y-4 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
-                        Monthly Investment Breakdown &amp; All Orders (Latest → Oldest)
-                      </p>
-                      <span className="text-xs text-[var(--muted)]">
-                        Total Invested: <strong className="text-[var(--text)]">{inr(h.invested)}</strong> · Current:{' '}
-                        <strong className="text-[var(--text)]">{inr(h.currentValue)}</strong>
+                    </b>
+                    {!pending && (
+                      <span className={gain >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                        Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
+                        {h.invested > 0 && (
+                          <span className="gain-pct">({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})</span>
+                        )}
                       </span>
-                    </div>
-
-                    {monthlyRows.length > 0 ? (
-                      <div>
-                        <p className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">Month-by-month additions</p>
-                        <div className="max-h-60 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
-                          {/* Mobile list */}
-                          <div className="divide-y divide-[var(--border)] sm:hidden">
-                            {monthlyRows.map((r) => (
-                              <div key={r.ym} className="flex items-center justify-between gap-3 px-3 py-2.5 text-xs">
-                                <div className="min-w-0">
-                                  <p className="font-semibold text-[var(--text)]">{r.label}</p>
-                                  <p className="text-[11px] text-[var(--muted)]">
-                                    {r.orders} {r.orders === 1 ? 'order' : 'orders'}
-                                  </p>
-                                </div>
-                                <div className="shrink-0 text-right tabular-nums">
-                                  <p className={`font-semibold whitespace-nowrap ${r.added >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}`}>
-                                    {r.added >= 0 ? '+' : ''}{inr(r.added)}
-                                  </p>
-                                  <p className="text-[11px] text-[var(--muted)] whitespace-nowrap">
-                                    Total {inr(r.cumulative)}
-                                  </p>
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                          {/* Desktop table */}
-                          <div className="hidden overflow-x-auto sm:block">
-                            <table className="w-full text-left text-xs">
-                              <thead>
-                                <tr className="border-b border-[var(--border)] text-[var(--muted)]">
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Month</th>
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Orders</th>
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Added in month</th>
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Cumulative invested</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {monthlyRows.map((r) => (
-                                  <tr key={r.ym} className="border-b border-[var(--border)] last:border-0">
-                                    <td className="px-3 py-1.5 font-medium whitespace-nowrap text-[var(--text)]">{r.label}</td>
-                                    <td className="px-3 py-1.5 tabular-nums text-[var(--muted)]">{r.orders}</td>
-                                    <td className={`px-3 py-1.5 font-semibold whitespace-nowrap tabular-nums ${r.added >= 0 ? 'text-[var(--success)]' : 'text-[var(--error)]'}`}>
-                                      {r.added >= 0 ? '+' : ''}{inr(r.added)}
-                                    </td>
-                                    <td className="px-3 py-1.5 font-medium whitespace-nowrap tabular-nums text-[var(--text)]">{inr(r.cumulative)}</td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <p className="text-xs text-[var(--muted)]">
-                        No individual orders recorded yet — add an order below.
-                      </p>
                     )}
-
-                    {txns.length > 0 && (
-                      <div>
-                        <p className="mb-1.5 text-xs font-semibold text-[var(--text-secondary)]">All orders ({txns.length})</p>
-                        <div className="max-h-72 overflow-y-auto rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
-                          {/* Mobile list */}
-                          <div className="divide-y divide-[var(--border)] sm:hidden">
-                            {txns.map((t, idx) => (
-                              <div key={`${t.date}-${idx}`} className="space-y-1 px-3 py-2.5 text-xs">
-                                <div className="flex items-center justify-between gap-2">
-                                  <span className="font-medium whitespace-nowrap text-[var(--text)]">{fmtDate(t.date)}</span>
-                                  <div className="flex items-center gap-2">
-                                    <span className={`font-semibold whitespace-nowrap tabular-nums ${t.amount >= 0 ? 'text-[var(--text)]' : 'text-[var(--error)]'}`}>
-                                      {t.amount >= 0 ? '+' : ''}{inr(t.amount)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => deleteOrderFromHolding(idx)}
-                                      className="min-h-0 rounded px-1.5 py-0.5 text-[var(--error)] hover:underline"
-                                      title="Delete order"
-                                      aria-label="Delete order"
-                                    >
-                                      ✕
-                                    </button>
-                                  </div>
-                                </div>
-                                <p className="text-[var(--text-secondary)] leading-snug">
-                                  {t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}
-                                </p>
-                                {(t.units != null || t.nav != null) && (
-                                  <p className="text-[11px] text-[var(--muted)] tabular-nums">
-                                    {t.units != null ? `Units: ${t.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}` : ''}
-                                    {t.units != null && t.nav != null ? ' · ' : ''}
-                                    {t.nav != null ? `NAV: ₹${t.nav.toFixed(2)}` : ''}
-                                  </p>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                          {/* Desktop table */}
-                          <div className="hidden overflow-x-auto sm:block">
-                            <table className="w-full text-left text-xs">
-                              <thead>
-                                <tr className="border-b border-[var(--border)] text-[var(--muted)]">
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Date</th>
-                                  <th className="px-3 py-1.5 font-medium">Order / Description</th>
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Units</th>
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">NAV</th>
-                                  <th className="px-3 py-1.5 font-medium whitespace-nowrap">Amount</th>
-                                  <th className="px-3 py-1.5 font-medium" />
-                                </tr>
-                              </thead>
-                              <tbody>
-                                {txns.map((t, idx) => (
-                                  <tr key={`${t.date}-${idx}`} className="border-b border-[var(--border)] last:border-0">
-                                    <td className="px-3 py-1.5 whitespace-nowrap text-[var(--text-secondary)]">{fmtDate(t.date)}</td>
-                                    <td className="px-3 py-1.5 text-[var(--text-secondary)]">{t.description || (t.amount >= 0 ? 'Purchase' : 'Redemption')}</td>
-                                    <td className="px-3 py-1.5 whitespace-nowrap tabular-nums text-[var(--muted)]">
-                                      {t.units != null ? t.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
-                                    </td>
-                                    <td className="px-3 py-1.5 whitespace-nowrap tabular-nums text-[var(--muted)]">{t.nav != null ? `₹${t.nav.toFixed(2)}` : '—'}</td>
-                                    <td className={`px-3 py-1.5 font-semibold whitespace-nowrap tabular-nums ${t.amount >= 0 ? 'text-[var(--text)]' : 'text-[var(--error)]'}`}>
-                                      {t.amount >= 0 ? '+' : ''}{inr(t.amount)}
-                                    </td>
-                                    <td className="px-2 py-1.5 text-right">
-                                      <button
-                                        type="button"
-                                        onClick={() => deleteOrderFromHolding(idx)}
-                                        className="min-h-0 text-[var(--error)] hover:underline"
-                                        title="Delete order"
-                                        aria-label="Delete order"
-                                      >
-                                        ✕
-                                      </button>
-                                    </td>
-                                  </tr>
-                                ))}
-                              </tbody>
-                            </table>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Add Buy / Sell / SIP order */}
-                    <div className="border-t border-[var(--border)] pt-3">
-                      <p className="mb-2 text-xs font-semibold text-[var(--text-secondary)]">+ Add Buy / Sell / SIP order</p>
-                      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
-                        <input
-                          type="date"
-                          value={newOrder.date}
-                          onChange={(e) => setNewOrder((o) => ({ ...o, date: e.target.value }))}
-                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
-                        />
-                        <SegmentedSelect
-                          value={newOrder.kind}
-                          options={[
-                            { value: 'buy', label: 'Buy / SIP (+)' },
-                            { value: 'sell', label: 'Sell / Redeem (−)' },
-                          ]}
-                          onChange={(v) => setNewOrder((o) => ({ ...o, kind: v as 'buy' | 'sell' }))}
-                          ariaLabel="Order type"
-                        />
-                        <input
-                          type="number"
-                          placeholder="Amount (₹)"
-                          value={newOrder.amount}
-                          onChange={(e) => setNewOrder((o) => ({ ...o, amount: e.target.value }))}
-                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
-                        />
-                        <input
-                          type="number"
-                          step="any"
-                          placeholder="Units (optional)"
-                          value={newOrder.units}
-                          onChange={(e) => setNewOrder((o) => ({ ...o, units: e.target.value }))}
-                          className="rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
-                        />
-                        <div className="flex gap-2">
-                          <input
-                            placeholder="Note (e.g. Monthly SIP)"
-                            value={newOrder.note}
-                            onChange={(e) => setNewOrder((o) => ({ ...o, note: e.target.value }))}
-                            className="min-w-0 flex-1 rounded-lg border border-[var(--border-strong)] bg-[var(--card-bg)] px-2.5 py-1.5 text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={addOrderToHolding}
-                            className="shrink-0 rounded-lg px-3 py-1.5 text-xs font-semibold"
-                            style={{ minHeight: 0, background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-                          >
-                            Add
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                )
-              })()}
-
-              {/* Tax if you sell today — from CAS purchase dates (FIFO). Estimate, not tax advice. */}
-              {(() => {
-                const tax = holdingTaxSplit(h)
-                if (!tax.hasTransactions) {
-                  return (
-                    <p className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--muted)]">
-                      Tax if you sell: without purchase dates we can&rsquo;t split your gain into
-                      short-term and long-term.
-                    </p>
-                  )
-                }
-                return (
-                  <div className="mt-3 rounded-xl border border-[var(--border)] bg-[var(--input-bg)] px-3 py-2 text-sm leading-relaxed text-[var(--text-secondary)]">
-                    <p>
-                      <strong className="text-[var(--text)]">Tax if you sell all {tax.units.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units today</strong>
-                      {' '}({inr(tax.currentValue)}): gain {inr(tax.totalGain)} —{' '}
-                      {tax.type === 'debt' ? (
-                        <>all taxed at your slab rate (debt funds have no long-term benefit for units bought after Apr 2023). Set your slab in Redeem preview to see the amount.</>
-                      ) : (
-                        <>
-                          {inr(Math.max(0, tax.stcgGain))} short-term (held under 12 months, taxed at 20%) +{' '}
-                          {inr(Math.max(0, tax.ltcgGain))} long-term (held over 12 months, taxed at 12.5% after the ₹1.25L yearly exemption).{' '}
-                          Estimated tax about <strong className="text-[var(--text)]">{inr(tax.totalTax)}</strong> — you keep about{' '}
-                          <strong className="text-[var(--text)]">{inr(tax.netAfterTax)}</strong>.
-                        </>
-                      )}
-                      {tax.oldestLotDate && (
-                        <span className="text-[var(--muted)]"> Oldest units bought {fmtDate(tax.oldestLotDate)}.</span>
-                      )}
-                    </p>
-                    {onPreviewTax && (
-                      <button
-                        onClick={() => onPreviewTax(h.id)}
-                        className="mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-                      >
-                        Preview a redemption
-                      </button>
-                    )}
-                  </div>
-                )
-              })()}
-
-              {isLinking && (
-                <div className="mt-3 rounded-xl bg-[var(--input-bg)] p-3">
-                  <div className="flex gap-2">
-                    <input
-                      value={linkQuery}
-                      onChange={(e) => setLinkQuery(e.target.value)}
-                      placeholder="Search scheme name, e.g. SBI Gold Fund"
-                      className="flex-1 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
-                    />
-                    <button
-                      onClick={() => doSearch(linkQuery, h.id)}
-                      className="rounded-lg px-3 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-                    >
-                      Search
-                    </button>
-                  </div>
-                  {linkResults.length > 0 && (
-                    <ul className="mt-2 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--card-bg)]">
-                      {linkResults.map((r) => (
-                        <li key={r.schemeCode}>
-                          <button
-                            onClick={() => {
-                              onUpdateHoldings(holdings.map((x) => (x.id === h.id ? { ...x, schemeCode: r.schemeCode, name: r.schemeName } : x)))
-                              setLinkingId(null)
-                              // Fetch the NAV right away so the linked fund gets a real value.
-                              onRefreshHoldingNav?.(h.id)
-                            }}
-                            className="block w-full px-3 py-2 text-left text-sm hover:bg-[var(--accent-soft)]"
-                          >
-                            {r.schemeName} <span className="text-xs text-[var(--muted)]">· AMFI {r.schemeCode}</span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
-              )}
-
-              <div className="mt-4 rounded-xl bg-[var(--input-bg)] p-3">
-                <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">
-                  Which buckets hold this fund?
-                </p>
-                {slices.length === 0 ? (
-                  <p className="mt-1 text-sm leading-relaxed text-[var(--text-secondary)]">
-                    Not in any bucket yet — its value sits in Unassigned.
-                  </p>
-                ) : (
-                  <ul className="mt-1 space-y-1 text-sm leading-relaxed text-[var(--text-secondary)]">
-                    {slices.map(({ bucket, percent }) => {
-                      const goal = goals.find((g) => g.id === bucket.goalId)
-                      return (
-                        <li key={bucket.id}>
-                          {percent}% in {bucket.name}
-                          {goal ? ` → ${goal.name}` : ' · no goal, just a group'}
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
-                <p className="mt-1 text-xs leading-relaxed text-[var(--muted)]">
-                  Funds reach goals through buckets now — one place to split a fund across
-                  goals, so the split can never disagree with the goal totals.
-                </p>
-                {onManageBuckets && (
-                  <button
-                    type="button"
-                    onClick={onManageBuckets}
-                    className="mt-2 rounded-lg px-3 py-1.5 text-xs font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-                  >
-                    Manage buckets →
-                  </button>
-                )}
-              </div>
-              </Collapsible>
-                </div>
-                <div className="gt-kebab-wrap" style={{ paddingTop: 10 }}>
+                  </span>
+                </button>
+                <div className="gt-kebab-wrap">
                   <button
                     type="button"
                     className="gt-kebab-btn"
-                    aria-label={`More actions for ${shortName(h.name)}`}
+                    aria-label={`More actions for ${fullSchemeName}`}
                     aria-haspopup="menu"
                     aria-expanded={openMenuHoldingId === h.id}
                     onClick={(e) => {
@@ -2431,7 +1782,22 @@ export default function HoldingsTab({
                     </svg>
                   </button>
                   {openMenuHoldingId === h.id && (
-                    <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu" aria-label={`${shortName(h.name)} actions`}>
+                    <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu" aria-label={`${fullSchemeName} actions`}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuHoldingId(null)
+                          setOpenFundId(h.id)
+                          document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z" />
+                        </svg>
+                        View details
+                      </button>
                       {onPreviewTax && (h.transactions ?? []).length > 0 && (
                         <button
                           type="button"
@@ -2455,7 +1821,7 @@ export default function HoldingsTab({
                           haptics.tap()
                           setOpenMenuHoldingId(null)
                           setBrokerTagInput(via ?? '')
-                          setBrokerTagTarget({ ids: sourceIds, name: shortName(h.name) })
+                          setBrokerTagTarget({ ids: sourceIds, name: fullSchemeName })
                         }}
                       >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -2500,6 +1866,76 @@ export default function HoldingsTab({
                   )}
                 </div>
               </div>
+              {rowExpanded && (
+                <div className="gt-fund-expand">
+                  <div className="gt-fund-expand-lines">
+                    <span className="gt-fund-expand-line type">
+                      {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'} · {primaryGoalLabel}
+                      {isCombinedRow ? ` (${sourceIds.length} folios combined)` : ''}
+                    </span>
+                    <span className="gt-fund-expand-line">
+                      {pending
+                        ? 'XIRR — pending NAV'
+                        : `XIRR ${xirr != null ? `${(xirr * 100).toFixed(1)}% p.a.` : '— (shows after 7 days)'} · this holding · real (after inflation)`}
+                    </span>
+                    {!pending && dc && (
+                      <span className="gt-fund-expand-line">
+                        <span className="fund-today">Today {dc.amount >= 0 ? '+' : '−'}{inr(Math.abs(dc.amount))}</span>
+                      </span>
+                    )}
+                    <span className="gt-fund-expand-line">Invested {inr(h.invested)}</span>
+                  </div>
+                  <div className="gt-fund-expand-actions">
+                    <button
+                      type="button"
+                      className="gt-mini-btn fund-view-details"
+                      onClick={() => {
+                        haptics.tap()
+                        setOpenFundId(h.id)
+                        document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                      }}
+                    >
+                      View details
+                    </button>
+                    {onManageBuckets && (
+                      <button
+                        type="button"
+                        className="gt-mini-btn"
+                        onClick={() => {
+                          haptics.tap()
+                          onManageBuckets()
+                        }}
+                      >
+                        Transfer to goal
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="gt-mini-btn"
+                      onClick={() => {
+                        haptics.tap()
+                        onUpdateHoldings(
+                          holdings.map((x) => (sourceIds.includes(x.id) ? { ...x, hidden: !x.hidden } : x)),
+                        )
+                      }}
+                    >
+                      Hide
+                    </button>
+                    {!isCombinedRow && (
+                      <button
+                        type="button"
+                        className="gt-mini-btn danger"
+                        onClick={() => {
+                          haptics.tap()
+                          setConfirmRemoveId(h.id)
+                        }}
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )
         })}
@@ -2544,8 +1980,8 @@ export default function HoldingsTab({
                           </svg>
                         </span>
                         <span className="main">
-                          <b>{shortName(h.name)}</b>
-                          <span>{h.folio ? `Folio …${h.folio.replace(/\s+/g, '').slice(-4)} · ` : ''}Hidden</span>
+                          <b>{h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
+                          <span>Hidden</span>
                         </span>
                         <span className="amt">
                           <b>{inr(h.currentValue)}</b>

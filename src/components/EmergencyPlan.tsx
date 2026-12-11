@@ -116,7 +116,6 @@ export default function EmergencyPlan({
                     <b>
                       {st.bucketLabel ? `${st.bucketLabel} · ` : ''}
                       {st.name}
-                      {st.folio ? ` · Folio …${st.folio.replace(/\s+/g, '').slice(-4)}` : ''}
                     </b>
                     <span>
                       Gain ≈ {inr(st.gain)} · tax ≈ {inr(st.tax)} · {st.settlesIn}

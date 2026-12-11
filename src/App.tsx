@@ -1791,7 +1791,7 @@ export default function App() {
                 </div>
                 <button
                   type="button"
-                  className="gt-btn ghost"
+                  className="gt-btn"
                   onClick={() => {
                     setKpiSheet(null)
                     goTab('analysis')

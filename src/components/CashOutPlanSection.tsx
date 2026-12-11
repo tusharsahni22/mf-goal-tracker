@@ -73,7 +73,7 @@ export default function CashOutPlanSection({
       `Ready: ${inr(plan.readyToWithdraw)} · Shortfall: ${inr(plan.shortfall)}`,
       ...plan.steps.map(
         (s, i) =>
-          `${i + 1}. ${s.name}${s.folio ? ` (${s.folio})` : ''}: ${inr(s.amount)} · tax ≈ ${inr(s.tax)}`,
+          `${i + 1}. ${s.name}: ${inr(s.amount)} · tax ≈ ${inr(s.tax)}`,
       ),
       `Total tax ≈ ${inr(plan.totalTax)} · Net kept: ${inr(plan.netKept)}`,
     ]
@@ -168,7 +168,6 @@ export default function CashOutPlanSection({
               <span className="main">
                 <b>
                   {st.name}
-                  {st.folio ? ` · Folio …${st.folio.replace(/\s+/g, '').slice(-4)}` : ''}
                 </b>
                 <span>
                   Gain {inr(st.gain)} · {st.settlesIn}

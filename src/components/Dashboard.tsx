@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
 import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
 import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
@@ -1144,21 +1145,10 @@ export default function Dashboard({
             {upcoming.length > 0 && (
               <ul className="mt-3 divide-y text-sm" style={{ borderColor: 'var(--card-border)' }}>
                 {upcoming.map((u) => {
-                  const h = holdings.find((x) => x.id === u.sip.holdingId)
-                  const nameCount = holdings.filter((x) => x.name === u.sip.name).length
-                  const folioSuffix =
-                    nameCount > 1 && h?.folio
-                      ? ` · Folio …${h.folio.replace(/\s+/g, '').slice(-4)}`
-                      : ''
                   return (
                     <li key={u.sip.id} className="flex items-center justify-between gap-2 py-2">
                       <span className="min-w-0 truncate" style={{ color: 'var(--text-secondary)' }}>
                         {u.sip.name}
-                        {folioSuffix && (
-                          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                            {folioSuffix}
-                          </span>
-                        )}
                       </span>
                       <span className="shrink-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
                         {fmtDate(u.dueDate)} ({u.daysAway === 0 ? 'today' : `in ${u.daysAway}d`}) ·{' '}
@@ -2173,6 +2163,8 @@ export default function Dashboard({
                   .slice(0, 3)
                   .map((h) => {
                     const g = h.currentValue - h.invested
+                    const gp = h.invested > 0 ? (g / h.invested) * 100 : 0
+                    const via = brokerDisplayName(h.broker)
                     return (
                       <button key={h.id} type="button" className="gt-row" onClick={onGoFunds}>
                         <span className="ic gt-ic-gold" aria-hidden>
@@ -2181,13 +2173,13 @@ export default function Dashboard({
                           </svg>
                         </span>
                         <span className="main">
-                          <b className="truncate">{h.name}</b>
-                          <span>{h.folio ? `Folio ${h.folio}` : 'Manual holding'}{h.broker ? ` · ${h.broker}` : ''}</span>
+                          <b className="truncate">{h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
+                          <span>{via ? `${via} · ` : ''}{h.assetType && h.assetType !== 'mf' ? 'Other asset' : 'Mutual fund'}</span>
                         </span>
                         <span className="amt">
                           <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(h.currentValue)}</b>
                           <span style={{ color: g >= 0 ? 'var(--green)' : 'var(--red)' }}>
-                            {g >= 0 ? '+' : '−'}{inr(Math.abs(g))}
+                            Gain {g >= 0 ? '+' : '−'}{inr(Math.abs(g))}{h.invested > 0 ? ` (${g >= 0 ? '+' : ''}${pct(gp, 1)})` : ''}
                           </span>
                         </span>
                         <span className="chev" aria-hidden>
