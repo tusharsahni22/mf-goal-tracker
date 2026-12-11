@@ -11,16 +11,32 @@ export function brokerNameFromAdvisor(advisor: string | null | undefined): strin
   return afterSlash || null
 }
 
+const KNOWN_ADVISOR_CODES: Array<[RegExp, string]> = [
+  [/\b(INZ000208032|ARN[-\s]?111569)\b|nextbillion|\bgroww\b/i, 'Groww'],
+  [/\b(INZ000305337|INA100012190|INZ000303235|INA100014326|ARN[-\s]?165789)\b|indmoney|indstocks|finzoom/i, 'INDmoney'],
+  [/\b(INZ000038238|ARN[-\s]?147908)\b|zerodha/i, 'Zerodha Coin'],
+  [/\b(INZ000240532|ARN[-\s]?135648)\b|paytm/i, 'Paytm Money'],
+  [/\b(INA000006040|ARN[-\s]?112340)\b|kuvera|arevuk/i, 'Kuvera'],
+  [/\b(INZ000178034|ARN[-\s]?101460)\b|et\s?money/i, 'ET Money'],
+  [/\bINZ000161333\b|upstox/i, 'Upstox'],
+  [/\bINZ000205937\b|angel\s?one|angel\s?broking/i, 'Angel One'],
+  [/\bINZ000163138\b|\bdhan\b/i, 'Dhan'],
+  [/indstocks/i, 'INDstocks'],
+]
+
 /** Friendly broker name for the UI, or null when there is nothing to show. */
 export function brokerDisplayName(raw: string | null | undefined): string | null {
-  const name = brokerNameFromAdvisor(raw)
+  if (!raw) return null
+  const full = raw.trim()
+  if (!full) return null
+  for (const [pattern, label] of KNOWN_ADVISOR_CODES) {
+    if (pattern.test(full)) return label
+  }
+  const name = brokerNameFromAdvisor(full)
   if (!name) return null
   if (/^direct$/i.test(name)) return 'Direct'
   // Code-only advisor (the ARN repeated as the name, or a bare number) carries
-  // no distributor name — the plan is effectively direct.
+  // no known distributor name — the plan is effectively direct.
   if (/^(ARN|INA|INZ)[-\s]?\d+$/i.test(name) || /^\d+$/.test(name)) return 'Direct'
-  if (/indmoney/i.test(name)) return 'INDmoney'
-  if (/nextbillion/i.test(name)) return 'Groww'
-  if (/indstocks/i.test(name)) return 'INDstocks'
   return name
 }

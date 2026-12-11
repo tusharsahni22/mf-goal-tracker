@@ -263,6 +263,8 @@ export default function HoldingsTab({
   })
   // In-app confirms (no window.confirm — native dialogs are auto-dismissed by automated browsers).
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
+  const [brokerTagTarget, setBrokerTagTarget] = useState<{ ids: string[]; name: string } | null>(null)
+  const [brokerTagInput, setBrokerTagInput] = useState('')
   const [combineView, setCombineView] = useState<boolean>(() => {
     try {
       return localStorage.getItem('mf-goal-tracker-funds-combine-view') === 'true'
@@ -1749,7 +1751,6 @@ export default function HoldingsTab({
                       </b>
                       <span>
                         {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
-                        {h.folio ? ` · folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : ''}
                         {!pending ? formatHoldingXirr(xirr, h) : ''}
                         {!pending && dc ? ` · Today ${dc.amount >= 0 ? '+' : '−'}${inr(Math.abs(dc.amount))}` : ''}
                       </span>
@@ -2447,6 +2448,21 @@ export default function HoldingsTab({
                           Redeem preview
                         </button>
                       )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuHoldingId(null)
+                          setBrokerTagInput(via ?? '')
+                          setBrokerTagTarget({ ids: sourceIds, name: shortName(h.name) })
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8ZM7 7h.01" />
+                        </svg>
+                        Broker tag
+                      </button>
                       <button
                         type="button"
                         role="menuitem"
@@ -4448,6 +4464,93 @@ export default function HoldingsTab({
           document.body,
         )
       })()}
+
+      {brokerTagTarget &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Edit broker tag"
+          >
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setBrokerTagTarget(null)
+              }}
+            />
+            <div
+              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              style={{
+                background: 'var(--surface)',
+                borderTop: '1px solid var(--border)',
+                borderRadius: '32px 32px 0 0',
+                maxHeight: '88vh',
+                paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                color: 'var(--text)',
+              }}
+            >
+              <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
+              <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                Broker tag
+              </h3>
+              <p className="gt-sub mt-1">
+                Tag where you bought {brokerTagTarget.name}. CAS statements only include an advisor code when a platform reports one.
+              </p>
+              <div className="gt-chips" style={{ marginTop: 14 }}>
+                {['Groww', 'INDmoney', 'Zerodha Coin', 'Kuvera', 'Paytm Money', 'ET Money', 'Direct'].map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    className={brokerTagInput.trim().toLowerCase() === b.toLowerCase() ? 'on' : ''}
+                    onClick={() => {
+                      haptics.tap()
+                      setBrokerTagInput(b)
+                    }}
+                  >
+                    {b}
+                  </button>
+                ))}
+              </div>
+              <div className="gt-field">
+                <label htmlFor="gtBrokerTagInput">Broker / platform name</label>
+                <input
+                  id="gtBrokerTagInput"
+                  placeholder="e.g. Groww, INDmoney, Zerodha Coin"
+                  value={brokerTagInput}
+                  onChange={(e) => setBrokerTagInput(e.target.value)}
+                />
+              </div>
+              <button
+                type="button"
+                className="gt-btn"
+                onClick={() => {
+                  const nextBroker = brokerTagInput.trim() || null
+                  onUpdateHoldings(
+                    holdings.map((x) => (brokerTagTarget.ids.includes(x.id) ? { ...x, broker: nextBroker } : x)),
+                  )
+                  haptics.success()
+                  setBrokerTagTarget(null)
+                }}
+              >
+                Save broker tag
+              </button>
+              <button
+                type="button"
+                className="gt-btn ghost"
+                onClick={() => {
+                  haptics.tap()
+                  setBrokerTagTarget(null)
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }
