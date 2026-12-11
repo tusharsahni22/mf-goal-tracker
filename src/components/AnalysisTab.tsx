@@ -1152,7 +1152,13 @@ export default function AnalysisTab({
 
         <div className="gt-sub-head">Per-fund volatility &amp; drawdown</div>
         {(() => {
-          const mfHoldings = holdings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.schemeCode != null)
+          const seenSchemes = new Set<number>()
+          const mfHoldings = holdings.filter((h) => {
+            if ((h.assetType ?? 'mf') !== 'mf' || h.schemeCode == null) return false
+            if (seenSchemes.has(h.schemeCode)) return false
+            seenSchemes.add(h.schemeCode)
+            return true
+          })
           const riskRows = mfHoldings.map((h) => {
             const hist = h.schemeCode != null ? histories[h.schemeCode] : undefined
             const r = hist && hist.length >= 2 ? riskFromNavHistory(hist) : null
@@ -1220,38 +1226,53 @@ export default function AnalysisTab({
                 <>
                   <div className="gt-sub-head">Worst drawdown by fund</div>
                   <div className="gt-chart-wrap" style={{ marginTop: 10 }}>
-                    {ddRows
-                      .slice()
-                      .sort((a, b) => Math.abs(b.r?.maxDrawdownPct ?? 0) - Math.abs(a.r?.maxDrawdownPct ?? 0))
-                      .map(({ h, r }) => {
-                        const dd = r?.maxDrawdownPct ?? 0
-                        const w = Math.round((Math.abs(dd) / maxDdAbs) * 100)
-                        const isSel = hoveredDrawdownId === h.id
-                        return (
-                          <div
-                            key={h.id}
-                            className="gt-dd-row"
-                            tabIndex={0}
-                            role="button"
-                            onClick={() => setHoveredDrawdownId((cur) => (cur === h.id ? null : h.id))}
-                            onMouseEnter={() => setHoveredDrawdownId(h.id)}
-                            onMouseLeave={() => setHoveredDrawdownId(null)}
-                            aria-label={`${h.name.split(' — ')[0]} worst drawdown ${dd === 0 ? '0.0%' : `minus ${Math.abs(dd).toFixed(1)}%`}`}
-                          >
-                            <span className="gt-dd-label">{h.name.split(' — ')[0].replace(' Fund', '')}</span>
-                            <span className="gt-dd-track"><i style={{ width: `${w}%` }} /></span>
-                            <span className={`gt-dd-val${dd < 0 ? ' loss' : ''}`}>
-                              {dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
-                            </span>
-                            {isSel && (
-                              <span className="gt-sub" style={{ gridColumn: '1 / -1', marginTop: 4 }}>
-                                {h.name.split(' — ')[0]} · Worst drawdown {dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
-                                {r?.volatilityPct != null ? ` · Volatility ${r.volatilityPct.toFixed(1)}%` : ''}
-                              </span>
-                            )}
-                          </div>
-                        )
-                      })}
+                    {(() => {
+                      const sortedDd = ddRows
+                        .slice()
+                        .sort((a, b) => Math.abs(b.r?.maxDrawdownPct ?? 0) - Math.abs(a.r?.maxDrawdownPct ?? 0))
+                      const activeDdIdx = hoveredDrawdownId
+                        ? sortedDd.findIndex((x) => x.h.id === hoveredDrawdownId)
+                        : -1
+                      const activeDd = activeDdIdx >= 0 ? sortedDd[activeDdIdx] : null
+                      return (
+                        <>
+                          {sortedDd.map(({ h, r }) => {
+                            const dd = r?.maxDrawdownPct ?? 0
+                            const w = Math.round((Math.abs(dd) / maxDdAbs) * 100)
+                            return (
+                              <div
+                                key={h.id}
+                                className="gt-dd-row"
+                                tabIndex={0}
+                                role="button"
+                                onClick={() => setHoveredDrawdownId((cur) => (cur === h.id ? null : h.id))}
+                                onMouseEnter={() => setHoveredDrawdownId(h.id)}
+                                onMouseLeave={() => setHoveredDrawdownId(null)}
+                                aria-label={`${h.name.split(' — ')[0]} worst drawdown ${dd === 0 ? '0.0%' : `minus ${Math.abs(dd).toFixed(1)}%`}`}
+                              >
+                                <span className="gt-dd-label">{h.name.split(' — ')[0].replace(' Fund', '')}</span>
+                                <span className="gt-dd-track"><i style={{ width: `${w}%` }} /></span>
+                                <span className={`gt-dd-val${dd < 0 ? ' loss' : ''}`}>
+                                  {dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
+                                </span>
+                              </div>
+                            )
+                          })}
+                          {activeDd && (
+                            <div
+                              className="gt-chart-tip show"
+                              role="status"
+                              style={{
+                                left: '50%',
+                                top: `${Math.round(((activeDdIdx + 0.5) / sortedDd.length) * 100)}%`,
+                              }}
+                            >
+                              {`${activeDd.h.name.split(' — ')[0]}\nWorst drawdown: ${(activeDd.r?.maxDrawdownPct ?? 0) === 0 ? '0.0%' : `−${Math.abs(activeDd.r?.maxDrawdownPct ?? 0).toFixed(1)}%`}${activeDd.r?.volatilityPct != null ? `\nVolatility: ${activeDd.r.volatilityPct.toFixed(1)}%` : ''}`}
+                            </div>
+                          )}
+                        </>
+                      )
+                    })()}
                   </div>
                 </>
               )}

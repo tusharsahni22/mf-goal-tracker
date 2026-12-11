@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { fifoGains } from '../analysis'
+import { realXirr } from '../cpi'
+import { xirr } from '../xirr'
 import type { Holding } from '../types'
 
 describe('F3 fifoGains asset-class tax rules', () => {
@@ -43,5 +45,12 @@ describe('F3 fifoGains asset-class tax rules', () => {
     expect(g.stcg).toBe(0)
     expect(g.ltcgExempt).toBe(125000)
     expect(g.ltcgTaxable).toBeCloseTo(25000, 1)
+  })
+})
+
+describe('Same-day XIRR guard', () => {
+  it('returns null instead of -97% when all cashflows are on the same day', () => {
+    expect(xirr([{ date: '2026-12-12', amount: 10000 }], 10000, '2026-12-12')).toBeNull()
+    expect(realXirr([{ date: '2026-12-12', amount: 10000 }], 10000, '2026-12-12')).toBeNull()
   })
 })

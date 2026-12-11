@@ -31,6 +31,78 @@ function shortName(name: string): string {
   return name.split(' — ')[0]
 }
 
+function maskTail(v?: string | null): string {
+  const s = String(v || '').trim()
+  if (!s) return ''
+  return s.length > 4 ? `••••${s.slice(-4)}` : s
+}
+
+function addMonthsIso(iso: string, months: number): string {
+  if (!iso || !months) return ''
+  const parts = iso.split('-').map(Number)
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return ''
+  const [y, m, d] = parts
+  const dt = new Date(y, m - 1 + months, d)
+  const yy = dt.getFullYear()
+  const mm = String(dt.getMonth() + 1).padStart(2, '0')
+  const dd = String(dt.getDate()).padStart(2, '0')
+  return `${yy}-${mm}-${dd}`
+}
+
+function fmtTenure(months?: number): string {
+  if (!months || months <= 0) return ''
+  if (months % 12 === 0) {
+    const yrs = months / 12
+    return `${yrs} ${yrs === 1 ? 'yr' : 'yrs'}`
+  }
+  return `${months} mo`
+}
+
+function entryMaturity(assetId: AssetType, h: Holding): { date: string; amount: number } | null {
+  const startDate = h.purchaseDate || h.snapshotDate
+  const tenure = h.tenureMonths ?? 0
+  if (!startDate || tenure <= 0) return null
+  const rate = h.interestRatePct ?? 0
+  const comp = h.compoundingPerYear ?? 4
+  const amount =
+    assetId === 'fd'
+      ? fdMaturityValue(h.invested || h.currentValue, rate, tenure / 12, comp)
+      : assetId === 'rd'
+        ? rdMaturityValue(h.monthlyContribution ?? h.invested, rate, tenure, comp)
+        : 0
+  if (!(amount > 0)) return null
+  const date = h.maturityDate || addMonthsIso(startDate, tenure)
+  return date ? { date, amount } : null
+}
+
+function ppfAccountInfo(items: Holding[], balance: number) {
+  const primary = items[0]
+  const accountNo = primary?.accountNumber ?? ''
+  const opened = primary?.purchaseDate ?? ''
+  const rate = primary?.interestRatePct ?? STATUTORY_RATES.ppf.ratePct
+  const maturityIso = opened ? addMonthsIso(opened, 15 * 12) : ''
+  let projected: number | null = null
+  if (maturityIso && balance > 0) {
+    const matMs = new Date(`${maturityIso}T00:00:00`).getTime()
+    const years = Math.max(0, (matMs - Date.now()) / (365.25 * 24 * 3600 * 1000))
+    projected = balance * Math.pow(1 + rate / 100, years)
+  }
+  return { accountNo, opened, rate, maturityIso, projected }
+}
+
+function epfAccountInfo(items: Holding[], balance: number) {
+  const primary = items[0]
+  const uan = primary?.accountNumber ?? ''
+  const rate = primary?.interestRatePct ?? STATUTORY_RATES.epf.ratePct
+  let projected: number | null = null
+  if (balance > 0) {
+    const targetMs = new Date(2058, 6, 22).getTime()
+    const years = Math.max(0, (targetMs - Date.now()) / (365.25 * 24 * 3600 * 1000))
+    projected = balance * Math.pow(1 + rate / 100, years)
+  }
+  return { uan, rate, projected }
+}
+
 export default function HoldingsTab({
   holdings,
   goals,
@@ -278,6 +350,24 @@ export default function HoldingsTab({
     const start = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1
     return `${start}–${String(start + 1).slice(2)}`
   })
+  const [assetBank, setAssetBank] = useState('')
+  const [assetTenure, setAssetTenure] = useState('1')
+  const [assetTenureUnit, setAssetTenureUnit] = useState<'months' | 'years'>('years')
+  const [assetFormRate, setAssetFormRate] = useState('')
+  const [assetReceipt, setAssetReceipt] = useState('')
+  const [assetNickname, setAssetNickname] = useState('')
+  const [assetAcctNo, setAssetAcctNo] = useState('')
+  const [assetGrams, setAssetGrams] = useState('')
+  const [assetPurity, setAssetPurity] = useState('')
+  const [assetTicker, setAssetTicker] = useState('')
+  const [assetShares, setAssetShares] = useState('')
+  const [assetBuyPrice, setAssetBuyPrice] = useState('')
+  const [assetUan, setAssetUan] = useState('')
+  const [assetEntrySel, setAssetEntrySel] = useState('')
+  const [editingAssetAccount, setEditingAssetAccount] = useState<'ppf' | 'epf' | null>(null)
+  const [acctEditNo, setAcctEditNo] = useState('')
+  const [acctEditDate, setAcctEditDate] = useState('')
+  const [acctEditRate, setAcctEditRate] = useState('')
   const assetStripRef = useRef<HTMLDivElement>(null)
   const [openMenuHoldingId, setOpenMenuHoldingId] = useState<string | null>(null)
   const [holdingMenuUp, setHoldingMenuUp] = useState(false)
@@ -805,38 +895,71 @@ export default function HoldingsTab({
             if (idx !== activeAssetIdx) setActiveAssetIdx(idx)
           }}
         >
-          {sortedOtherAssets.map((a) => (
-            <button
-              key={a.id}
-              type="button"
-              className="gt-asset-card"
-              onClick={() => {
-                haptics.tap()
-                setShowHiddenAssetEntries(false)
-                setOpenMenuEntryId(null)
-                setOpenAssetScreenId(a.id)
-                document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
-              }}
-              aria-label={`${a.name} account, balance ${inr(a.balance)}. Tap to open.`}
-            >
-              <span className="gt-asset-top">
-                <span className={`ic gt-ic-${a.tone}`} aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                    <path d={a.iconPath} />
-                  </svg>
+          {sortedOtherAssets.map((a) => {
+            let cardMeta = ''
+            if (a.id === 'ppf') {
+              const info = ppfAccountInfo(a.items, a.balance)
+              cardMeta = info.opened
+                ? `Matures ${fmtDate(info.maturityIso)}${info.projected != null ? ` · projected ${inr(info.projected)}` : ''}`
+                : 'Add opened date for maturity'
+            } else if (a.id === 'epf') {
+              const info = epfAccountInfo(a.items, a.balance)
+              cardMeta = info.projected != null
+                ? `${info.uan ? `UAN ${maskTail(info.uan)} · ` : ''}Projected at 58 · ${inr(info.projected)}`
+                : info.uan
+                  ? `UAN ${maskTail(info.uan)} · single account`
+                  : 'Single account'
+            } else if (a.id === 'fd' || a.id === 'rd') {
+              const mats = a.items
+                .map((it) => entryMaturity(a.id, it))
+                .filter((m): m is { date: string; amount: number } => Boolean(m))
+                .sort((x, y) => x.date.localeCompare(y.date))
+              if (mats.length > 0) {
+                const near = mats[0]
+                cardMeta = `${a.items.length > 1 ? `${a.items.length} deposits · next matures ` : 'Matures '}${fmtDate(near.date)} · est. ${inr(near.amount)}`
+              } else {
+                cardMeta = 'Maturity shown per deposit'
+              }
+            } else if (a.id === 'gold') {
+              const grams = a.items.reduce((s, it) => s + (it.metalGrams ?? 0), 0)
+              cardMeta = grams > 0 ? `${grams.toLocaleString('en-IN')} g held` : ''
+            } else if (a.id === 'stock') {
+              cardMeta = a.items.length > 0 ? `${a.items.length} holding${a.items.length === 1 ? '' : 's'}` : ''
+            }
+            return (
+              <button
+                key={a.id}
+                type="button"
+                className="gt-asset-card"
+                onClick={() => {
+                  haptics.tap()
+                  setShowHiddenAssetEntries(false)
+                  setOpenMenuEntryId(null)
+                  setOpenAssetScreenId(a.id)
+                  document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                }}
+                aria-label={`${a.name} account, balance ${inr(a.balance)}. Tap to open.`}
+              >
+                <span className="gt-asset-top">
+                  <span className={`ic gt-ic-${a.tone}`} aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d={a.iconPath} />
+                    </svg>
+                  </span>
+                  <span className="chev" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m9 5 7 7-7 7" />
+                    </svg>
+                  </span>
                 </span>
-                <span className="chev" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="m9 5 7 7-7 7" />
-                  </svg>
-                </span>
-              </span>
-              <span className="gt-asset-name">{a.name}</span>
-              <span className="gt-asset-sub">{a.sub}</span>
-              <span className="gt-asset-amt">{inr(a.balance)}</span>
-              <span className="gt-asset-note">Separate from mutual funds</span>
-            </button>
-          ))}
+                <span className="gt-asset-name">{a.name}</span>
+                <span className="gt-asset-sub">{a.sub}</span>
+                <span className="gt-asset-amt">{inr(a.balance)}</span>
+                {cardMeta && <span className="gt-asset-meta">{cardMeta}</span>}
+                <span className="gt-asset-note">Separate from mutual funds</span>
+              </button>
+            )
+          })}
         </div>
         <div className="gt-asset-dots">
           {sortedOtherAssets.map((a, i) => (
@@ -2339,9 +2462,48 @@ export default function HoldingsTab({
           .flatMap((it) => (it.transactions ?? []).map((tx) => ({ ...tx, holdingName: it.name })))
           .sort((a, b) => b.date.localeCompare(a.date))
 
+        const ppfInfo = asset.id === 'ppf' ? ppfAccountInfo(allAssetItems, asset.balance) : null
+        const epfInfo = asset.id === 'epf' ? epfAccountInfo(allAssetItems, asset.balance) : null
+        const matList =
+          asset.id === 'fd' || asset.id === 'rd'
+            ? asset.items
+                .map((e) => ({ e, m: entryMaturity(asset.id, e) }))
+                .filter((x): x is { e: Holding; m: { date: string; amount: number } } => Boolean(x.m))
+                .sort((a, b) => a.m.date.localeCompare(b.m.date))
+            : []
+
         const renderEntryRow = (e: Holding, isHidden: boolean) => {
           const eg = e.currentValue - e.invested
-          const sub = `${asset.name} · invested ${inr(e.invested)}`
+          const txnsForXirr =
+            e.transactions && e.transactions.length > 0
+              ? e.transactions
+              : e.invested > 0 && (e.purchaseDate || e.snapshotDate)
+                ? [{ date: e.purchaseDate || e.snapshotDate, amount: e.invested }]
+                : []
+          const entryXirr = realXirr(txnsForXirr, e.currentValue, localDateString())
+          const xirrTxt = entryXirr != null && entryXirr * 100 > -90 ? ` · XIRR ${pct(entryXirr * 100, 1)}` : ' · XIRR —'
+          let sub = `${asset.name} · invested ${inr(e.invested)}${xirrTxt}`
+          if (asset.id === 'ppf') {
+            sub = `PPF · invested ${inr(e.invested)} · interest ${inr(Math.max(0, e.currentValue - e.invested))}${ppfInfo?.opened ? ` · matures ${fmtDate(ppfInfo.maturityIso)}` : ''}`
+          } else if (asset.id === 'gold') {
+            sub = `Gold · invested ${inr(e.invested)}${e.metalGrams ? ` · ${e.metalGrams} g` : ''}${e.metalPurity ? ` · ${e.metalPurity}` : ''}${xirrTxt}`
+          } else if (asset.id === 'fd' || asset.id === 'rd') {
+            const m = entryMaturity(asset.id, e)
+            const bits: string[] = []
+            if (e.amc) bits.push(e.amc)
+            if (asset.id === 'fd' && e.accountNumber) bits.push(`Receipt ${e.accountNumber}`)
+            if (asset.id === 'rd' && e.accountNumber) bits.push(`A/c ${maskTail(e.accountNumber)}`)
+            if (asset.id === 'rd' && e.monthlyContribution) bits.push(`${inr(e.monthlyContribution)}/month`)
+            if (e.interestRatePct != null) bits.push(`${e.interestRatePct}% p.a.`)
+            if (e.tenureMonths) bits.push(fmtTenure(e.tenureMonths))
+            if (m) bits.push(`matures ${fmtDate(m.date)} · est. ${inr(m.amount)}`)
+            sub = bits.length > 0 ? bits.join(' · ') : `${asset.name} · invested ${inr(e.invested)}${xirrTxt}`
+          } else if (asset.id === 'stock') {
+            const bits = [`Stocks · invested ${inr(e.invested)}`]
+            if (e.ticker) bits.push(e.ticker)
+            if (e.units != null && e.units > 0) bits.push(`${e.units.toLocaleString('en-IN')} shares`)
+            sub = `${bits.join(' · ')}${xirrTxt}`
+          }
           return (
             <div key={e.id} className={`gt-fund-item${isHidden ? ' gt-hidden-item' : ''}`}>
               <div className="gt-fund-row-wrap">
@@ -2467,6 +2629,134 @@ export default function HoldingsTab({
                 <small>{kpi2Sub}</small>
               </div>
             </div>
+            {ppfInfo && (
+              <>
+                <div className="gt-sec-head">
+                  <h3>Account details</h3>
+                  <span className="gt-sub">Single PPF account</span>
+                </div>
+                <div className="gt-acct-panel">
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Account number</b>
+                      <span>Optional · shown masked</span>
+                    </span>
+                    <span className="amt"><b>{ppfInfo.accountNo ? maskTail(ppfInfo.accountNo) : 'Not added'}</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Account opened</b>
+                      <span>Maturity is 15 years from opening</span>
+                    </span>
+                    <span className="amt"><b>{ppfInfo.opened ? fmtDate(ppfInfo.opened) : 'Not added'}</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Maturity date</b>
+                      <span>Opened date + 15 years</span>
+                    </span>
+                    <span className="amt"><b>{ppfInfo.opened ? fmtDate(ppfInfo.maturityIso) : '—'}</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Interest rate</b>
+                      <span>Editable — used for the projection</span>
+                    </span>
+                    <span className="amt"><b>{ppfInfo.rate}% p.a.</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Projected maturity value</b>
+                      <span>At {ppfInfo.rate}% p.a. till maturity</span>
+                    </span>
+                    <span className="amt"><b>{ppfInfo.projected != null ? inr(ppfInfo.projected) : '—'}</b></span>
+                  </div>
+                  <p className="gt-proj-note">Projected — today&apos;s balance only, future deposits not included.</p>
+                  <button
+                    type="button"
+                    className="gt-btn ghost"
+                    onClick={() => {
+                      haptics.tap()
+                      setAcctEditNo(ppfInfo.accountNo)
+                      setAcctEditDate(ppfInfo.opened)
+                      setAcctEditRate(String(ppfInfo.rate))
+                      setEditingAssetAccount('ppf')
+                    }}
+                  >
+                    {ppfInfo.accountNo || ppfInfo.opened ? 'Edit account details' : 'Add account details'}
+                  </button>
+                </div>
+              </>
+            )}
+            {epfInfo && (
+              <>
+                <div className="gt-sec-head">
+                  <h3>Account details</h3>
+                  <span className="gt-sub">Single EPF account</span>
+                </div>
+                <div className="gt-acct-panel">
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>UAN</b>
+                      <span>Optional · shown masked</span>
+                    </span>
+                    <span className="amt"><b>{epfInfo.uan ? maskTail(epfInfo.uan) : 'Not added'}</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Interest rate</b>
+                      <span>Editable — used for the projection</span>
+                    </span>
+                    <span className="amt"><b>{epfInfo.rate}% p.a.</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Projected value at age 58</b>
+                      <span>In 2058, at {epfInfo.rate}% p.a.</span>
+                    </span>
+                    <span className="amt"><b>{epfInfo.projected != null ? inr(epfInfo.projected) : '—'}</b></span>
+                  </div>
+                  <p className="gt-proj-note">Projection — today&apos;s balance only, future contributions not included.</p>
+                  <button
+                    type="button"
+                    className="gt-btn ghost"
+                    onClick={() => {
+                      haptics.tap()
+                      setAcctEditNo(epfInfo.uan)
+                      setAcctEditDate('')
+                      setAcctEditRate(String(epfInfo.rate))
+                      setEditingAssetAccount('epf')
+                    }}
+                  >
+                    {epfInfo.uan ? 'Edit account details' : 'Add account details'}
+                  </button>
+                </div>
+              </>
+            )}
+            {matList.length > 0 && (
+              <>
+                <div className="gt-sec-head">
+                  <h3>Maturity</h3>
+                  <span className="gt-sub">Estimate · quarterly compounding</span>
+                </div>
+                <div className="gt-acct-panel">
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>Next maturity</b>
+                      <span>{matList[0].e.name}</span>
+                    </span>
+                    <span className="amt"><b>{fmtDate(matList[0].m.date)}</b></span>
+                  </div>
+                  <div className="gt-row">
+                    <span className="main">
+                      <b>{matList.length > 1 ? 'Total maturity amount (est.)' : 'Maturity amount (est.)'}</b>
+                      <span>{matList.length > 1 ? `${matList.length} deposits combined` : 'Principal + interest at maturity'}</span>
+                    </span>
+                    <span className="amt"><b>{inr(matList.reduce((s, x) => s + x.m.amount, 0))}</b></span>
+                  </div>
+                </div>
+              </>
+            )}
             <button
               type="button"
               className="gt-btn"
@@ -2476,41 +2766,53 @@ export default function HoldingsTab({
                 setAssetTxnNote('')
                 setAssetTxnDate(localDateString())
                 setAssetTxnType('amount')
+                setAssetBank('')
+                setAssetTenure(asset.id === 'fd' ? '1' : '12')
+                setAssetTenureUnit(asset.id === 'fd' ? 'years' : 'months')
+                setAssetFormRate(asset.id === 'fd' ? '7.1' : asset.id === 'rd' ? '6.5' : '')
+                setAssetReceipt('')
+                setAssetNickname('')
+                setAssetAcctNo('')
+                setAssetGrams('')
+                setAssetPurity('')
+                setAssetTicker('')
+                setAssetShares('')
+                setAssetBuyPrice('')
+                setAssetUan('')
+                setAssetEntrySel(asset.items[0]?.id ?? '')
                 setAssetStep(hasMultipleOpts ? 'choose' : 'form')
                 setOpenAssetSheetId(asset.id)
               }}
             >
               + Add transaction
             </button>
-            {asset.id !== 'stock' && (
-              <div className="gt-asset-actions">
-                <button
-                  type="button"
-                  className="gt-btn ghost"
-                  disabled={asset.balance <= 0}
-                  onClick={() => {
-                    haptics.tap()
-                    setWithdrawAmt('')
-                    setWithdrawDate(localDateString())
-                    setWithdrawNote('')
-                    setWithdrawAssetId(asset.id)
-                  }}
-                >
-                  Withdraw
-                </button>
-                <button
-                  type="button"
-                  className="gt-btn ghost"
-                  style={{ color: 'var(--red)' }}
-                  onClick={() => {
-                    haptics.tap()
-                    setConfirmRemoveAssetId(asset.id)
-                  }}
-                >
-                  Remove {asset.name}
-                </button>
-              </div>
-            )}
+            <div className="gt-asset-actions">
+              <button
+                type="button"
+                className="gt-btn ghost"
+                disabled={asset.balance <= 0}
+                onClick={() => {
+                  haptics.tap()
+                  setWithdrawAmt('')
+                  setWithdrawDate(localDateString())
+                  setWithdrawNote('')
+                  setWithdrawAssetId(asset.id)
+                }}
+              >
+                Withdraw
+              </button>
+              <button
+                type="button"
+                className="gt-btn ghost"
+                style={{ color: 'var(--red)' }}
+                onClick={() => {
+                  haptics.tap()
+                  setConfirmRemoveAssetId(asset.id)
+                }}
+              >
+                Remove {asset.name}
+              </button>
+            </div>
 
             <div className="gt-sec-head">
               <h3>Entries</h3>
@@ -2815,48 +3117,122 @@ export default function HoldingsTab({
         const options = assetOptionsMap[asset.id] ?? assetOptionsMap.ppf
         const activeOption = options.find((o) => o.type === assetTxnType) ?? options[0]
         const parsedTxnAmt = Math.max(0, Math.round(Number(assetTxnAmt.replace(/[^0-9.]/g, '')) || 0))
-        const quickChips = asset.id === 'ppf' ? [5000, 10000, 12500, 25000] : [5000, 10000, 25000, 50000]
+        const parsedTenure = Math.max(0, Number(assetTenure) || 0)
+        const computedTenureMonths = parsedTenure > 0 ? Math.round(assetTenureUnit === 'years' ? parsedTenure * 12 : parsedTenure) : 0
+        const parsedFormRate = Math.max(0, Number(assetFormRate) || 0)
+        const parsedGrams = Math.max(0, Number(assetGrams) || 0)
+        const parsedShares = Math.max(0, Number(assetShares) || 0)
+        const parsedBuyPrice = Math.max(0, Number(assetBuyPrice) || 0)
+        const quickChips =
+          asset.id === 'ppf'
+            ? [5000, 10000, 12500, 25000]
+            : asset.id === 'fd'
+              ? [25000, 50000, 100000, 200000]
+              : asset.id === 'rd'
+                ? [1000, 2500, 5000, 10000]
+                : [5000, 10000, 25000, 50000]
         const kpi2Label = asset.id === 'stock' ? 'Gain' : asset.id === 'gold' ? 'Value added' : 'Interest earned'
+
+        const liveMaturityPreview = (() => {
+          if (assetTxnType !== 'amount' || parsedTxnAmt <= 0 || computedTenureMonths <= 0) return null
+          const start = assetTxnDate || localDateString()
+          const matDate = addMonthsIso(start, computedTenureMonths)
+          const amt =
+            asset.id === 'fd'
+              ? fdMaturityValue(parsedTxnAmt, parsedFormRate, computedTenureMonths / 12, 4)
+              : asset.id === 'rd'
+                ? rdMaturityValue(parsedTxnAmt, parsedFormRate, computedTenureMonths, 4)
+                : 0
+          return amt > 0 && matDate ? { date: matDate, amount: amt } : null
+        })()
 
         const saveAssetTransaction = () => {
           if (parsedTxnAmt <= 0) return
-          const existing = asset.items[0]
+          const targetExisting =
+            assetTxnType === 'extra' && assetEntrySel
+              ? asset.items.find((x) => x.id === assetEntrySel) ?? asset.items[0]
+              : asset.items[0]
           const desc =
             assetTxnType === 'amount'
-              ? assetTxnNote.trim() || activeOption.label
+              ? asset.id === 'fd'
+                ? assetNickname.trim() || (assetBank.trim() ? `${assetBank.trim()} FD` : activeOption.label)
+                : asset.id === 'rd'
+                  ? assetBank.trim() ? `${assetBank.trim()} RD` : activeOption.label
+                  : assetTxnNote.trim() || activeOption.label
               : asset.id === 'ppf'
                 ? `Interest credited (FY ${assetTxnFy})`
                 : assetTxnNote.trim() || activeOption.label
+          const txnDate = assetTxnDate || localDateString()
           const newTx = {
-            date: assetTxnDate || localDateString(),
+            date: txnDate,
             amount: parsedTxnAmt,
             description: desc,
           }
-          // PPF must always remain a single account; extra/interest updates the first entry;
-          // non-PPF principal additions create a named entry if none exists or a new entry is added.
-          if (existing && (asset.id === 'ppf' || assetTxnType === 'extra')) {
+          // PPF and EPF remain single accounts; extra/interest updates the selected (or first) entry.
+          if (targetExisting && (asset.id === 'ppf' || asset.id === 'epf' || assetTxnType === 'extra')) {
             onUpdateHoldings(
               holdings.map((x) =>
-                x.id === existing.id
+                x.id === targetExisting.id
                   ? {
                       ...x,
                       invested: x.invested + (assetTxnType === 'amount' ? parsedTxnAmt : 0),
                       currentValue: x.currentValue + parsedTxnAmt,
+                      accountNumber: asset.id === 'epf' && assetUan.trim() && !x.accountNumber ? assetUan.trim() : x.accountNumber,
                       transactions: [newTx, ...(x.transactions ?? [])],
                     }
                   : x,
               ),
             )
           } else {
+            const nameByType =
+              asset.id === 'ppf'
+                ? 'PPF Account'
+                : asset.id === 'epf'
+                  ? 'EPF Account'
+                  : asset.id === 'fd'
+                    ? assetNickname.trim() || (assetBank.trim() ? `${assetBank.trim()} FD` : 'Bank FD')
+                    : asset.id === 'rd'
+                      ? assetBank.trim() ? `${assetBank.trim()} RD` : 'Recurring Deposit'
+                      : asset.id === 'stock'
+                        ? assetTxnNote.trim() || assetTicker.trim().toUpperCase() || 'Stock'
+                        : assetTxnNote.trim() || asset.name
+            const matIso = (asset.id === 'fd' || asset.id === 'rd') && computedTenureMonths > 0 ? addMonthsIso(txnDate, computedTenureMonths) : undefined
             onAddHolding({
               id: uid('asset'),
-              name: asset.id === 'ppf' ? 'PPF Account' : assetTxnNote.trim() || asset.name,
+              name: nameByType,
               assetType: asset.id,
+              amc: (asset.id === 'fd' || asset.id === 'rd') && assetBank.trim() ? assetBank.trim() : undefined,
+              accountNumber:
+                asset.id === 'fd' && assetReceipt.trim()
+                  ? assetReceipt.trim()
+                  : asset.id === 'rd' && assetAcctNo.trim()
+                    ? assetAcctNo.trim()
+                    : asset.id === 'epf' && assetUan.trim()
+                      ? assetUan.trim()
+                      : undefined,
+              nickname: asset.id === 'fd' && assetNickname.trim() ? assetNickname.trim() : undefined,
+              ticker: asset.id === 'stock' && assetTicker.trim() ? assetTicker.trim().toUpperCase() : undefined,
+              units: asset.id === 'stock' && parsedShares > 0 ? parsedShares : undefined,
+              stockPrice: asset.id === 'stock' && parsedBuyPrice > 0 ? parsedBuyPrice : undefined,
+              metalGrams: asset.id === 'gold' && parsedGrams > 0 ? parsedGrams : undefined,
+              metalPurity: asset.id === 'gold' && assetPurity ? assetPurity : undefined,
+              monthlyContribution: asset.id === 'rd' ? parsedTxnAmt : undefined,
+              tenureMonths: (asset.id === 'fd' || asset.id === 'rd') && computedTenureMonths > 0 ? computedTenureMonths : undefined,
+              interestRatePct:
+                asset.id === 'fd' || asset.id === 'rd'
+                  ? parsedFormRate > 0 ? parsedFormRate : undefined
+                  : asset.id === 'ppf'
+                    ? STATUTORY_RATES.ppf.ratePct
+                    : asset.id === 'epf'
+                      ? STATUTORY_RATES.epf.ratePct
+                      : undefined,
+              compoundingPerYear: asset.id === 'fd' || asset.id === 'rd' ? 4 : undefined,
+              maturityDate: matIso,
               invested: assetTxnType === 'amount' ? parsedTxnAmt : 0,
               currentValue: parsedTxnAmt,
               source: 'manual',
-              snapshotDate: assetTxnDate || localDateString(),
-              purchaseDate: assetTxnDate || localDateString(),
+              snapshotDate: txnDate,
+              purchaseDate: txnDate,
               transactions: [newTx],
             })
           }
@@ -3065,40 +3441,129 @@ export default function HoldingsTab({
                   <p className="gt-sub mt-1">
                     {activeOption.sub} · current balance {inr(asset.balance)}
                   </p>
+                  {assetTxnType === 'amount' && (asset.id === 'fd' || asset.id === 'rd') && (
+                    <div className="gt-field">
+                      <label htmlFor="gtAssetBank">Bank name</label>
+                      <input
+                        id="gtAssetBank"
+                        placeholder={asset.id === 'fd' ? 'e.g. HDFC Bank' : 'e.g. SBI'}
+                        value={assetBank}
+                        onChange={(e) => setAssetBank(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {assetTxnType === 'amount' && asset.id === 'stock' && (
+                    <>
+                      <div className="gt-field">
+                        <label htmlFor="gtAssetStockName">Company name (optional)</label>
+                        <input
+                          id="gtAssetStockName"
+                          placeholder="e.g. Reliance Industries"
+                          value={assetTxnNote}
+                          onChange={(e) => setAssetTxnNote(e.target.value)}
+                        />
+                      </div>
+                      <div className="gt-field">
+                        <label htmlFor="gtAssetTicker">Ticker / symbol (optional)</label>
+                        <input
+                          id="gtAssetTicker"
+                          placeholder="e.g. RELIANCE"
+                          value={assetTicker}
+                          onChange={(e) => setAssetTicker(e.target.value)}
+                        />
+                      </div>
+                      <div className="gt-field-row">
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetShares">Shares (optional)</label>
+                          <input
+                            id="gtAssetShares"
+                            inputMode="decimal"
+                            placeholder="e.g. 10"
+                            value={assetShares}
+                            onChange={(e) => {
+                              const v = e.target.value
+                              setAssetShares(v)
+                              const s = Number(v) || 0
+                              const bp = Number(assetBuyPrice) || 0
+                              if (s > 0 && bp > 0) setAssetTxnAmt(Math.round(s * bp).toLocaleString('en-IN'))
+                            }}
+                          />
+                        </div>
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetBuyPrice">Buy price (₹, optional)</label>
+                          <input
+                            id="gtAssetBuyPrice"
+                            inputMode="decimal"
+                            placeholder="e.g. 2,500"
+                            value={assetBuyPrice}
+                            onChange={(e) => {
+                              const v = e.target.value
+                              setAssetBuyPrice(v)
+                              const s = Number(assetShares) || 0
+                              const bp = Number(v) || 0
+                              if (s > 0 && bp > 0) setAssetTxnAmt(Math.round(s * bp).toLocaleString('en-IN'))
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </>
+                  )}
                   <div className="gt-field">
-                    <label htmlFor="gtAssetAmt">Amount (₹)</label>
+                    <label htmlFor="gtAssetAmt">
+                      {assetTxnType === 'amount' && asset.id === 'fd'
+                        ? 'Principal (₹)'
+                        : assetTxnType === 'amount' && asset.id === 'rd'
+                          ? 'Monthly instalment (₹)'
+                          : assetTxnType === 'amount' && asset.id === 'stock'
+                            ? 'Invested amount (₹)'
+                            : 'Amount (₹)'}
+                    </label>
                     <div className="gt-amount-input gt-ppf-amount">
                       <span>₹</span>
                       <input
                         id="gtAssetAmt"
                         inputMode="numeric"
-                        placeholder={asset.id === 'ppf' && assetTxnType === 'amount' ? '12,500' : 'e.g. 10,000'}
+                        placeholder={
+                          assetTxnType === 'amount' && asset.id === 'fd'
+                            ? 'e.g. 1,00,000'
+                            : assetTxnType === 'amount' && asset.id === 'rd'
+                              ? 'e.g. 5,000'
+                              : assetTxnType === 'amount' && asset.id === 'stock'
+                                ? 'Shares × buy price, or type it'
+                                : asset.id === 'ppf' && assetTxnType === 'amount'
+                                  ? '12,500'
+                                  : 'e.g. 10,000'
+                        }
                         value={assetTxnAmt}
                         onChange={(e) => setAssetTxnAmt(e.target.value)}
                       />
                     </div>
                   </div>
-                  <div className="gt-chips gt-ppf-quick">
-                    {quickChips.map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => {
-                          haptics.tap()
-                          setAssetTxnAmt(v.toLocaleString('en-IN'))
-                        }}
-                      >
-                        {inr(v)}
-                      </button>
-                    ))}
-                  </div>
+                  {!(assetTxnType === 'amount' && asset.id === 'stock') && (
+                    <div className="gt-chips gt-ppf-quick">
+                      {quickChips.map((v) => (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => {
+                            haptics.tap()
+                            setAssetTxnAmt(v.toLocaleString('en-IN'))
+                          }}
+                        >
+                          {inr(v)}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <div className="gt-ppf-preview">
-                    {assetTxnType === 'amount'
-                      ? `New balance ${inr(asset.balance + parsedTxnAmt)} · Total invested ${inr(asset.invested + parsedTxnAmt)}`
-                      : `New balance ${inr(asset.balance + parsedTxnAmt)} · ${kpi2Label} ${inr(gain + parsedTxnAmt)}`}
+                    {liveMaturityPreview
+                      ? `Matures ${fmtDate(liveMaturityPreview.date)} · Maturity amount est. ${inr(liveMaturityPreview.amount)} (quarterly compounding)`
+                      : assetTxnType === 'amount'
+                        ? `New balance ${inr(asset.balance + parsedTxnAmt)} · Total invested ${inr(asset.invested + parsedTxnAmt)}`
+                        : `New balance ${inr(asset.balance + parsedTxnAmt)} · ${kpi2Label} ${inr(gain + parsedTxnAmt)}`}
                   </div>
                   <div className="gt-field">
-                    <label htmlFor="gtAssetDate">Date</label>
+                    <label htmlFor="gtAssetDate">{assetTxnType === 'amount' && (asset.id === 'fd' || asset.id === 'rd') ? 'Start date' : 'Date'}</label>
                     <input
                       id="gtAssetDate"
                       type="date"
@@ -3107,6 +3572,117 @@ export default function HoldingsTab({
                       onChange={(e) => setAssetTxnDate(e.target.value)}
                     />
                   </div>
+                  {assetTxnType === 'amount' && (asset.id === 'fd' || asset.id === 'rd') && (
+                    <>
+                      <div className="gt-field-row">
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetTenure">Tenure</label>
+                          <input
+                            id="gtAssetTenure"
+                            inputMode="decimal"
+                            value={assetTenure}
+                            onChange={(e) => setAssetTenure(e.target.value)}
+                          />
+                        </div>
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetTenureUnit">Tenure unit</label>
+                          <select
+                            id="gtAssetTenureUnit"
+                            value={assetTenureUnit}
+                            onChange={(e) => setAssetTenureUnit(e.target.value === 'years' ? 'years' : 'months')}
+                          >
+                            <option value="months">Months</option>
+                            <option value="years">Years</option>
+                          </select>
+                        </div>
+                      </div>
+                      <div className="gt-field">
+                        <label htmlFor="gtAssetRate">Interest rate (% p.a.)</label>
+                        <input
+                          id="gtAssetRate"
+                          inputMode="decimal"
+                          placeholder={asset.id === 'fd' ? 'e.g. 7.1' : 'e.g. 6.5'}
+                          value={assetFormRate}
+                          onChange={(e) => setAssetFormRate(e.target.value)}
+                        />
+                      </div>
+                      {asset.id === 'fd' ? (
+                        <div className="gt-field-row">
+                          <div className="gt-field">
+                            <label htmlFor="gtAssetReceipt">Receipt / account no. (optional)</label>
+                            <input
+                              id="gtAssetReceipt"
+                              placeholder="e.g. FD123456"
+                              value={assetReceipt}
+                              onChange={(e) => setAssetReceipt(e.target.value)}
+                            />
+                          </div>
+                          <div className="gt-field">
+                            <label htmlFor="gtAssetNickname">Nickname (optional)</label>
+                            <input
+                              id="gtAssetNickname"
+                              placeholder="e.g. Emergency FD"
+                              value={assetNickname}
+                              onChange={(e) => setAssetNickname(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetAcctNo">Account no. (optional)</label>
+                          <input
+                            id="gtAssetAcctNo"
+                            placeholder="e.g. RD account number"
+                            value={assetAcctNo}
+                            onChange={(e) => setAssetAcctNo(e.target.value)}
+                          />
+                        </div>
+                      )}
+                      <p className="gt-sub" style={{ margin: '10px 0 0' }}>
+                        {asset.id === 'fd'
+                          ? 'Each FD stays separate — bank, receipt no. and nickname keep multiples identifiable. Maturity amount is an estimate with quarterly compounding.'
+                          : 'Each RD stays separate — bank and account no. keep multiples identifiable. The first instalment is added to your balance now; maturity amount is an estimate with quarterly compounding.'}
+                      </p>
+                    </>
+                  )}
+                  {assetTxnType === 'amount' && asset.id === 'gold' && (
+                    <>
+                      <div className="gt-field">
+                        <label htmlFor="gtAssetNote">Name (optional)</label>
+                        <input
+                          id="gtAssetNote"
+                          placeholder={activeOption.notePlaceholder}
+                          value={assetTxnNote}
+                          onChange={(e) => setAssetTxnNote(e.target.value)}
+                        />
+                      </div>
+                      <div className="gt-field-row">
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetGrams">Grams (optional)</label>
+                          <input
+                            id="gtAssetGrams"
+                            inputMode="decimal"
+                            placeholder="e.g. 8"
+                            value={assetGrams}
+                            onChange={(e) => setAssetGrams(e.target.value)}
+                          />
+                        </div>
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetPurity">Purity (optional)</label>
+                          <select
+                            id="gtAssetPurity"
+                            value={assetPurity}
+                            onChange={(e) => setAssetPurity(e.target.value)}
+                          >
+                            <option value="">Not specified</option>
+                            {['24K', '22K', '18K', '14K'].map((k) => (
+                              <option key={k} value={k}>{k}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    </>
+                  )}
                   {asset.id === 'ppf' && assetTxnType === 'extra' ? (
                     <div className="gt-field">
                       <label htmlFor="gtAssetFy">Financial year</label>
@@ -3120,17 +3696,46 @@ export default function HoldingsTab({
                         ))}
                       </select>
                     </div>
-                  ) : (
-                    <div className="gt-field">
-                      <label htmlFor="gtAssetNote">Note (optional)</label>
-                      <input
-                        id="gtAssetNote"
-                        placeholder={activeOption.notePlaceholder}
-                        value={assetTxnNote}
-                        onChange={(e) => setAssetTxnNote(e.target.value)}
-                      />
-                    </div>
-                  )}
+                  ) : !(assetTxnType === 'amount' && (asset.id === 'fd' || asset.id === 'rd' || asset.id === 'gold' || asset.id === 'stock')) ? (
+                    <>
+                      <div className="gt-field">
+                        <label htmlFor="gtAssetNote">Note (optional)</label>
+                        <input
+                          id="gtAssetNote"
+                          placeholder={activeOption.notePlaceholder}
+                          value={assetTxnNote}
+                          onChange={(e) => setAssetTxnNote(e.target.value)}
+                        />
+                      </div>
+                      {assetTxnType === 'amount' && asset.id === 'epf' && !(asset.items[0]?.accountNumber) && (
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetUan">UAN (optional)</label>
+                          <input
+                            id="gtAssetUan"
+                            placeholder="One-time — editable later in account details"
+                            value={assetUan}
+                            onChange={(e) => setAssetUan(e.target.value)}
+                          />
+                        </div>
+                      )}
+                      {assetTxnType === 'extra' && (asset.id === 'fd' || asset.id === 'rd' || asset.id === 'gold') && asset.items.length > 1 && (
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetEntrySel">Which {asset.name}?</label>
+                          <select
+                            id="gtAssetEntrySel"
+                            value={assetEntrySel}
+                            onChange={(e) => setAssetEntrySel(e.target.value)}
+                          >
+                            {asset.items.map((it) => (
+                              <option key={it.id} value={it.id}>
+                                {it.name} · {inr(it.currentValue)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </>
+                  ) : null}
                   <button
                     type="button"
                     className="gt-btn"
@@ -3151,6 +3756,129 @@ export default function HoldingsTab({
                   </button>
                 </>
               )}
+            </div>
+          </div>,
+          document.body,
+        )
+      })()}
+
+      {editingAssetAccount && (() => {
+        const isPpf = editingAssetAccount === 'ppf'
+        const targetItems = holdings.filter((h) => (h.assetType ?? 'mf') === editingAssetAccount)
+        const primary = targetItems[0]
+        const saveAccountDetails = () => {
+          const parsedRate = Math.max(0.1, Math.min(25, Number(acctEditRate) || (isPpf ? STATUTORY_RATES.ppf.ratePct : STATUTORY_RATES.epf.ratePct)))
+          const cleanedNo = acctEditNo.trim()
+          const openedDate = isPpf ? acctEditDate.trim() : ''
+          const maturityIso = isPpf && openedDate ? addMonthsIso(openedDate, 15 * 12) : undefined
+          if (primary) {
+            onUpdateHoldings(
+              holdings.map((x) =>
+                x.id === primary.id
+                  ? {
+                      ...x,
+                      accountNumber: cleanedNo || undefined,
+                      purchaseDate: isPpf ? openedDate || undefined : x.purchaseDate,
+                      maturityDate: isPpf ? maturityIso : x.maturityDate,
+                      interestRatePct: parsedRate,
+                    }
+                  : x,
+              ),
+            )
+          } else {
+            onAddHolding({
+              id: uid('asset'),
+              name: isPpf ? 'PPF Account' : 'EPF Account',
+              assetType: editingAssetAccount,
+              accountNumber: cleanedNo || undefined,
+              purchaseDate: isPpf && openedDate ? openedDate : undefined,
+              maturityDate: maturityIso,
+              interestRatePct: parsedRate,
+              invested: 0,
+              currentValue: 0,
+              source: 'manual',
+              snapshotDate: localDateString(),
+              transactions: [],
+            })
+          }
+          haptics.success()
+          setEditingAssetAccount(null)
+        }
+
+        return createPortal(
+          <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={isPpf ? 'PPF account details' : 'EPF account details'}>
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setEditingAssetAccount(null)
+              }}
+            />
+            <div
+              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              style={{
+                background: 'var(--surface)',
+                borderTop: '1px solid var(--border)',
+                borderRadius: '32px 32px 0 0',
+                maxHeight: '88vh',
+                paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                color: 'var(--text)',
+              }}
+            >
+              <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
+              <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+                {isPpf ? 'PPF account details' : 'EPF account details'}
+              </h3>
+              <p className="gt-sub mt-1">
+                {isPpf
+                  ? 'One PPF account only. These details drive the maturity date and projection.'
+                  : 'Contributions merge into one EPF account. Projected to age 58.'}
+              </p>
+              <div className="gt-field">
+                <label htmlFor="gtAcctEditNo">{isPpf ? 'Account number (optional)' : 'UAN (optional)'}</label>
+                <input
+                  id="gtAcctEditNo"
+                  placeholder={isPpf ? 'e.g. 109284758901' : 'e.g. 100984321098'}
+                  value={acctEditNo}
+                  onChange={(e) => setAcctEditNo(e.target.value)}
+                />
+              </div>
+              {isPpf && (
+                <div className="gt-field">
+                  <label htmlFor="gtAcctEditDate">Account opened date (optional)</label>
+                  <input
+                    id="gtAcctEditDate"
+                    type="date"
+                    max={localDateString()}
+                    value={acctEditDate}
+                    onChange={(e) => setAcctEditDate(e.target.value)}
+                  />
+                </div>
+              )}
+              <div className="gt-field">
+                <label htmlFor="gtAcctEditRate">Interest rate (% p.a.)</label>
+                <input
+                  id="gtAcctEditRate"
+                  inputMode="decimal"
+                  placeholder={isPpf ? '7.1' : '8.25'}
+                  value={acctEditRate}
+                  onChange={(e) => setAcctEditRate(e.target.value)}
+                />
+              </div>
+              <button type="button" className="gt-btn" onClick={saveAccountDetails}>
+                Save details
+              </button>
+              <button
+                type="button"
+                className="gt-btn ghost"
+                onClick={() => {
+                  haptics.tap()
+                  setEditingAssetAccount(null)
+                }}
+              >
+                Cancel
+              </button>
             </div>
           </div>,
           document.body,

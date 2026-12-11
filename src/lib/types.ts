@@ -51,6 +51,9 @@ export interface Holding {
   prevNavDate?: string | null
   transactions?: Tx[]
   /** Type-specific fields for non-MF assets (Phase 2). */
+  accountNumber?: string | null
+  nickname?: string
+  ticker?: string
   interestRatePct?: number
   compoundingPerYear?: number
   maturityDate?: string
