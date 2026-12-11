@@ -2,7 +2,9 @@ import { initializeApp, getApps, type FirebaseApp } from 'firebase/app'
 import {
   getAuth,
   GoogleAuthProvider,
+  getRedirectResult,
   signInWithPopup,
+  signInWithRedirect,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   sendPasswordResetEmail,
@@ -35,18 +37,46 @@ if (isFirebaseConfigured) {
 
 const googleProvider = new GoogleAuthProvider()
 
+function isStandalonePwa(): boolean {
+  if (typeof window === 'undefined') return false
+  return (
+    window.matchMedia?.('(display-mode: standalone)').matches === true ||
+    (window.navigator as Navigator & { standalone?: boolean }).standalone === true
+  )
+}
+
 export function subscribeAuth(cb: (user: User | null) => void): () => void {
   if (!auth) {
     cb(null)
     return () => {}
   }
+  // Complete any pending redirect sign-in (used in standalone iOS/Android PWAs).
+  void getRedirectResult(auth).catch(() => {
+    // Ignore stale/absent redirect errors; onAuthStateChanged handles signed-in user.
+  })
   return onAuthStateChanged(auth, cb)
 }
 
-export async function signInWithGoogle(): Promise<User> {
+export async function signInWithGoogle(): Promise<User | null> {
   if (!auth) throw new Error('Firebase is not configured yet.')
-  const res = await signInWithPopup(auth, googleProvider)
-  return res.user
+  if (isStandalonePwa()) {
+    await signInWithRedirect(auth, googleProvider)
+    return null
+  }
+  try {
+    const res = await signInWithPopup(auth, googleProvider)
+    return res.user
+  } catch (err) {
+    const code = (err as { code?: string })?.code ?? ''
+    if (
+      code === 'auth/popup-blocked' ||
+      code === 'auth/operation-not-supported-in-this-environment'
+    ) {
+      await signInWithRedirect(auth, googleProvider)
+      return null
+    }
+    throw err
+  }
 }
 
 export async function signInWithEmail(email: string, password: string): Promise<User> {

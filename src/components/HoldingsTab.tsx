@@ -1039,10 +1039,16 @@ export default function HoldingsTab({
                 aria-label={`${a.name} account, balance ${inr(a.balance)}. Tap to open.`}
               >
                 <span className="gt-asset-top">
-                  <span className={`ic gt-ic-${a.tone}`} aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                      <path d={a.iconPath} />
-                    </svg>
+                  <span className="gt-asset-title-row">
+                    <span className={`ic gt-ic-${a.tone}`} aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d={a.iconPath} />
+                      </svg>
+                    </span>
+                    <span className="gt-asset-titles">
+                      <span className="gt-asset-name">{a.name}</span>
+                      <span className="gt-asset-sub">{a.sub}</span>
+                    </span>
                   </span>
                   <span className="chev" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -1050,8 +1056,6 @@ export default function HoldingsTab({
                     </svg>
                   </span>
                 </span>
-                <span className="gt-asset-name">{a.name}</span>
-                <span className="gt-asset-sub">{a.sub}</span>
                 <span className="gt-asset-amt">{inr(a.balance)}</span>
                 {cardMeta && <span className="gt-asset-meta">{cardMeta}</span>}
                 <span className="gt-asset-note">Separate from mutual funds</span>

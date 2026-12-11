@@ -26,18 +26,41 @@ export default function AuthModal({
 
   if (!open) return null
 
+  const formatAuthError = (err: unknown, fallback: string) => {
+    const code = (err as { code?: string })?.code ?? ''
+    switch (code) {
+      case 'auth/invalid-credential':
+      case 'auth/wrong-password':
+      case 'auth/user-not-found':
+        return 'Incorrect email or password.'
+      case 'auth/email-already-in-use':
+        return 'An account already exists with this email. Switch to Sign in.'
+      case 'auth/weak-password':
+        return 'Password must be at least 6 characters.'
+      case 'auth/unauthorized-domain':
+        return `Domain "${window.location.hostname}" is not authorized in Firebase Authentication. Open on localhost or add it in Firebase Console.`
+      case 'auth/popup-closed-by-user':
+        return 'Sign-in popup was closed before completing.'
+      case 'auth/network-request-failed':
+        return 'Network error — check your internet connection and try again.'
+      default:
+        return err instanceof Error ? err.message : fallback
+    }
+  }
+
   const handleGoogle = async () => {
     setError('')
     setInfo('')
     setBusy(true)
     try {
-      await signInWithGoogle()
+      const user = await signInWithGoogle()
+      if (!user) return
       haptics.success()
       onSignedIn?.()
       onClose()
     } catch (e) {
       haptics.error()
-      setError(e instanceof Error ? e.message : 'Google sign-in failed.')
+      setError(formatAuthError(e, 'Google sign-in failed.'))
     } finally {
       setBusy(false)
     }
@@ -63,7 +86,7 @@ export default function AuthModal({
       onClose()
     } catch (err) {
       haptics.error()
-      setError(err instanceof Error ? err.message : 'Authentication failed.')
+      setError(formatAuthError(err, 'Authentication failed.'))
     } finally {
       setBusy(false)
     }
