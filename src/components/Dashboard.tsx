@@ -421,7 +421,7 @@ export default function Dashboard({
     const parts = Object.entries(byType)
       .filter(([, v]) => v > 0)
       .sort((a, b) => b[1] - a[1])
-      .map(([k, v]) => `${labels[k] ?? k.toUpperCase()} ${inr(v)}`)
+      .map(([k, v]) => ({ label: labels[k] ?? k.toUpperCase(), value: v }))
     return { mf, other, parts }
   }, [holdings])
 
@@ -1712,39 +1712,59 @@ export default function Dashboard({
 
           {/* Prototype Hero (tapping opens Today's change) */}
           <div>
-            <button
-              type="button"
-              onClick={onOpenDaySheet}
-              style={{ display: 'block', textAlign: 'left', padding: 0, width: '100%' }}
-              aria-label="Current value — open today's change"
-            >
-              <span className="gt-hero-label" style={{ display: 'block' }}>
-                {selectedStat ? `${selectedStat.goal.name} · ` : ''}Current value · {holdings.length} holding{holdings.length === 1 ? '' : 's'} · {folioCount} folio{folioCount === 1 ? '' : 's'}
-              </span>
-              <span className={`gt-hero-num ${hideHome ? 'gt-blur-amt' : ''}`} style={{ display: 'block' }}>
-                {inr(kpi.current)}
-              </span>
-            </button>
+            <span className="gt-hero-label" style={{ display: 'block' }}>
+              {selectedStat ? `${selectedStat.goal.name} · ` : ''}Current value · {holdings.length} holding{holdings.length === 1 ? '' : 's'} · {folioCount} folio{folioCount === 1 ? '' : 's'}
+            </span>
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onOpenDaySheet}
+                style={{ display: 'block', textAlign: 'left', padding: 0 }}
+                aria-label="Current value — open today's change"
+              >
+                <span className="gt-hero-num" style={{ display: 'block' }}>
+                  {hideHome ? '₹******' : inr(kpi.current)}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="gt-icon-btn"
+                onClick={() => {
+                  haptics.tap()
+                  setHideHome((v) => !v)
+                }}
+                aria-label={hideHome ? 'Show amounts' : 'Hide amounts'}
+                aria-pressed={hideHome}
+                title={hideHome ? 'Show amounts' : 'Hide amounts'}
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path
+                    d={
+                      hideHome
+                        ? 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2'
+                        : 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'
+                    }
+                  />
+                </svg>
+              </button>
+            </div>
             {!selectedStat && (
               <>
                 <p className="gt-sub" style={{ marginTop: 6 }}>
-                  Mutual funds <b className={hideHome ? 'gt-blur-amt' : ''} style={{ color: 'var(--text)' }}>{inr(assetBreakdown.mf)}</b> · Other assets{' '}
-                  <b className={hideHome ? 'gt-blur-amt' : ''} style={{ color: 'var(--text)' }}>{inr(assetBreakdown.other)}</b>
+                  Mutual funds <b style={{ color: 'var(--text)' }}>{hideHome ? '₹*****' : inr(assetBreakdown.mf)}</b> · Other assets{' '}
+                  <b style={{ color: 'var(--text)' }}>{hideHome ? '₹*****' : inr(assetBreakdown.other)}</b>
                 </p>
                 {assetBreakdown.parts.length > 0 && (
-                  <p className={`gt-sub${hideHome ? ' gt-blur-amt' : ''}`} style={{ marginTop: 2 }}>
-                    {assetBreakdown.parts.join(' · ')}
+                  <p className="gt-sub" style={{ marginTop: 2 }}>
+                    {assetBreakdown.parts.map((p) => `${p.label} ${hideHome ? '₹*****' : inr(p.value)}`).join(' · ')}
                   </p>
                 )}
               </>
             )}
             <p className="gt-sub" style={{ marginTop: 6 }}>
-              Invested <span className={hideHome ? 'gt-blur-amt' : ''}>{inr(kpi.invested)}</span> ·{' '}
-              <span
-                className={hideHome ? 'gt-blur-amt' : ''}
-                style={{ color: kpi.gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}
-              >
-                {kpi.gain >= 0 ? '+' : '−'}{inr(Math.abs(kpi.gain))} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)})
+              Invested <span>{hideHome ? '₹*****' : inr(kpi.invested)}</span> ·{' '}
+              <span style={{ color: kpi.gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
+                {hideHome ? '₹****' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)})
               </span>{' '}
               · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'}
             </p>
@@ -1755,9 +1775,6 @@ export default function Dashboard({
                   : lastNavRefresh
                     ? `NAV updated · ${new Date(lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
                     : 'Refresh NAV'}
-              </button>
-              <button type="button" onClick={() => setHideHome((v) => !v)}>
-                {hideHome ? 'Show amounts' : 'Hide amounts'}
               </button>
               {selectedStat && (
                 <button type="button" className="on" onClick={() => onSelectGoal(null)}>
