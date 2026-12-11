@@ -310,15 +310,15 @@ export default function HoldingsTab({
       name: string
       sub: string
       full: string
-      tone: 'gold' | 'amber' | 'blue' | 'green'
+      tone: 'gold' | 'amber' | 'blue' | 'green' | 'teal' | 'violet'
       iconPath: string
     }[] = [
-      { id: 'ppf', name: 'PPF', sub: 'Public Provident Fund', full: 'Public Provident Fund', tone: 'gold', iconPath: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' },
-      { id: 'gold', name: 'Gold', sub: 'Gold you hold', full: 'Gold holdings', tone: 'amber', iconPath: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6' },
-      { id: 'fd', name: 'Bank FD', sub: 'Bank fixed deposit', full: 'Bank Fixed Deposit', tone: 'blue', iconPath: 'M3 21h18M5 21v-8m4.5 8v-8m5 8v-8M19 21v-8M2.5 10 12 3l9.5 7h-19Z' },
-      { id: 'rd', name: 'RD', sub: 'Recurring deposit', full: 'Recurring Deposit', tone: 'green', iconPath: 'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4' },
-      { id: 'epf', name: 'EPF', sub: 'Employee Provident Fund', full: 'Employee Provident Fund', tone: 'blue', iconPath: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2' },
-      { id: 'stock', name: 'Stocks', sub: 'Shares you hold', full: 'Stock holdings', tone: 'green', iconPath: 'm3 17 6-6 4 4 8-8m0 0h-5m5 0v5' },
+      { id: 'ppf', name: 'PPF', sub: 'Public Provident Fund', full: 'Public Provident Fund', tone: 'green', iconPath: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' },
+      { id: 'gold', name: 'Gold', sub: 'Gold you hold', full: 'Gold holdings', tone: 'amber', iconPath: 'M6 3h12l4 6-10 12L2 9l4-6Zm-4 6h20M11 3 8 9l4 12 4-12-3-6' },
+      { id: 'fd', name: 'Bank FD', sub: 'Bank fixed deposit', full: 'Bank Fixed Deposit', tone: 'blue', iconPath: 'M6 11h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Zm2 0V7a4 4 0 0 1 8 0v4M12 15v2.5' },
+      { id: 'rd', name: 'RD', sub: 'Recurring deposit', full: 'Recurring Deposit', tone: 'teal', iconPath: 'M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4M8 14h.01M12 14h.01M16 14h.01M8 17.5h.01M12 17.5h.01' },
+      { id: 'epf', name: 'EPF', sub: 'Employee Provident Fund', full: 'Employee Provident Fund', tone: 'violet', iconPath: 'M3 8a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V8Zm6-1V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v1M3 13h7m4 0h7M10 11.5h4V15h-4z' },
+      { id: 'stock', name: 'Stocks', sub: 'Shares you hold', full: 'Stock holdings', tone: 'green', iconPath: 'M6.5 3v3.5m0 8V19M3.5 6.5h6v8h-6zM17.5 5v3m0 9v4M14.5 8h6v9h-6z' },
     ]
     return defs
       .map((d, idx) => {
@@ -584,13 +584,22 @@ export default function HoldingsTab({
               </svg>
               Back to Holdings
             </button>
-            <div className="gt-hero-label">
-              {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
-              {h.folio ? ` · folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : ''}
-              {via ? ` · ${via}` : ''}
-            </div>
-            <div style={{ fontSize: 24, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.2 }}>
-              {shortName(h.name)}
+            <div className="gt-detail-head">
+              <span className="ic gt-ic-gold" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
+                </svg>
+              </span>
+              <span className="main">
+                <span className="gt-hero-label" style={{ display: 'block' }}>
+                  {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
+                  {h.folio ? ` · folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : ''}
+                  {via ? ` · ${via}` : ''}
+                </span>
+                <span className="gt-detail-title" style={{ display: 'block' }}>
+                  {shortName(h.name)}
+                </span>
+              </span>
             </div>
             <div className="gt-hero-num" style={{ marginTop: 14 }}>
               {pending ? '— pending NAV' : inr(h.currentValue)}
@@ -1461,9 +1470,9 @@ export default function HoldingsTab({
                 hideChevron
                 summary={
                   <span className="gt-row" style={{ borderTop: 0, padding: 0 }}>
-                    <span className={`ic ${pending ? 'gt-ic-amber' : gain >= 0 ? 'gt-ic-green' : 'gt-ic-red'}`} aria-hidden="true">
+                    <span className={`ic ${pending ? 'gt-ic-amber' : 'gt-ic-gold'}`} aria-hidden="true">
                       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6" />
+                        <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
                       </svg>
                     </span>
                     <span className="main">
@@ -2246,9 +2255,9 @@ export default function HoldingsTab({
                   <div key={h.id} className="gt-fund-item gt-hidden-item">
                     <div className="gt-fund-row-wrap">
                       <div className="gt-row" style={{ flex: 1, minWidth: 0 }}>
-                        <span className={`ic ${gain >= 0 ? 'gt-ic-green' : 'gt-ic-red'}`} aria-hidden="true">
+                        <span className="ic gt-ic-gold" aria-hidden="true">
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6" />
+                            <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
                           </svg>
                         </span>
                         <span className="main">
@@ -2337,7 +2346,7 @@ export default function HoldingsTab({
             <div key={e.id} className={`gt-fund-item${isHidden ? ' gt-hidden-item' : ''}`}>
               <div className="gt-fund-row-wrap">
                 <div className="gt-row" style={{ flex: 1, minWidth: 0 }}>
-                  <span className={`ic ${eg >= 0 ? 'gt-ic-green' : 'gt-ic-red'}`} aria-hidden="true">
+                  <span className={`ic gt-ic-${asset.tone}`} aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                       <path d={asset.iconPath} />
                     </svg>
@@ -2429,8 +2438,18 @@ export default function HoldingsTab({
               </svg>
               Back to Holdings
             </button>
-            <div className="gt-hero-label">{asset.full}</div>
-            <div className="gt-hero-num">{inr(asset.balance)}</div>
+            <div className="gt-detail-head">
+              <span className={`ic gt-ic-${asset.tone}`} aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d={asset.iconPath} />
+                </svg>
+              </span>
+              <span className="main">
+                <span className="gt-hero-label" style={{ display: 'block' }}>{asset.full}</span>
+                <span className="gt-detail-title" style={{ display: 'block' }}>{asset.name}</span>
+              </span>
+            </div>
+            <div className="gt-hero-num" style={{ marginTop: 16 }}>{inr(asset.balance)}</div>
             <p className="gt-sub" style={{ marginTop: 8 }}>
               {asset.items.length > 0 || assetTxns.length > 0
                 ? `Total invested ${inr(asset.invested)} · ${kpi2Label.toLowerCase()} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`

@@ -2107,9 +2107,9 @@ export default function Dashboard({
                     const g = h.currentValue - h.invested
                     return (
                       <button key={h.id} type="button" className="gt-row" onClick={onGoFunds}>
-                        <span className="ic gt-ic-grey" aria-hidden>
+                        <span className="ic gt-ic-gold" aria-hidden>
                           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6" />
+                            <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
                           </svg>
                         </span>
                         <span className="main">

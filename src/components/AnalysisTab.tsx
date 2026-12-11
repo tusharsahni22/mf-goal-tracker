@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { classifyHolding, fifoGains, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
+import { classifyHolding, dayChangeForHolding, fifoGains, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
-import { holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
+import { buildLots, holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
 import { fetchSchemeExitLoad, type ExitLoadRule } from '../lib/exitLoad'
 import {
   dailyChangeSeries,
@@ -183,6 +183,9 @@ export default function AnalysisTab({
   const [bucketListSearch, setBucketListSearch] = useState('')
   const [bucketListFilter, setBucketListFilter] = useState<'all' | 'linked' | 'unlinked'>('all')
   const [bucketListSort, setBucketListSort] = useState<'value' | 'name'>('value')
+  const [protoBucketFilter, setProtoBucketFilter] = useState<'all' | 'custom' | 'auto' | 'unassigned'>('all')
+  const [protoBucketSort, setProtoBucketSort] = useState<'value' | 'valueAsc' | 'name' | 'goal'>('value')
+  const [hoveredDrawdownId, setHoveredDrawdownId] = useState<string | null>(null)
   const [deleteBucketId, setDeleteBucketId] = useState<string | null>(null)
   // Hide-and-see groups: one open at a time; Actions open by default (or Tax & buckets when jumped from Goals/Funds).
   const [openGroup, setOpenGroup] = useState<'buckets' | 'actions' | 'performance' | 'tax' | null>(
@@ -193,6 +196,8 @@ export default function AnalysisTab({
   )
   const [highlightedBucketId, setHighlightedBucketId] = useState<string | null>(null)
   const bucketsSectionRef = useRef<HTMLDivElement>(null)
+  const rebalanceSectionRef = useRef<HTMLElement>(null)
+  const riskSectionRef = useRef<HTMLElement>(null)
   const taxSectionRef = useRef<HTMLDivElement>(null)
   const redeemBtnRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
@@ -577,9 +582,425 @@ export default function AnalysisTab({
         </div>
       )}
 
-      {/* Prototype: Portfolio vs Nifty 50 */}
-      <div>
-        <div className="flex items-center justify-between gap-2">
+      {/* Prototype: 4-section jump bar */}
+      <div className="gt-analysis-nav" aria-label="Analysis sections">
+        <button type="button" onClick={() => { haptics.tap(); bucketsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Buckets</button>
+        <button type="button" onClick={() => { haptics.tap(); rebalanceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Rebalance</button>
+        <button type="button" onClick={() => { haptics.tap(); riskSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Risk</button>
+        <button type="button" onClick={() => { haptics.tap(); taxSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Tax lots</button>
+      </div>
+
+      {/* 1 · Buckets: is every rupee assigned to a goal? */}
+      <section className="gt-analysis-section scroll-mt-24" id="bucketsSection" ref={bucketsSectionRef} aria-label="Buckets">
+        <div className="gt-sec-head" style={{ marginTop: 18 }}>
+          <h3 style={{ fontSize: 19 }}>Buckets</h3>
+          <button
+            type="button"
+            className="gt-btn small"
+            onClick={() => {
+              haptics.tap()
+              setBucketPickId('')
+              setBucketDraft({
+                id: null,
+                name: '',
+                goalId: goals[0]?.id ?? null,
+                targetAmount: '',
+                members: {},
+              })
+            }}
+          >
+            + New bucket
+          </button>
+        </div>
+        <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+          Is every rupee assigned to a goal? Each bucket holds % slices of funds and links to one goal.
+          Slices per fund must total 100% or less — the rest stays Unassigned.
+        </p>
+        <div className="gt-bucket-controls">
+          <div className="gt-search" style={{ marginTop: 0 }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm10 3-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              value={bucketListSearch}
+              onChange={(e) => setBucketListSearch(e.target.value)}
+              placeholder="Search bucket, goal or fund…"
+              aria-label="Search buckets"
+            />
+          </div>
+          <select
+            className="gt-day-sort"
+            value={protoBucketSort}
+            onChange={(e) => setProtoBucketSort(e.target.value as typeof protoBucketSort)}
+            aria-label="Sort buckets"
+          >
+            <option value="value">Value ↓</option>
+            <option value="valueAsc">Value ↑</option>
+            <option value="name">Name A–Z</option>
+            <option value="goal">Goal A–Z</option>
+          </select>
+        </div>
+        <div className="gt-chips" style={{ marginTop: 12 }}>
+          {([
+            ['all', 'All'],
+            ['custom', 'Custom'],
+            ['auto', 'Auto views'],
+            ['unassigned', 'Unassigned'],
+          ] as const).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              className={protoBucketFilter === k ? 'on' : ''}
+              onClick={() => {
+                haptics.tap()
+                setProtoBucketFilter(k)
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        {(() => {
+          const q = bucketListSearch.trim().toLowerCase()
+          const matches = (txt: string) => !q || txt.toLowerCase().includes(q)
+          const showCustom = protoBucketFilter === 'all' || protoBucketFilter === 'custom'
+          const showAuto = protoBucketFilter === 'all' || protoBucketFilter === 'auto'
+          const showUnassigned = protoBucketFilter === 'all' || protoBucketFilter === 'unassigned'
+
+          const customList = [...buckets]
+            .map((b) => {
+              const total = bucketValue(b, holdings).current
+              const g = goals.find((x) => x.id === b.goalId)
+              const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
+              const holdsSummary = members
+                .map((m) => {
+                  const h = holdings.find((x) => x.id === m.holdingId)
+                  if (!h) return null
+                  const amt = Math.round((h.currentValue * m.percent) / 100)
+                  const shortH = h.name.split(' — ')[0].split('-')[0].trim()
+                  const folioTag = h.folio ? ` …/${h.folio.slice(-2)}` : ''
+                  return `${shortH}${folioTag} ${inr(amt)}`
+                })
+                .filter(Boolean)
+                .join(' · ')
+              return { b, total, goalName: g?.name ?? 'Unlinked', members, holdsSummary }
+            })
+            .filter((item) => matches(`${item.b.name} ${item.goalName} ${item.holdsSummary}`))
+            .sort((a, b) => {
+              if (protoBucketSort === 'valueAsc') return a.total - b.total
+              if (protoBucketSort === 'name') return a.b.name.localeCompare(b.b.name)
+              if (protoBucketSort === 'goal') return a.goalName.localeCompare(b.goalName) || b.total - a.total
+              return b.total - a.total
+            })
+
+          const autoList = autoBuckets
+            .map((ab) => {
+              const val = bucketValue(ab, holdings).current
+              const pctVal = totalCurrent > 0 ? (val / totalCurrent) * 100 : 0
+              const tone = ab.id === 'auto-equity' ? 'gold' : ab.id === 'auto-debt' ? 'blue' : 'amber'
+              const sub =
+                ab.id === 'auto-equity'
+                  ? 'Equity funds across all goals'
+                  : ab.id === 'auto-debt'
+                    ? 'Liquid / debt funds across all goals'
+                    : 'Gold funds across all goals'
+              return { ab, val, pctVal, tone, sub }
+            })
+            .filter((item) => matches(`${item.ab.name} ${item.sub}`))
+            .sort((a, b) => {
+              if (protoBucketSort === 'valueAsc') return a.val - b.val
+              if (protoBucketSort === 'name') return a.ab.name.localeCompare(b.ab.name)
+              return b.val - a.val
+            })
+
+          const unassignedMatches = matches('Unassigned not linked to a goal')
+          const nothingShown =
+            (!showCustom || customList.length === 0) &&
+            (!showAuto || autoList.length === 0) &&
+            (!showUnassigned || !unassignedMatches)
+
+          return (
+            <div>
+              {showCustom && (
+                <>
+                  <div className="gt-sub-head">Custom buckets</div>
+                  {customList.length === 0 ? (
+                    <p className="gt-sub" style={{ margin: '10px 0 0' }}>
+                      {buckets.length === 0 ? 'No buckets yet — tap + New bucket above.' : 'No custom buckets match your search.'}
+                    </p>
+                  ) : (
+                    customList.map(({ b, total, goalName, members, holdsSummary }) => (
+                      <div
+                        key={b.id}
+                        id={`bucket-card-${b.id}`}
+                        className="gt-bucket-item"
+                        style={
+                          highlightedBucketId === b.id
+                            ? { outline: '2px solid var(--primary)', outlineOffset: 4, borderRadius: 18 }
+                            : undefined
+                        }
+                      >
+                        <button
+                          type="button"
+                          className="gt-bucket-main"
+                          onClick={() => {
+                            haptics.tap()
+                            setDetailBucketId(b.id)
+                          }}
+                          aria-label={`Open ${b.name} bucket`}
+                        >
+                          <span className="ic gt-ic-gold" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
+                            </svg>
+                          </span>
+                          <span className="main">
+                            <b>{b.name}</b>
+                            <span>→ {goalName}</span>
+                            {holdsSummary && <span>{holdsSummary}</span>}
+                          </span>
+                          <span className="amt">
+                            <b>{inr(total)}</b>
+                            <span>{members.length} {members.length === 1 ? 'holding' : 'holdings'}</span>
+                          </span>
+                          <span className="chev" aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="m9 5 7 7-7 7" />
+                            </svg>
+                          </span>
+                        </button>
+                        <div className="gt-bucket-actions">
+                          <button
+                            type="button"
+                            className="gt-mini-btn"
+                            onClick={() => {
+                              haptics.tap()
+                              const memberMap: Record<string, number> = {}
+                              for (const m of b.members) memberMap[m.holdingId] = m.percent
+                              setBucketPickId('')
+                              setBucketDraft({
+                                id: b.id,
+                                name: b.name,
+                                goalId: b.goalId ?? null,
+                                targetAmount: b.targetAmount ? String(b.targetAmount) : '',
+                                members: memberMap,
+                              })
+                            }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            className="gt-mini-btn danger"
+                            onClick={() => {
+                              haptics.tap()
+                              setDeleteBucketId(b.id)
+                            }}
+                          >
+                            Delete
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </>
+              )}
+
+              {showAuto && (
+                <>
+                  <div className="gt-sub-head">Auto views — Equity / Debt / Gold</div>
+                  <p className="gt-sub" style={{ margin: '6px 0 0' }}>
+                    Equity, Debt and Gold are three views of the same money — not extra money.
+                  </p>
+                  <div className="gt-rows">
+                    {autoList.length === 0 ? (
+                      <p className="gt-sub" style={{ margin: '10px 0 0' }}>No auto views match your search.</p>
+                    ) : (
+                      autoList.map(({ ab, val, pctVal, tone, sub }) => (
+                        <div key={ab.id} className="gt-row">
+                          <span className={`ic gt-ic-${tone}`} aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                              <path d={
+                                ab.id === 'auto-equity'
+                                  ? 'm3 17 6-6 4 4 8-8m0 0h-5m5 0v5'
+                                  : ab.id === 'auto-debt'
+                                    ? 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z'
+                                    : 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6'
+                              } />
+                            </svg>
+                          </span>
+                          <span className="main">
+                            <b>{ab.name}</b>
+                            <span>{sub}</span>
+                          </span>
+                          <span className="amt">
+                            <b>{inr(val)}</b>
+                            <span>{pctVal.toFixed(1).replace(/\.0$/, '')}% · read-only</span>
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+
+              {showUnassigned && unassignedMatches && (
+                <>
+                  <div className="gt-sub-head">Unassigned</div>
+                  <div className="gt-rows">
+                    <div className="gt-row">
+                      <span className="ic gt-ic-grey" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01" />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>Unassigned</b>
+                        <span>
+                          {unassignedCount === 0
+                            ? 'Every holding is 100% assigned to buckets'
+                            : `${unassignedCount} ${unassignedCount === 1 ? 'fund' : 'funds'} · ${unassignedPct.toFixed(1).replace(/\.0$/, '')}% not linked to a goal`}
+                        </span>
+                      </span>
+                      <span className="amt">
+                        <b>{inr(unassigned.current)}</b>
+                        <span>{unassignedCount} {unassignedCount === 1 ? 'fund' : 'funds'}</span>
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {nothingShown && (
+                <div className="gt-empty">
+                  <b>Nothing matches</b>
+                  Try a different search or filter.
+                  <div>
+                    <button
+                      type="button"
+                      className="gt-btn small ghost"
+                      style={{ marginTop: 14 }}
+                      onClick={() => {
+                        setBucketListSearch('')
+                        setProtoBucketFilter('all')
+                      }}
+                    >
+                      Clear search &amp; filter
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        })()}
+      </section>
+
+      {/* 2 · Rebalance: the actual moves, per goal */}
+      <section className="gt-analysis-section scroll-mt-24" id="rebalanceSection" ref={rebalanceSectionRef} aria-label="Rebalance">
+        {(() => {
+          const suggestionCount = rebalance.filter((r) => r.action !== 'on-track' && r.action !== 'no-holdings').length
+          return (
+            <>
+              <div className="gt-sec-head">
+                <h3 style={{ fontSize: 19 }}>Rebalance</h3>
+                <span className="gt-pill gold">{suggestionCount} suggestion{suggestionCount === 1 ? '' : 's'}</span>
+              </div>
+              <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+                The actual moves by goal — glide and rebalance advice in one place.
+              </p>
+              <div className="gt-rows">
+                {rebalance.map((r) => {
+                  const a = rebalanceAction(r)
+                  const onTarget = r.action === 'on-track'
+                  const noHoldings = r.action === 'no-holdings'
+                  const toDebt = r.action === 'equity-to-safe'
+                  return (
+                    <div key={r.goal.id} className="gt-row">
+                      <span className={`ic ${onTarget ? 'gt-ic-green' : noHoldings ? 'gt-ic-grey' : toDebt ? 'gt-ic-amber' : 'gt-ic-blue'}`} aria-hidden="true">
+                        {onTarget ? (
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m4.5 12.5 5 5 10-11" />
+                          </svg>
+                        ) : (
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 4v16m-6 0h12M6 7l-3 6a3.5 3.5 0 0 0 6 0L6 7Zm12 0-3 6a3.5 3.5 0 0 0 6 0l-3-6ZM6 7h12" />
+                          </svg>
+                        )}
+                      </span>
+                      <span className="main">
+                        <b>{r.goal.name}</b>
+                        <span>{onTarget ? `On target — ${driftText(r)}` : noHoldings ? 'No holdings linked' : a.label}</span>
+                      </span>
+                      {onTarget ? (
+                        <span className="gt-pill green">Keep</span>
+                      ) : noHoldings ? (
+                        <span className="gt-pill grey">Unfunded</span>
+                      ) : (
+                        <span className="amt">
+                          <b>{inr(r.moveAmount)}</b>
+                          <span>{toDebt ? 'to safe' : 'to equity'}</span>
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+              {redeemHolding && defaultRedeemPreview && (
+                <div className="gt-redeem-card">
+                  <div className="gt-hero-label" style={{ marginBottom: 4 }}>Redeem preview</div>
+                  <b style={{ fontSize: 16, lineHeight: 1.4, display: 'block' }}>
+                    Sell {inr(defaultRedeemPreview.value)} from {redeemHolding.name.split(' — ')[0]}
+                    {redeemHolding.folio ? ` …/${redeemHolding.folio.slice(-2)}` : ''}
+                  </b>
+                  <p className="gt-sub" style={{ margin: '5px 0 0' }}>
+                    {redeemHolding.units != null ? `${redeemHolding.units.toFixed(3)} units · ` : ''}
+                    NAV ₹{priceOf(redeemHolding).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                  </p>
+                  <div className="gt-rows" style={{ marginTop: 6 }}>
+                    <div className="gt-row">
+                      <span className="main"><b>Estimated tax</b></span>
+                      <span className="amt"><b>{inr(defaultRedeemPreview.totalTax)}</b></span>
+                    </div>
+                    <div className="gt-row">
+                      <span className="main"><b>Net in bank</b></span>
+                      <span className="amt"><b>{inr(defaultRedeemPreview.net)}</b></span>
+                    </div>
+                  </div>
+                  <button
+                    id="redeemPreviewBtn"
+                    ref={redeemBtnRef}
+                    type="button"
+                    className="gt-btn ghost scroll-mt-24"
+                    onClick={() => {
+                      haptics.tap()
+                      setRedeemMode('amount')
+                      setRedeemCapped(false)
+                      setRedeemSheetOpen(true)
+                    }}
+                  >
+                    Open redeem preview
+                  </button>
+                </div>
+              )}
+            </>
+          )
+        })()}
+      </section>
+
+      {/* 3 · Risk: performance once, plus volatility & drawdown */}
+      <section className="gt-analysis-section scroll-mt-24" id="riskSection" ref={riskSectionRef} aria-label="Risk">
+        <div className="gt-sec-head">
+          <h3 style={{ fontSize: 19 }}>Risk</h3>
+          <span className="gt-pill gold">
+            {rolling1y != null ? `1Y ${rolling1y >= 0 ? '+' : ''}${pct(rolling1y, 1)}` : 'Risk & return'}
+          </span>
+        </div>
+        <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+          How bumpy the ride is — volatility and worst drawdown per fund, not just returns.
+        </p>
+
+        <div className="flex items-center justify-between gap-2" style={{ marginTop: 14 }}>
           <div className="gt-hero-label" style={{ marginBottom: 0 }}>Portfolio vs Nifty 50</div>
           <button
             type="button"
@@ -681,86 +1102,202 @@ export default function AnalysisTab({
             )
           })()}
         </div>
+        <p className="gt-sub" style={{ margin: '8px 0 0' }}>
+          Tap or hover any point for the portfolio and Nifty 50 values on that date.
+        </p>
+
+        {(() => {
+          const totalInvestedAll = holdings.reduce((s, h) => s + h.invested, 0)
+          const totalGainAll = totalCurrent - totalInvestedAll
+          const totalGainPctAll = totalInvestedAll > 0 ? (totalGainAll / totalInvestedAll) * 100 : 0
+          return (
+            <div className="gt-rows" style={{ marginTop: 8 }}>
+              <div className="gt-row">
+                <span className="main">
+                  <b>Total gain</b>
+                  <span>On {inr(totalInvestedAll)} invested</span>
+                </span>
+                <span className="amt">
+                  <b>{totalGainAll >= 0 ? '+' : '−'}{inr(Math.abs(totalGainAll))}</b>
+                  <span>{totalGainPctAll >= 0 ? '+' : ''}{pct(totalGainPctAll, 1)}</span>
+                </span>
+              </div>
+            </div>
+          )
+        })()}
+
         <div className="gt-sub-head">Rolling returns</div>
         <div className="gt-fifo" role="table" aria-label="Rolling returns">
           <div className="gt-fifo-row head" role="row">
             <span>Period</span>
             <span className="num">Portfolio</span>
-            <span className="num">Status</span>
+            <span className="num">Reading</span>
           </div>
           <div className="gt-fifo-row" role="row">
             <span>1Y</span>
             <span className="num">{rolling1y != null ? pct(rolling1y, 1) : '—'}</span>
-            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling1y != null ? 'Live' : 'Needs 1Y'}</span>
+            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling1y != null ? 'Last year' : 'Needs 1Y'}</span>
           </div>
           <div className="gt-fifo-row" role="row">
             <span>3Y</span>
             <span className="num">{rolling3y != null ? pct(rolling3y, 1) : '—'}</span>
-            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling3y != null ? 'Live' : 'Needs 3Y'}</span>
+            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling3y != null ? '3-year window' : 'Needs 3Y'}</span>
           </div>
           <div className="gt-fifo-row" role="row">
             <span>5Y</span>
             <span className="num">{rolling5y != null ? pct(rolling5y, 1) : '—'}</span>
-            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling5y != null ? 'Live' : 'Needs 5Y'}</span>
+            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling5y != null ? '5-year window' : 'Needs 5Y'}</span>
           </div>
         </div>
-      </div>
 
-      {/* Prototype: Allocation */}
-      <div>
-        <div className="gt-sec-head">
-          <h3>Allocation</h3>
-          <button
-            type="button"
-            className="link"
-            onClick={() => setOpenGroup(openGroup === 'actions' ? null : 'actions')}
-          >
-            Glide &amp; rebalance
-          </button>
-        </div>
-        <div>
-          {(() => {
-            const colors: Record<string, string> = {
-              'auto-debt': 'var(--blue)',
-              'auto-equity': 'var(--primary)',
-              'auto-gold': 'var(--amber)',
-            }
-            const rawVals = autoBuckets.map((b) =>
-              b.members.reduce((s, m) => {
-                const h = holdings.find((x) => x.id === m.holdingId)
-                return s + (h ? (h.currentValue * m.percent) / 100 : 0)
-              }, 0),
+        <div className="gt-sub-head">Per-fund volatility &amp; drawdown</div>
+        {(() => {
+          const mfHoldings = holdings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.schemeCode != null)
+          const riskRows = mfHoldings.map((h) => {
+            const hist = h.schemeCode != null ? histories[h.schemeCode] : undefined
+            const r = hist && hist.length >= 2 ? riskFromNavHistory(hist) : null
+            return { h, r }
+          })
+          if (loading && riskRows.every((x) => !x.r)) {
+            return (
+              <div className="gt-skeleton-wrap" role="status" aria-label="Loading risk figures">
+                <div className="gt-skeleton" style={{ height: 22, width: '46%' }} />
+                <div className="gt-skeleton" style={{ height: 140, marginTop: 14 }} />
+                <div className="gt-skeleton" style={{ height: 16, width: '72%', marginTop: 16 }} />
+              </div>
             )
-            const sumVals = rawVals.reduce((a, v) => a + v, 0)
-            const rawPcts = rawVals.map((v) => (sumVals > 0 ? (v / sumVals) * 100 : 0))
-            const floors = rawPcts.map((p) => Math.floor(p))
-            const left = sumVals > 0 ? 100 - floors.reduce((a, v) => a + v, 0) : 0
-            rawPcts
-              .map((p, i) => ({ i, frac: p - Math.floor(p) }))
-              .sort((a, b) => b.frac - a.frac)
-              .slice(0, Math.max(0, left))
-              .forEach((o) => {
-                floors[o.i] += 1
-              })
-            return autoBuckets.map((b, idx) => {
-              const p = floors[idx] ?? 0
-              return (
-                <div key={b.id} className="gt-bar-row">
-                  <span className="bl">{b.name}</span>
-                  <span className="bt"><i style={{ width: `${p}%`, background: colors[b.id] ?? 'var(--primary)' }} /></span>
-                  <span className="bv">{p}%</span>
-                </div>
-              )
-            })
-          })()}
-        </div>
-      </div>
+          }
+          const ddRows = riskRows.filter((x) => x.r?.maxDrawdownPct != null)
+          const maxDdAbs = Math.max(1, ...ddRows.map((x) => Math.abs(x.r?.maxDrawdownPct ?? 0)))
+          const todayRows = holdings
+            .map((h) => ({ h, dc: dayChangeForHolding(h) }))
+            .filter((x) => x.dc != null)
+          const todaySum = todayRows.reduce((s, x) => s + (x.dc?.amount ?? 0), 0)
+          const todaySumPct = totalCurrent > 0 && totalCurrent - todaySum > 0 ? (todaySum / (totalCurrent - todaySum)) * 100 : 0
 
-      {/* Prototype: Investments & withdrawals */}
-      <div>
-        <div className="gt-sec-head">
-          <h3>Investments &amp; withdrawals</h3>
-        </div>
+          return (
+            <>
+              {riskRows.length === 0 ? (
+                <p className="gt-sub" style={{ marginTop: 8 }}>No linked MF schemes with NAV history yet.</p>
+              ) : (
+                <>
+                  <div className="gt-table-scroll" tabIndex={0} aria-label="Per-fund risk table, scroll sideways for all columns">
+                    <table className="gt-data-table">
+                      <thead>
+                        <tr>
+                          <th scope="col">Fund</th>
+                          <th scope="col">Volatility</th>
+                          <th scope="col">Worst drawdown</th>
+                          <th scope="col">1Y cumulative</th>
+                          <th scope="col">3Y cumulative</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {riskRows.map(({ h, r }) => {
+                          const dd = r?.maxDrawdownPct
+                          return (
+                            <tr key={h.id}>
+                              <td>{h.name.split(' — ')[0]}</td>
+                              <td>{r?.volatilityPct != null ? `${r.volatilityPct.toFixed(1)}%` : '—'}</td>
+                              <td className={dd != null && dd < 0 ? 'loss' : ''}>
+                                {dd != null ? (dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`) : '—'}
+                              </td>
+                              <td>{r?.return1y != null ? `${r.return1y.toFixed(1)}%` : '—'}</td>
+                              <td>{r?.return3y != null ? `${r.return3y.toFixed(1)}%` : '—'}</td>
+                            </tr>
+                          )
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <p className="gt-sub" style={{ margin: '8px 0 0' }}>
+                    1Y and 3Y are cumulative returns over the whole period — computed from each scheme’s AMFI NAV history.
+                  </p>
+                </>
+              )}
+
+              {ddRows.length > 0 && (
+                <>
+                  <div className="gt-sub-head">Worst drawdown by fund</div>
+                  <div className="gt-chart-wrap" style={{ marginTop: 10 }}>
+                    {ddRows
+                      .slice()
+                      .sort((a, b) => Math.abs(b.r?.maxDrawdownPct ?? 0) - Math.abs(a.r?.maxDrawdownPct ?? 0))
+                      .map(({ h, r }) => {
+                        const dd = r?.maxDrawdownPct ?? 0
+                        const w = Math.round((Math.abs(dd) / maxDdAbs) * 100)
+                        const isSel = hoveredDrawdownId === h.id
+                        return (
+                          <div
+                            key={h.id}
+                            className="gt-dd-row"
+                            tabIndex={0}
+                            role="button"
+                            onClick={() => setHoveredDrawdownId((cur) => (cur === h.id ? null : h.id))}
+                            onMouseEnter={() => setHoveredDrawdownId(h.id)}
+                            onMouseLeave={() => setHoveredDrawdownId(null)}
+                            aria-label={`${h.name.split(' — ')[0]} worst drawdown ${dd === 0 ? '0.0%' : `minus ${Math.abs(dd).toFixed(1)}%`}`}
+                          >
+                            <span className="gt-dd-label">{h.name.split(' — ')[0].replace(' Fund', '')}</span>
+                            <span className="gt-dd-track"><i style={{ width: `${w}%` }} /></span>
+                            <span className={`gt-dd-val${dd < 0 ? ' loss' : ''}`}>
+                              {dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
+                            </span>
+                            {isSel && (
+                              <span className="gt-sub" style={{ gridColumn: '1 / -1', marginTop: 4 }}>
+                                {h.name.split(' — ')[0]} · Worst drawdown {dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
+                                {r?.volatilityPct != null ? ` · Volatility ${r.volatilityPct.toFixed(1)}%` : ''}
+                              </span>
+                            )}
+                          </div>
+                        )
+                      })}
+                  </div>
+                </>
+              )}
+
+              {todayRows.length > 0 && (
+                <>
+                  <div className="gt-sub-head">Today’s change by fund</div>
+                  <div className="gt-rows">
+                    {todayRows.map(({ h, dc }) => {
+                      const pos = (dc?.amount ?? 0) >= 0
+                      return (
+                        <div key={h.id} className="gt-row">
+                          <span className="main">
+                            <b>{h.name.split(' — ')[0]}</b>
+                            {h.folio && <span>Folio …{h.folio.replace(/\s+/g, '').slice(-4)}</span>}
+                          </span>
+                          <span className="amt">
+                            <b className={pos ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                              {pos ? '+' : '−'}{inr(Math.abs(dc?.amount ?? 0))}
+                            </b>
+                            <span className={pos ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                              {pos ? '+' : '−'}{Math.abs(dc?.pct ?? 0).toFixed(2)}%
+                            </span>
+                          </span>
+                        </div>
+                      )
+                    })}
+                    <div className="gt-row">
+                      <span className="main"><b>Portfolio today</b></span>
+                      <span className="amt">
+                        <b className={todaySum >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                          {todaySum >= 0 ? '+' : '−'}{inr(Math.abs(todaySum))}
+                        </b>
+                        <span className={todaySum >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                          {todaySum >= 0 ? '+' : '−'}{Math.abs(todaySumPct).toFixed(2)}%
+                        </span>
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </>
+          )
+        })()}
+
+        <div className="gt-sub-head">Investments &amp; withdrawals</div>
         <div className="gt-seg">
           {([
             ['both', 'Both'],
@@ -800,83 +1337,67 @@ export default function AnalysisTab({
             const byYear = new Map<string, BarItem>()
             for (const h of holdings) {
               for (const t of h.transactions ?? []) {
-                if (!t.date || t.amount === 0) continue
                 const ym = t.date.slice(0, 7)
-                const yr = t.date.slice(0, 4)
-                let mEntry = byMonth.get(ym)
-                if (!mEntry) {
-                  const dt = new Date(`${ym}-01T00:00:00`)
-                  const full = Number.isNaN(dt.getTime())
-                    ? ym
-                    : dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-                  mEntry = { key: ym, label: full, fullLabel: full, invested: 0, withdrawn: 0 }
-                  byMonth.set(ym, mEntry)
-                }
-                let yEntry = byYear.get(yr)
-                if (!yEntry) {
-                  yEntry = { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 }
-                  byYear.set(yr, yEntry)
-                }
-                if (t.amount > 0) {
-                  mEntry.invested += t.amount
-                  yEntry.invested += t.amount
-                } else {
-                  const abs = Math.abs(t.amount)
-                  mEntry.withdrawn += abs
-                  yEntry.withdrawn += abs
-                }
+                if (!/^\d{4}-\d{2}$/.test(ym)) continue
+                const dt = new Date(`${ym}-01T00:00:00`)
+                const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' })
+                const fullLabel = dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                const prevM = byMonth.get(ym) ?? { key: ym, label: shortMon, fullLabel, invested: 0, withdrawn: 0 }
+                if (t.amount > 0) prevM.invested += t.amount
+                else if (t.amount < 0) prevM.withdrawn += Math.abs(t.amount)
+                byMonth.set(ym, prevM)
+                const yr = ym.slice(0, 4)
+                const prevY = byYear.get(yr) ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 }
+                if (t.amount > 0) prevY.invested += t.amount
+                else if (t.amount < 0) prevY.withdrawn += Math.abs(t.amount)
+                byYear.set(yr, prevY)
               }
             }
             const sortedMonths = [...byMonth.keys()].sort()
-            if (sortedMonths.length === 0) {
-              return <p className="gt-sub py-6 text-center">Import a Detailed CAS to see monthly cashflows.</p>
-            }
-            const [startY, startM] = sortedMonths[0].split('-').map(Number)
-            const [endY, endM] = sortedMonths[sortedMonths.length - 1].split('-').map(Number)
             let barsList: BarItem[] = []
-
-            if (cashflowRange === '3M' || cashflowRange === '6M' || cashflowRange === '1Y') {
-              const count = cashflowRange === '3M' ? 3 : cashflowRange === '6M' ? 6 : 12
-              for (let i = count - 1; i >= 0; i--) {
-                const d = new Date(endY, endM - 1 - i, 1)
-                const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-                const existing = byMonth.get(ym)
-                const shortMon = d.toLocaleDateString('en-IN', { month: 'short' })
-                const fullLabel = d.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-                const label = count <= 6 ? shortMon : shortMon.slice(0, 1)
-                barsList.push({
-                  key: ym,
-                  label,
-                  fullLabel,
-                  invested: existing?.invested ?? 0,
-                  withdrawn: existing?.withdrawn ?? 0,
-                })
+            if (sortedMonths.length > 0) {
+              const lastYm = sortedMonths[sortedMonths.length - 1]
+              const [endY, endM] = lastYm.split('-').map(Number)
+              let startM = endM - 11
+              let startY = endY
+              if (cashflowRange === '3M') startM = endM - 2
+              else if (cashflowRange === '6M') startM = endM - 5
+              else if (cashflowRange === '1Y') startM = endM - 11
+              while (startM <= 0) {
+                startM += 12
+                startY -= 1
               }
-            } else if (cashflowRange === '3Y' || cashflowRange === '5Y') {
-              const yearsCount = cashflowRange === '3Y' ? 3 : 5
-              for (let i = yearsCount - 1; i >= 0; i--) {
-                const yr = String(endY - i)
-                const existing = byYear.get(yr)
-                barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
-              }
-            } else {
-              // All: 1 candle per year across the full history (or months if everything is in 1 year)
-              if (endY > startY) {
-                for (let y = startY; y <= endY; y++) {
+              if (cashflowRange === '3Y' || cashflowRange === '5Y') {
+                const nYrs = cashflowRange === '3Y' ? 3 : 5
+                for (let y = endY - nYrs + 1; y <= endY; y++) {
+                  const yr = String(y)
+                  const existing = byYear.get(yr)
+                  barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
+                }
+              } else if (cashflowRange === 'All') {
+                const firstY = Number(sortedMonths[0].slice(0, 4))
+                for (let y = firstY; y <= endY; y++) {
                   const yr = String(y)
                   const existing = byYear.get(yr)
                   barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
                 }
               } else {
-                for (let m = startM; m <= endM; m++) {
-                  const ym = `${endY}-${String(m).padStart(2, '0')}`
+                const count = cashflowRange === '3M' ? 3 : cashflowRange === '6M' ? 6 : 12
+                for (let k = 0; k < count; k++) {
+                  let mm = startM + k
+                  let yy = startY
+                  while (mm > 12) {
+                    mm -= 12
+                    yy += 1
+                  }
+                  const ym = `${yy}-${String(mm).padStart(2, '0')}`
                   const existing = byMonth.get(ym)
                   const dt = new Date(`${ym}-01T00:00:00`)
                   const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' })
                   const fullLabel = dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
                   barsList.push({
                     key: ym,
-                    label: endM - startM + 1 > 6 ? shortMon.slice(0, 1) : shortMon,
+                    label: count > 6 ? shortMon.slice(0, 1) : shortMon,
                     fullLabel,
                     invested: existing?.invested ?? 0,
                     withdrawn: existing?.withdrawn ?? 0,
@@ -884,7 +1405,6 @@ export default function AnalysisTab({
                 }
               }
             }
-
             const max = Math.max(1, ...barsList.flatMap((m) => [m.invested, m.withdrawn]))
             const totalInv = barsList.reduce((s, m) => s + m.invested, 0)
             const totalOut = barsList.reduce((s, m) => s + m.withdrawn, 0)
@@ -906,14 +1426,7 @@ export default function AnalysisTab({
                     )}
                   </p>
                 )}
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'flex-end',
-                    gap: dense ? 4 : 10,
-                    height: 120,
-                  }}
-                >
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: dense ? 4 : 10, height: 120 }}>
                   {barsList.map((m) => (
                     <button
                       key={m.key}
@@ -975,1690 +1488,98 @@ export default function AnalysisTab({
             )
           })()}
         </div>
-      </div>
+      </section>
 
-      {/* Prototype: Actions (glide & rebalance advice) */}
-      <div>
+      {/* 4 · Tax lots: lot-level FIFO detail & harvest */}
+      <section className="gt-analysis-section scroll-mt-24" id="taxSection" ref={taxSectionRef} aria-label="Tax lots">
         <div className="gt-sec-head">
-          <h3 style={{ fontSize: 19 }}>Actions</h3>
-          <button
-            type="button"
-            className="link"
-            onClick={() => setOpenGroup(openGroup === 'actions' ? null : 'actions')}
-          >
-            Glide &amp; rebalance
-          </button>
-        </div>
-        <p className="gt-sub" style={{ margin: '2px 0 0' }}>Glide and rebalance advice by goal.</p>
-        <div className="gt-rows">
-          {rebalance.map((r) => {
-            const a = rebalanceAction(r)
-            const onTarget = r.action === 'on-track'
-            const noHoldings = r.action === 'no-holdings'
-            const toDebt = r.action === 'equity-to-safe'
-            return (
-              <div key={r.goal.id} className="gt-row">
-                <span className={`ic ${onTarget ? 'green' : noHoldings ? 'grey' : toDebt ? 'amber' : 'blue'}`} aria-hidden>
-                  {onTarget ? (
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="m4.5 12.5 5 5 10-11" />
-                    </svg>
-                  ) : (
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M12 4v16m-6 0h12M6 7l-3 6a3.5 3.5 0 0 0 6 0L6 7Zm12 0-3 6a3.5 3.5 0 0 0 6 0l-3-6ZM6 7h12" />
-                    </svg>
-                  )}
-                </span>
-                <span className="main">
-                  <b>{r.goal.name}</b>
-                  <span>{onTarget ? `On target — ${driftText(r)}` : noHoldings ? 'No holdings linked' : a.label}</span>
-                </span>
-                {onTarget ? (
-                  <span className="gt-pill green">On target</span>
-                ) : noHoldings ? (
-                  <span className="gt-pill grey">—</span>
-                ) : (
-                  <span className="amt">
-                    <b>{inr(r.moveAmount)}</b>
-                    <span>{toDebt ? 'equity → debt' : 'debt → equity'}</span>
-                  </span>
-                )}
-              </div>
-            )
-          })}
-        </div>
-      </div>
-
-      {/* Prototype: Tax */}
-      <div id="taxSection" ref={taxSectionRef} className="scroll-mt-24">
-        <div className="gt-sec-head">
-          <h3 style={{ fontSize: 19 }}>Tax</h3>
+          <h3 style={{ fontSize: 19 }}>Tax lots</h3>
           <span className="gt-pill gold">Before 31 Mar</span>
         </div>
-        <div className="gt-sub-head">Tax harvest</div>
-        <div className="gt-hero-label" style={{ marginTop: 8 }}>LTCG exemption used this FY</div>
-        <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', color: 'var(--text)' }}>
-          {anyTxns ? inr(exemptionUsed) : '₹0'}{' '}
-          <span style={{ fontSize: 16, color: 'var(--muted)', fontWeight: 700 }}>/ {inr(LTCG_EXEMPTION)}</span>
+        <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+          Lot-level FIFO detail — which gains are long-term, and how much exemption is still free.
+        </p>
+        <div className="gt-rows" style={{ marginTop: 8 }}>
+          <div className="gt-row">
+            <span className="main">
+              <b>Exemption used {anyTxns ? inr(exemptionUsed) : '₹0'} of {inr(LTCG_EXEMPTION)}</b>
+              <span>Realised gains only — {exemptionUsed === 0 ? 'nothing booked yet this FY' : 'booked this financial year'}</span>
+            </span>
+            <span className="amt">
+              <b>{anyTxns ? inr(exemptionUsed) : '₹0'}</b>
+              <span>used</span>
+            </span>
+          </div>
+          <div className="gt-row">
+            <span className="main">
+              <b>Unrealised LTCG {anyTxns ? inr(totalLtcg) : '—'}</b>
+              <span>Still invested — not exemption used</span>
+            </span>
+            <span className="amt">
+              <b>{anyTxns ? inr(totalLtcg) : '—'}</b>
+              <span>unrealised</span>
+            </span>
+          </div>
+          <div className="gt-row">
+            <span className="main">
+              <b>Realised this FY</b>
+              <span>STCG {anyTxns ? signedInr(ytd.stcg) : '—'} · LTCG {anyTxns ? signedInr(ytd.ltcg) : '—'}</span>
+            </span>
+            <span className="amt"><b>{anyTxns ? signedInr(ytd.stcg + ytd.ltcg) : '—'}</b></span>
+          </div>
         </div>
         <div className="gt-progress">
           <i style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%` }} />
         </div>
         <TaxHarvestSection holdings={holdings} />
-      </div>
 
-      {/* Prototype: Capital gains (FIFO) — unclamped STCG losses shown */}
-      <div>
-        <div className="gt-sub-head">Capital gains (FIFO)</div>
-        <div className="gt-rows">
-          <div className="gt-row">
-            <span className="main"><b>Realised gains this FY · STCG</b><span>Short-term, realised so far</span></span>
-            <span className="amt"><b>{anyTxns ? signedInr(ytd.stcg) : '—'}</b></span>
-          </div>
-          <div className="gt-row">
-            <span className="main"><b>Realised gains this FY · LTCG</b><span>Long-term, realised so far</span></span>
-            <span className="amt"><b>{anyTxns ? signedInr(ytd.ltcg) : '—'}</b></span>
-          </div>
-          <div className="gt-row">
-            <span className="main"><b>Unrealised LTCG</b><span>Across all holdings</span></span>
-            <span className="amt"><b>{anyTxns ? inr(totalLtcg) : '—'}</b></span>
-          </div>
-          <div className="gt-row">
-            <span className="main"><b>Unrealised STCG / debt gains</b><span>Slab &amp; short-term lots</span></span>
-            <span className="amt">
-              <b style={{ color: totalStcg < 0 ? 'var(--red)' : 'var(--text)' }}>
-                {anyTxns ? (totalStcg < 0 ? `−${inr(Math.abs(totalStcg))}` : inr(totalStcg)) : '—'}
-              </b>
-            </span>
-          </div>
-        </div>
         {anyTxns && (
           <>
-            <div className="gt-fifo" role="table" aria-label="FIFO gains by fund">
-              <div className="gt-fifo-row head" role="row">
-                <span>Fund</span>
-                <span className="num">LTCG</span>
-                <span className="num">STCG</span>
-              </div>
-              <div className="gt-fifo-row total" role="row">
-                <span>All funds</span>
-                <span className="num">{inr(totalLtcg)}</span>
-                <span className={`num ${totalStcg < 0 ? 'loss' : ''}`}>
-                  {totalStcg < 0 ? `−${inr(Math.abs(totalStcg))}` : inr(totalStcg)}
-                </span>
-              </div>
-              {gains
-                .filter((x) => x.g.hasTransactions)
-                .map((x) => (
-                  <div key={x.holding.id} className="gt-fifo-row" role="row">
-                    <span className="truncate">{x.holding.name.split(' — ')[0]}</span>
-                    <span className={`num ${x.g.ltcg < 0 ? 'loss' : ''}`}>
-                      {x.g.ltcg < 0 ? `−${inr(Math.abs(x.g.ltcg))}` : inr(x.g.ltcg)}
-                    </span>
-                    <span className={`num ${x.g.stcg < 0 ? 'loss' : ''}`}>
-                      {x.g.stcg < 0 ? `−${inr(Math.abs(x.g.stcg))}` : inr(x.g.stcg)}
-                    </span>
-                  </div>
-                ))}
+            <div className="gt-sub-head">FIFO lots by holding</div>
+            <div className="gt-table-scroll" tabIndex={0} aria-label="FIFO lots table, scroll sideways for all columns">
+              <table className="gt-data-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Fund</th>
+                    <th scope="col">Lots</th>
+                    <th scope="col">Units</th>
+                    <th scope="col">LTCG</th>
+                    <th scope="col">STCG</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {gains
+                    .filter((x) => x.g.hasTransactions)
+                    .map(({ holding, g }) => {
+                      const lotsCount = buildLots(holding.transactions ?? []).length
+                      const isDebt = taxTypeOf(holding) === 'debt'
+                      return (
+                        <tr key={holding.id}>
+                          <td>
+                            {holding.name.split(' — ')[0]}
+                            {holding.folio ? ` …${holding.folio.replace(/\s+/g, '').slice(-4)}` : ''}
+                          </td>
+                          <td>{lotsCount}</td>
+                          <td>{holding.units != null ? holding.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>
+                          <td className={!isDebt && g.ltcg < 0 ? 'loss' : ''}>
+                            {isDebt ? '—' : g.ltcg < 0 ? `−${inr(Math.abs(g.ltcg))}` : inr(g.ltcg)}
+                          </td>
+                          <td className={!isDebt && g.stcg < 0 ? 'loss' : ''}>
+                            {isDebt ? '—' : g.stcg < 0 ? `−${inr(Math.abs(g.stcg))}` : inr(g.stcg)}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                </tbody>
+              </table>
             </div>
             <p className="gt-sub" style={{ margin: '8px 0 0' }}>
+              Debt/liquid lots are taxed at slab rate, so they carry no LTCG/STCG split.
               Short-term losses offset gains — they are shown, not hidden.
             </p>
           </>
         )}
-        <button
-          id="redeemPreviewBtn"
-          ref={redeemBtnRef}
-          type="button"
-          className="gt-btn scroll-mt-24"
-          onClick={() => {
-            haptics.tap()
-            setRedeemMode('amount')
-            setRedeemCapped(false)
-            setRedeemSheetOpen(true)
-          }}
-        >
-          Redeem preview calculator
-        </button>
-      </div>
-
-      {/* Prototype: Buckets */}
-      <div id="bucketsSection" ref={bucketsSectionRef} className="scroll-mt-24">
-        <div className="gt-sec-head">
-          <h3>Buckets</h3>
-          <button
-            type="button"
-            className="gt-btn small"
-            onClick={() => {
-              haptics.tap()
-              setBucketPickId('')
-              setBucketDraft({
-                id: null,
-                name: '',
-                goalId: goals[0]?.id ?? null,
-                targetAmount: '',
-                members: {},
-              })
-            }}
-          >
-            + New bucket
-          </button>
-        </div>
-        <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-          Named groups of holdings, each linked to one goal. Tap a bucket for its holdings and splits.
-        </p>
-        {buckets.length === 0 ? (
-          <div className="gt-empty">
-            <b>No buckets yet</b>
-            Tap &ldquo;+ New bucket&rdquo; above to group holdings toward a goal.
-          </div>
-        ) : (
-          <div className="gt-rows">
-            {buckets.map((b) => {
-              const total = bucketValue(b, holdings).current
-              const g = goals.find((x) => x.id === b.goalId)
-              const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
-              const holdsSummary = members
-                .map((m) => {
-                  const h = holdings.find((x) => x.id === m.holdingId)
-                  if (!h) return null
-                  const amt = Math.round((h.currentValue * m.percent) / 100)
-                  const shortH = h.name.split(' — ')[0].split('-')[0].trim()
-                  const folioTag = h.folio ? ` …/${h.folio.slice(-2)}` : ''
-                  return `${shortH}${folioTag} ${inr(amt)}`
-                })
-                .filter(Boolean)
-                .join(' · ')
-              return (
-                <button
-                  key={b.id}
-                  type="button"
-                  className="gt-row"
-                  onClick={() => {
-                    haptics.tap()
-                    setDetailBucketId(b.id)
-                  }}
-                >
-                  <span className="ic gold" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                      <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                      <polyline points="2 17 12 22 22 17" />
-                      <polyline points="2 12 12 17 22 12" />
-                    </svg>
-                  </span>
-                  <span className="main">
-                    <b>{b.name}</b>
-                    <span>{g ? `→ ${g.name}` : 'Unlinked'}</span>
-                    {holdsSummary && <span>{holdsSummary}</span>}
-                  </span>
-                  <span className="amt">
-                    <b>{inr(total)}</b>
-                    <span>
-                      {members.length} {members.length === 1 ? 'holding' : 'holdings'}
-                    </span>
-                  </span>
-                  <span className="chev" aria-hidden="true">›</span>
-                </button>
-              )
-            })}
-          </div>
-        )}
-      </div>
-
-      <div className="gt-sec-head">
-        <h3>Detailed tools</h3>
-        <span className="gt-sub">Buckets · Rebalance · Risk · Tax lots</span>
-      </div>
-
-      <div className="gt-rows">
-        <div className="py-1">
-          <Collapsible
-            open={openGroup === 'buckets'}
-            onToggle={() => toggleGroup('buckets')}
-            ariaLabel="Buckets: custom buckets and auto views"
-            headerClassName="px-1 py-3"
-            bodyClassName="pb-4 pt-1"
-            summary={
-              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <b className="text-base" style={{ color: 'var(--text-primary)' }}>Buckets</b>
-                <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  {buckets.length} bucket{buckets.length === 1 ? '' : 's'}
-                </span>
-                {unassignedCount === 0 ? (
-                  <Pill tone="mint">Fully assigned</Pill>
-                ) : (
-                  <Pill tone="grey">{unassignedCount} unassigned</Pill>
-                )}
-              </span>
-            }
-          >
-            <div className="space-y-4 pt-2">
-              <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
-                <Rowline
-
-                  label="Auto views — Equity / Debt / Gold"
-
-                  value={<Pill tone="grey">Read-only views, never summed</Pill>}
-
-                  info={
-
-                    <InfoTip label="Auto views explained">
-
-                      Equity, Debt and Gold are three views of the <b>same money</b> grouped by fund type —
-
-                      not extra money. Never add them to your bucket totals.
-
-                    </InfoTip>
-
-                  }
-
-                />
-
-                <Rowline
-
-                  label="Custom buckets"
-
-                  value={
-
-                    buckets.length === 0
-
-                      ? 'No buckets yet'
-
-                      : buckets.map((b) => b.name).slice(0, 4).join(' · ') + (buckets.length > 4 ? ` · +${buckets.length - 4} more` : '')
-
-                  }
-
-                />
-
-                <Rowline
-
-                  label="Unassigned"
-
-                  value={
-
-                    unassignedCount === 0 ? (
-
-                      <Pill tone="grey">Fully assigned</Pill>
-
-                    ) : (
-
-                      <Pill tone="grey">{unassignedCount} fund{unassignedCount === 1 ? '' : 's'} · {pct(unassignedPct)}</Pill>
-
-                    )
-
-                  }
-
-                />
-              </div>
-
-              <Section
-
-                title="Buckets"
-
-                sub="Each bucket holds % slices of funds and links to one goal. Slices per fund must total 100% or less — the rest stays Unassigned."
-
-              >
-
-                {overCap.length > 0 && (
-
-                  <div
-
-                    className="mb-3 rounded-xl border px-4 py-3 text-sm"
-
-                    style={{
-
-                      background: 'var(--bg-surface)',
-
-                      borderColor: 'var(--card-border)',
-
-                      color: 'var(--text-primary)',
-
-                    }}
-
-                  >
-
-                    <p className="font-semibold" style={{ color: 'var(--warning)' }}>Some funds are over-assigned — please fix:</p>
-
-                    <ul className="mt-1 list-disc pl-5">
-
-                      {overCap.map((o) => (
-
-                        <li key={o.holdingId}>
-
-                          {holdings.find((h) => h.id === o.holdingId)?.name ?? 'Unknown fund'} — {o.total}% across buckets (max 100%). Reduce a slice below.
-
-                        </li>
-
-                      ))}
-
-                    </ul>
-
-                  </div>
-
-                )}
-
-
-
-                <div className="gt-sub-head">Auto views — never summed</div>
-                <div className="gt-rows">
-                  {autoBuckets.map((b) => {
-                    const v = bucketValue(b, holdings)
-                    return (
-                      <div key={b.id} className="gt-row">
-                        <span className="main">
-                          <b>
-                            {b.name}{' '}
-                            <span className="gt-pill" style={{ marginLeft: 4 }}>view</span>
-                          </b>
-                          <span>
-                            {v.count} holdings · Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}
-                          </span>
-                        </span>
-                        <span className="amt">
-                          <b>{inr(v.current)}</b>
-                          <span style={{ color: v.day >= 0 ? 'var(--green)' : 'var(--red)' }}>
-                            1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : '−'}${inr(Math.abs(v.day))}` : '— (needs NAV)'}
-                          </span>
-                        </span>
-                      </div>
-                    )
-                  })}
-                </div>
-
-                <div className="mt-4 scroll-mt-24">
-                  <div className="gt-sec-head" style={{ marginTop: 0 }}>
-                    <h3 style={{ fontSize: 16 }}>Your buckets</h3>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        haptics.tap()
-                        setBucketDraft({ id: null, name: '', goalId: null, targetAmount: '', members: {} })
-                      }}
-                      className="gt-btn small"
-                    >
-                      + New bucket
-                    </button>
-                  </div>
-
-                  {buckets.length === 0 ? (
-
-                    <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-
-                      No custom buckets yet — create one to split funds across goals. A goal can have many buckets.
-
-                    </p>
-
-                  ) : (
-
-                    <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-
-                        {([
-
-                          ['all', 'All'],
-
-                          ['linked', 'Linked to goal'],
-
-                          ['unlinked', 'Unlinked'],
-
-                        ] as const).map(([k, label]) => (
-
-                          <button
-
-                            key={k}
-
-                            type="button"
-
-                            onClick={() => setBucketListFilter(k)}
-
-                            className="rounded-full border px-2.5 py-1 text-xs font-semibold transition"
-
-                            style={
-
-                              bucketListFilter === k
-
-                                ? { borderColor: 'var(--primary)', background: 'var(--primary)', color: 'var(--on-primary)' }
-
-                                : { borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }
-
-                            }
-
-                          >
-
-                            {label}
-
-                          </button>
-
-                        ))}
-
-                      </div>
-
-                      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-
-                        <input
-
-                          type="search"
-
-                          value={bucketListSearch}
-
-                          onChange={(e) => setBucketListSearch(e.target.value)}
-
-                          placeholder="Search buckets, goals, funds…"
-
-                          className="min-w-0 flex-1 rounded-full border px-3 py-1 text-xs sm:w-52 sm:flex-none"
-
-                          style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
-
-                        />
-
-                        <SegmentedSelect
-
-                          value={bucketListSort}
-
-                          options={[
-
-                            { value: 'value', label: 'Value: High → Low' },
-
-                            { value: 'name', label: 'Name: A → Z' },
-
-                          ]}
-
-                          onChange={(v) => setBucketListSort(v as typeof bucketListSort)}
-
-                          ariaLabel="Sort buckets"
-
-                        />
-
-                      </div>
-
-                    </div>
-
-                  )}
-
-                  <div className="mt-3 grid gap-3 sm:grid-cols-2">
-
-                    {buckets
-
-                      .filter((b) => {
-
-                        if (bucketListFilter === 'linked' && !b.goalId) return false
-
-                        if (bucketListFilter === 'unlinked' && b.goalId) return false
-
-                        const q = bucketListSearch.trim().toLowerCase()
-
-                        if (!q) return true
-
-                        const goalName = goals.find((g) => g.id === b.goalId)?.name.toLowerCase() ?? ''
-
-                        const memberNames = (b.members ?? [])
-
-                          .map((m) => holdings.find((h) => h.id === m.holdingId)?.name.toLowerCase() ?? '')
-
-                          .join(' ')
-
-                        return b.name.toLowerCase().includes(q) || goalName.includes(q) || memberNames.includes(q)
-
-                      })
-
-                      .sort((a, b) =>
-
-                        bucketListSort === 'name'
-
-                          ? a.name.localeCompare(b.name)
-
-                          : bucketValue(b, holdings).current - bucketValue(a, holdings).current,
-
-                      )
-
-                      .map((b) => {
-
-                      const v = bucketValue(b, holdings)
-
-                      const goal = goals.find((g) => g.id === b.goalId)
-
-                      const target = b.targetAmount ?? goal?.targetAmount
-
-                      const prog = target != null && target > 0 ? (v.current / target) * 100 : null
-
-                      const isBucketOpen = Boolean(expandedBuckets[b.id])
-
-                      const activeMembers = (b.members ?? []).filter((m) => m.percent > 0)
-
-                      return (
-
-                        <div
-
-                          key={b.id}
-
-                          id={`bucket-card-${b.id}`}
-
-                          className="rounded-xl border p-4 min-w-0"
-
-                          style={{
-
-                            borderColor: highlightedBucketId === b.id || focusBucketId === b.id ? 'var(--primary)' : 'var(--card-border)',
-                            boxShadow: highlightedBucketId === b.id ? '0 0 0 2px color-mix(in srgb, var(--primary) 35%, transparent)' : undefined,
-
-                            background: 'var(--bg-surface)',
-
-                          }}
-
-                        >
-
-                          <div className="flex items-center justify-between gap-2">
-
-                            <button
-
-                              type="button"
-
-                              onClick={() => {
-
-                                haptics.tap()
-
-                                setExpandedBuckets((prev) => ({ ...prev, [b.id]: !prev[b.id] }))
-
-                              }}
-
-                              aria-expanded={isBucketOpen}
-
-                              className="min-w-0 flex-1 text-left min-h-0"
-
-                            >
-
-                              <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-
-                                {b.name} <span aria-hidden className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>{isBucketOpen ? '▴' : '▾'}</span>
-
-                              </p>
-
-                            </button>
-
-                            <div className="flex shrink-0 items-center gap-3">
-
-                              <button
-
-                                type="button"
-
-                                onClick={() =>
-
-                                  setBucketDraft({
-
-                                    id: b.id,
-
-                                    name: b.name,
-
-                                    goalId: b.goalId ?? null,
-
-                                    targetAmount: b.targetAmount != null ? String(b.targetAmount) : '',
-
-                                    members: Object.fromEntries((b.members ?? []).map((m) => [m.holdingId, m.percent])),
-
-                                  })
-
-                                }
-
-                                className="min-h-0 text-xs font-medium"
-
-                                style={{ color: 'var(--primary)' }}
-
-                              >
-
-                                Edit
-
-                              </button>
-
-                              <button
-
-                                type="button"
-
-                                onClick={() => setDeleteBucketId(b.id)}
-
-                                className="min-h-0 text-xs font-medium"
-
-                                style={{ color: 'var(--error)' }}
-
-                              >
-
-                                Delete
-
-                              </button>
-
-                            </div>
-
-                          </div>
-
-                          <button
-
-                            type="button"
-
-                            onClick={() => {
-
-                              haptics.tap()
-
-                              setExpandedBuckets((prev) => ({ ...prev, [b.id]: !prev[b.id] }))
-
-                            }}
-
-                            className="mt-1 block w-full min-h-0 text-left"
-
-                          >
-
-                            <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-
-                              {inr(v.current)}
-
-                              {prog != null && (
-
-                                <span className="ml-1.5 text-xs font-medium" style={{ color: 'var(--text-secondary)' }}>
-
-                                  · {pct(prog)} of {inr(target as number)}
-
-                                </span>
-
-                              )}
-
-                            </p>
-
-                            <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-
-                              {goal ? `Feeds ${goal.name}` : 'No goal — just a group'}
-
-                              {` · ${activeMembers.length} fund${activeMembers.length === 1 ? '' : 's'}`}
-
-                            </p>
-
-                          </button>
-
-                          {isBucketOpen && (
-
-                            <>
-
-                              <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(v.current)}</p>
-
-                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Invested {inr(v.invested)} · {v.live != null ? `XIRR ${pct(v.live * 100, 2)}` : `Gain ${pct(v.gainPct)}`}</p>
-
-                              <p className="mt-1 text-xs font-medium" style={{ color: v.day >= 0 ? 'var(--success)' : 'var(--error)' }}>
-
-                                1-day: {v.dayKnown ? `${v.day >= 0 ? '+' : ''}${inr(v.day)}` : '— (needs NAV)'}
-
-                              </p>
-
-                              {v.pendingInvested > 0 && (
-
-                                <p className="mt-1 text-xs font-medium" style={{ color: 'var(--warning)' }}>
-
-                                  {inr(v.pendingInvested)} pending NAV — not counted above yet.
-
-                                </p>
-
-                              )}
-
-                              {prog != null && (
-
-                                <div className="mt-2 h-1.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-surface)' }}>
-
-                                  <div className="h-full rounded-full" style={{ width: `${Math.min(100, Math.max(0, prog))}%`, background: 'var(--gradient-brand)' }} />
-
-                                </div>
-
-                              )}
-
-                              <ul className="mt-2 space-y-1 text-xs">
-
-                                {activeMembers.map((m) => {
-
-                                  const h = holdings.find((x) => x.id === m.holdingId)
-
-                                  const broker = h ? brokerDisplayName(h.broker) : ''
-
-                                  const meta = [h?.folio ? `Folio ${h.folio}` : '', broker || '']
-
-                                    .filter(Boolean)
-
-                                    .join(' · ')
-
-                                  return (
-
-                                    <li key={m.holdingId} className="flex items-start justify-between gap-2">
-
-                                      <span className="min-w-0 flex-1" style={{ color: 'var(--text-primary)' }}>
-
-                                        <span className="block truncate">{h?.name ?? 'Removed fund'}</span>
-
-                                        {meta && <span className="block text-[11px]" style={{ color: 'var(--text-secondary)' }}>{meta}</span>}
-
-                                      </span>
-
-                                      <span className="shrink-0 font-semibold" style={{ color: 'var(--text-primary)' }}>
-
-                                        {m.percent}% · {h ? inr((h.currentValue * m.percent) / 100) : '—'}
-
-                                      </span>
-
-                                    </li>
-
-                                  )
-
-                                })}
-
-                              </ul>
-
-                            </>
-
-                          )}
-
-                        </div>
-
-                      )
-
-                    })}
-
-                  </div>
-
-                </div>
-
-
-
-                <div className="mt-4 rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-
-                  <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-
-                    Unassigned{' '}
-
-                    <span className="text-xs font-normal" style={{ color: 'var(--text-secondary)' }}>· the remainder of every fund that isn&apos;t in a bucket yet</span>
-
-                  </p>
-
-                  <p className="mt-2 text-lg font-bold" style={{ color: 'var(--text-primary)' }}>{inr(unassigned.current)}</p>
-
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-
-                    Invested {inr(unassigned.invested)}
-
-                    {unassigned.pendingInvested > 0 ? ` · ${inr(unassigned.pendingInvested)} pending NAV` : ''}
-
-                  </p>
-
-                </div>
-
-
-
-
-
-
-                {deleteBucketId && (
-
-                  <ConfirmSheet
-
-                    open
-
-                    title={`Delete bucket "${buckets.find((b) => b.id === deleteBucketId)?.name ?? ''}"?`}
-
-                    body="Its funds return to Unassigned — no money is deleted, just the grouping."
-
-                    confirmLabel="Delete bucket"
-
-                    danger
-
-                    onConfirm={() => {
-
-                      onUpdateBuckets(buckets.filter((b) => b.id !== deleteBucketId))
-
-                      setDeleteBucketId(null)
-
-                    }}
-
-                    onCancel={() => setDeleteBucketId(null)}
-
-                  />
-
-                )}
-
-              </Section>
-            </div>
-          </Collapsible>
-        </div>
-
-        <div className="py-1" style={{ borderTop: '1px solid var(--border)' }}>
-          <Collapsible
-            open={openGroup === 'actions'}
-            onToggle={() => toggleGroup('actions')}
-            ariaLabel="Actions: rebalance and redeem preview"
-            headerClassName="px-1 py-3"
-            bodyClassName="pb-4 pt-1"
-            summary={
-              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <b className="text-base" style={{ color: 'var(--text-primary)' }}>Actions</b>
-                {movesNeeded.length > 0 ? (
-                  <Pill tone="rose">{movesNeeded.length} suggestion{movesNeeded.length === 1 ? '' : 's'}</Pill>
-                ) : (
-                  <Pill tone="mint">All on track</Pill>
-                )}
-              </span>
-            }
-          >
-            <div className="space-y-4 pt-2">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <b className="text-sm" style={{ color: 'var(--text-primary)' }}>Rebalance — per goal</b>
-                  <InfoTip label="How rebalance works">
-                    Each goal has a target mix of equity vs safe money that shifts as the goal gets closer.
-                    When a goal drifts more than 5 points from its target, this suggests the rupee move to
-                    fix it. <b>Safe goals are never suggested equity moves.</b>
-                  </InfoTip>
-                </div>
-                {/* One rowline list on mobile and desktop — first 3 moves, the rest behind "+1 more move". */}
-                <div className="mt-2 divide-y" style={{ borderColor: 'var(--card-border)' }}>
-                  {(showAllMoves ? rebalance : rebalance.slice(0, 3)).map((r) => {
-                    const a = rebalanceAction(r)
-                    return (
-                      <div key={r.goal.id} className="flex items-baseline justify-between gap-3 py-2 text-sm">
-                        <span style={{ color: 'var(--text-secondary)' }}>
-                          <b style={{ color: 'var(--text-primary)' }}>{r.goal.name}</b>
-                          {' — '}
-                          {driftText(r).toLowerCase()}
-                        </span>
-                        <Pill tone={a.tone}>{a.label}</Pill>
-                      </div>
-                    )
-                  })}
-                </div>
-                {rebalance.length > 3 && (
-                  <button
-                    type="button"
-                    onClick={() => setShowAllMoves((v) => !v)}
-                    className="mt-1 text-sm font-semibold"
-                    style={{ color: 'var(--primary)' }}
-                  >
-                    {showAllMoves ? 'Show less' : `+${rebalance.length - 3} more move${rebalance.length - 3 === 1 ? '' : 's'}`}
-                  </button>
-                )}
-              </div>
-
-              <div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptics.tap()
-                    setShowRedeem((v) => !v)
-                  }}
-                  aria-expanded={showRedeem}
-                  className="flex w-full cursor-pointer flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-2xl border px-3.5 py-2.5 text-left text-sm transition hover:opacity-90"
-                  style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-surface)' }}
-                >
-                  <span className="line-clamp-2 min-w-0 basis-full sm:basis-auto sm:flex-1" style={{ color: 'var(--text-secondary)' }}>
-                    <b style={{ color: 'var(--text-primary)' }}>Redeem preview</b>
-                    {defaultRedeemPreview
-                      ? ` — sell ${inr(Math.round(defaultRedeemPreview.value))} from `
-                      : ' — sell ₹50,000 from '}
-                    {redeemHolding
-                      ? `${shortFundName(redeemHolding.name)}${redeemHolding.folio ? ` (Folio …${redeemHolding.folio.replace(/\s+/g, '').slice(-4)})` : ''}`
-                      : '—'}
-                  </span>
-                  <span className="shrink-0 font-semibold sm:text-right" style={{ color: 'var(--text-primary)' }}>
-                    {!redeemHolding
-                      ? 'No holdings yet'
-                      : (redeemHolding.transactions ?? []).length === 0
-                        ? 'Upload CAS to see exact tax'
-                        : defaultRedeemPreview
-                          ? (() => {
-                              const tag =
-                                defaultRedeemPreview.totalTax === 0
-                                  ? (defaultRedeemPreview.type === 'equity' || defaultRedeemPreview.type === 'gold') && defaultRedeemPreview.ltcgGain > 0
-                                    ? 'inside exemption'
-                                    : 'no tax'
-                                  : defaultRedeemPreview.type === 'debt'
-                                    ? 'slab tax'
-                                    : defaultRedeemPreview.stcgTax > 0 && defaultRedeemPreview.ltcgTax === 0
-                                      ? 'STCG applies'
-                                      : 'above ₹1.25L exemption'
-                              return `Tax ≈ ${inr(defaultRedeemPreview.totalTax)} · ${tag}`
-                            })()
-                          : '—'}
-                  </span>
-                  <span
-                    className="inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold"
-                    style={{ borderColor: 'var(--border-strong)', color: 'var(--primary)', background: 'var(--card-bg)' }}
-                  >
-                    {showRedeem ? 'Hide' : 'Preview'}
-                    <span
-                      aria-hidden
-                      className="inline-block transition-transform duration-200"
-                      style={{ transform: showRedeem ? 'rotate(180deg)' : 'rotate(0deg)' }}
-                    >
-                      ▾
-                    </span>
-                  </span>
-                </button>
-                {showRedeem && (
-                  <div className="pt-2">
-                    <Section
-                      title={
-                        <>
-                          <span className="sm:hidden">Redeem preview</span>
-                          <span className="hidden sm:inline">Redeem preview — what tax will be cut?</span>
-                        </>
-                      }
-                      info={
-                        <InfoTip label="About the redeem preview">
-                          See the tax before you sell — preview only, nothing is ever redeemed here.
-                          Oldest units are sold first (FIFO). This is an estimate for planning — your actual
-                          tax depends on your full year&apos;s gains and your slab; consult a tax adviser for filing.
-                        </InfoTip>
-                      }
-                    >
-                      {holdings.length === 0 ? (
-                        <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>No holdings yet — see the &ldquo;Needs your CAS&rdquo; note at the top.</p>
-                      ) : (
-                        <>
-                          <div className="grid gap-3 sm:grid-cols-2">
-                            <div className="min-w-0">
-                              <FundPicker
-                                value={redeemHolding?.id ?? ''}
-                                options={holdings.map((h) => {
-                                  const folioTag = h.folio ? `Folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : null
-                                  const unitsVal =
-                                    h.units != null
-                                      ? `${h.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · ${inr(h.currentValue)}`
-                                      : inr(h.currentValue)
-                                  return {
-                                    value: h.id,
-                                    label: shortFundName(h.name),
-                                    sub: folioTag ? `${folioTag} · ${unitsVal}` : unitsVal,
-                                  }
-                                })}
-                                onChange={(v) => setRedeemId(v)}
-                                label="Fund"
-                                ariaLabel="Fund to preview redeeming"
-                              />
-                            </div>
-                            {redeemHolding && taxTypeOf(redeemHolding) !== 'equity' ? (
-                              <div className="block min-w-0 text-sm font-medium" style={{ color: 'var(--text-primary)' }}>
-                                <span className="mb-1 flex flex-wrap items-center gap-1.5">
-                                  <span>Your tax slab</span>
-                                  <InfoTip label="How the slab applies">
-                                    Gains on debt/liquid funds and short-term gold/international/hybrid (&lt;24m) are added to your income and taxed at your slab rate.
-                                  </InfoTip>
-                                </span>
-                                <SegmentedSelect
-                                  value={String(slabRate)}
-                                  options={[
-                                    { value: '0', label: '0% slab' },
-                                    { value: '0.05', label: '5% slab' },
-                                    { value: '0.1', label: '10% slab' },
-                                    { value: '0.2', label: '20% slab' },
-                                    { value: '0.3', label: '30% slab' },
-                                  ]}
-                                  onChange={(v) => setSlabRate(Number(v))}
-                                  ariaLabel="Your slab rate"
-                                />
-                              </div>
-                            ) : (
-                              <div className="flex flex-col justify-end text-xs" style={{ color: 'var(--text-secondary)' }}>
-                                <span className="rounded-xl border px-3 py-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                                  <strong style={{ color: 'var(--text-primary)' }}>Equity tax rule:</strong> 20% STCG (≤12m) · 12.5% LTCG (&gt;12m, ₹1.25L/yr exempt). Income slab does not apply.
-                                </span>
-                              </div>
-                            )}
-                          </div>
-                          {redeemHolding && (() => {
-                            const lotSum = holdingLotSummary(redeemHolding)
-                            return (
-                              <div className="mt-3 grid grid-cols-2 gap-2.5 rounded-2xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                                <div>
-                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Total units</p>
-                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                                    {redeemHolding.units != null ? redeemHolding.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}
-                                  </p>
-                                </div>
-                                <div>
-                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>Fund value</p>
-                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                                    {inr(redeemHolding.currentValue)}
-                                  </p>
-                                </div>
-                                <div>
-                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>STCG units</p>
-                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                                    {lotSum ? `${lotSum.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} (${inrShort(lotSum.stcgValue)})` : 'Needs CAS'}
-                                  </p>
-                                </div>
-                                <div>
-                                  <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>LTCG units</p>
-                                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                                    {lotSum ? `${lotSum.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} (${inrShort(lotSum.ltcgValue)})` : 'Needs CAS'}
-                                  </p>
-                                </div>
-                              </div>
-                            )
-                          })()}
-                          <div className="mt-3 flex flex-wrap items-center gap-2">
-                            <div className="flex rounded-full border p-1" role="group" aria-label="Redeem by amount or units" style={{ borderColor: 'var(--card-border)' }}>
-                              {(['amount', 'units'] as const).map((m) => (
-                                <button
-                                  key={m}
-                                  onClick={() => setRedeemMode(m)}
-                                  aria-pressed={redeemMode === m}
-                                  className="rounded-full px-3 py-1.5 text-xs font-semibold"
-                                  style={redeemMode === m ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' } : { color: 'var(--text-secondary)' }}
-                                >
-                                  {m === 'amount' ? 'By amount (₹)' : 'By units'}
-                                </button>
-                              ))}
-                            </div>
-                            <input
-                              type="number"
-                              min={0}
-                              value={redeemInput}
-                              onChange={(e) => setRedeemInput(e.target.value)}
-                              className="w-32 min-w-0 flex-1 rounded-lg border px-3 py-2 text-sm sm:w-40 sm:flex-none"
-                              style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)', color: 'var(--text-primary)' }}
-                              aria-label={redeemMode === 'amount' ? 'Amount to redeem in rupees' : 'Units to redeem'}
-                              placeholder={redeemMode === 'amount' ? '50000' : '100'}
-                            />
-                            {redeemHolding && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (redeemHolding.units != null && redeemHolding.units > 0) {
-                                    setRedeemMode('units')
-                                    setRedeemInput(String(redeemHolding.units))
-                                  } else {
-                                    setRedeemMode('amount')
-                                    setRedeemInput(String(Math.round(redeemHolding.currentValue)))
-                                  }
-                                }}
-                                className="w-full rounded-lg border px-3 py-2 text-center text-xs font-semibold transition hover:opacity-90 sm:w-auto"
-                                style={{ borderColor: 'var(--border-strong)', background: 'var(--bg-surface)', color: 'var(--primary)' }}
-                              >
-                                Full redeem
-                              </button>
-                            )}
-                            {redeemHolding && redeemUnits > 0 && (
-                              <span className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                                ≈ {redeemUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units at ₹{priceOf(redeemHolding).toFixed(2)} each
-                              </span>
-                            )}
-                          </div>
-
-                          {!redeemHolding || (redeemHolding.transactions ?? []).length === 0 ? (
-                            <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                              Upload your CAS to see your exact tax for this fund — without purchase dates we can&rsquo;t
-                              work out which units are short-term and which are long-term.
-                            </p>
-                          ) : preview == null || preview.units <= 0 ? (
-                            <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>Enter an amount above ₹0 to see the preview.</p>
-                          ) : (
-                            <div className="mt-4 rounded-2xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                              <p className="text-base leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                                You are redeeming <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong> of {shortFundName(redeemHolding.name)}:
-                                bank payout is about <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
-                                {preview.exitLoad > 0 ? ` (after ${inr(preview.exitLoad)} exit load)` : ' (₹0 exit load)'},
-                                and estimated ITR tax is <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.totalTax)}</strong> —
-                                net kept <strong style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong>.
-                              </p>
-                              <div className="mt-3 space-y-2 text-sm">
-                                <p className="flex items-baseline justify-between gap-3"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>Redemption value ({preview.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units)</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.value)}</strong></p>
-                                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                                  <span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>
-                                    Exit load
-                                  </span>
-                                  <InfoTip label="Exit load schedule">
-                                    {exitLoadLoading ? 'Fetching fund exit load rule…' : `${preview.exitLoadLabel} — ${exitLoadScheduleText(exitLoadRule)}`}
-                                  </InfoTip>
-                                  <strong className="ml-auto shrink-0 text-right" style={{ color: preview.exitLoad > 0 ? 'var(--error)' : 'var(--text-primary)' }}>
-                                    {preview.exitLoad > 0 ? `−${inr(preview.exitLoad)}` : '₹0'}
-                                  </strong>
-                                </div>
-                                <p className="flex items-baseline justify-between gap-3 border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
-                                  <span className="min-w-0 font-semibold" style={{ color: 'var(--text-primary)' }}>Estimated bank payout</span>
-                                  <strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.bankPayout)}</strong>
-                                </p>
-                                <p className="flex items-baseline justify-between gap-3 pt-1"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>Total capital gain on redeemed units</span><strong className="shrink-0 text-right" style={{ color: preview.totalGain >= 0 ? 'var(--success)' : 'var(--error)' }}>{preview.totalGain >= 0 ? '+' : ''}{inr(preview.totalGain)}</strong></p>
-                                <p className="flex items-baseline justify-between gap-3"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>STCG ({preview.stcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.stcgRateLabel}</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.stcgGain)} → {inr(preview.stcgTax)} tax</strong></p>
-                                <div className="flex flex-wrap items-baseline justify-between gap-x-3">
-                                  <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
-                                    LTCG ({preview.ltcgUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units) · {preview.type === 'debt' && preview.ltcgUnits === 0 ? 'N/A' : preview.ltcgRateLabel}
-                                  </span>
-                                  <InfoTip label="Why LTCG is what it is">
-                                    {preview.type === 'debt'
-                                      ? 'Post-Apr 2023 debt is always STCG — there is no LTCG on this fund.'
-                                      : 'LTCG applies to units held over 12 months — taxed at 12.5% after the ₹1.25L yearly exemption.'}
-                                  </InfoTip>
-                                  <strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.ltcgGain)} → {inr(preview.ltcgTax)} tax</strong>
-                                </div>
-                                {preview.ltcgGain > 0 && exemptionRemaining > 0 && (preview.type === 'equity' || preview.type === 'gold') && (
-                                  <p className="flex items-baseline justify-between gap-3"><span className="min-w-0" style={{ color: 'var(--text-secondary)' }}>LTCG exemption used by this redemption</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(Math.min(preview.ltcgGain, exemptionRemaining))} of {inr(exemptionRemaining)} left</strong></p>
-                                )}
-                                <p className="flex items-baseline justify-between gap-3 border-t pt-2" style={{ borderColor: 'var(--card-border)' }}><span className="min-w-0 font-semibold" style={{ color: 'var(--text-primary)' }}>Net kept after exit load &amp; estimated ITR tax</span><strong className="shrink-0 text-right" style={{ color: 'var(--text-primary)' }}>{inr(preview.net)}</strong></p>
-                              </div>
-                              {splitPlan && (
-                                <div className="mt-4">
-                                  <button
-                                    type="button"
-                                    onClick={() => setShowSplit((v) => !v)}
-                                    aria-expanded={showSplit}
-                                    className="flex w-full items-baseline justify-between gap-3 py-1.5 text-left text-sm"
-                                  >
-                                    <span style={{ color: 'var(--text-secondary)' }}>
-                                      <b style={{ color: 'var(--text-primary)' }}>Tax-saver split</b>
-                                      {` (${splitPlan.currentFyLabel} vs ${splitPlan.nextFyLabel})`}
-                                    </span>
-                                    <span className="flex shrink-0 items-center gap-2">
-                                      {splitPlan.totalSaved >= 1 && (
-                                        <Pill tone="mint">Save {inr(splitPlan.totalSaved)}</Pill>
-                                      )}
-                                      <span
-                                        aria-hidden
-                                        className="transition-transform duration-200"
-                                        style={{ color: 'var(--text-muted)', transform: showSplit ? 'rotate(180deg)' : 'rotate(0deg)' }}
-                                      >
-                                        ▾
-                                      </span>
-                                    </span>
-                                  </button>
-                                  {showSplit && (
-                                    <>
-                                      <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                                        Splitting the sale across two financial years uses the ₹1.25L LTCG exemption
-                                        twice — that is where the saving comes from. For debt funds the gain is taxed
-                                        at your slab in the year you sell, so splitting across years does not change
-                                        the rate.
-                                      </p>
-                                      <div className="mt-2.5 rounded-xl border p-3.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                                  <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--primary)' }}>
-                                      Tax-saver split ({splitPlan.currentFyLabel} vs {splitPlan.nextFyLabel})
-                                    </p>
-                                    {splitPlan.totalSaved >= 1 && (
-                                      <Pill tone="mint">Save {inr(splitPlan.totalSaved)}</Pill>
-                                    )}
-                                  </div>
-                                  <p className="mt-1 text-sm leading-relaxed" style={{ color: 'var(--text-primary)' }}>
-                                    {splitPlan.reason}
-                                  </p>
-                                  {splitPlan.totalSaved >= 1 && (
-                                    <div className="mt-2.5 grid gap-2 text-xs sm:grid-cols-2">
-                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-base)' }}>
-                                        <p className="font-semibold" style={{ color: 'var(--text-secondary)' }}>{splitPlan.currentFyLabel} (by 31 Mar)</p>
-                                        <p className="mt-0.5 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                                          {splitPlan.thisFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {inr(splitPlan.thisFyAmount)}
-                                        </p>
-                                      </div>
-                                      <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-base)' }}>
-                                        <p className="font-semibold" style={{ color: 'var(--text-secondary)' }}>{splitPlan.nextFyLabel} (from 1 Apr)</p>
-                                        <p className="mt-0.5 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                                          {splitPlan.nextFyUnits.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {inr(splitPlan.nextFyAmount)}
-                                        </p>
-                                      </div>
-                                    </div>
-                                  )}
-                                      </div>
-                                    </>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </>
-                      )}
-                    </Section>
-                  </div>
-                )}
-              </div>
-            </div>
-          </Collapsible>
-        </div>
-
-        <div className="py-1" style={{ borderTop: '1px solid var(--border)' }}>
-          <Collapsible
-            open={openGroup === 'performance'}
-            onToggle={() => toggleGroup('performance')}
-            ariaLabel="Performance: risk, Nifty comparison and monthly SIP versus growth"
-            headerClassName="px-1 py-3"
-            bodyClassName="pb-4 pt-1"
-            summary={
-              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <b className="text-base" style={{ color: 'var(--text-primary)' }}>Performance</b>
-                <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>Risk · vs Nifty · SIP vs growth</span>
-              </span>
-            }
-          >
-            <div className="space-y-4 pt-2">
-              <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
-                <Rowline
-                  label="Risk — volatility / max drawdown"
-                  value={portfolioVol != null && worstDrawdown != null ? `${pct(portfolioVol, 1)} / ${pct(worstDrawdown, 1)}` : '—'}
-                  info={
-                    <InfoTip label="What risk means">
-                      Volatility is how much the value swings; max drawdown is the worst fall from a peak.
-                      Both come from your funds&apos; NAV history.
-                    </InfoTip>
-                  }
-                />
-                <Rowline
-                  label="Rolling returns — 1Y / 3Y / 5Y"
-                  value={`${rolling1y != null ? pct(rolling1y, 1) : '—'} / ${rolling3y != null ? pct(rolling3y, 1) : '—'} / ${rolling5y != null ? pct(rolling5y, 1) : '—'}`}
-                />
-                <Rowline
-                  label="Portfolio vs Nifty 50 (1 month)"
-                  value={
-                    vs1mPortfolio != null && vs1mNifty != null ? (
-                      <>
-                        Nifty {pct(vs1mNifty, 1)} · you{' '}
-                        <span style={{ color: vs1mPortfolio - vs1mNifty >= 0 ? 'var(--success)' : 'var(--error)' }}>
-                          {pct(vs1mPortfolio, 1)}
-                        </span>
-                      </>
-                    ) : '—'
-                  }
-                />
-                <Rowline
-                  label="Monthly SIP vs growth"
-                  value={
-                    !anyTxns ? (
-                      'Needs CAS'
-                    ) : plannedSip <= 0 ? (
-                      'No SIP set'
-                    ) : (
-                      <>
-                        SIP{' '}
-                        <span style={{ color: 'var(--primary)' }}>{inr(plannedSip)}</span>
-                        {' planned · '}
-                        {growth12m >= 0 ? 'growth on track' : 'growth behind'}
-                      </>
-                    )
-                  }
-                />
-              </div>
-
-              <Section
-                title="Risk — from NAV history"
-                sub="From daily NAV moves — volatility and worst fall, simplified."
-              >
-                <Explain label="What are volatility and drawdown?">
-                  Volatility is how jumpy a fund&rsquo;s price is — a high number means bigger daily ups and downs.
-                  Drawdown is the biggest fall from a peak: if a fund was ₹100, fell to ₹85, then recovered, its
-                  worst drawdown was 15%. Both come from past NAVs; they don&rsquo;t predict the future.
-                </Explain>
-                {loading && <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>Loading NAV history…</p>}
-                {!loading && (
-                  <>
-                    <div className="space-y-2 md:hidden">
-                      {holdings.map((h) => {
-                        const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-                        const r = hist ? riskFromNavHistory(hist) : null
-                        return (
-                          <div key={h.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                            <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{h.name.split(' — ')[0]}</p>
-                            <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
-                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Volatility (ann.)</p><p className="text-right font-medium" style={{ color: 'var(--text-primary)' }}>{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</p>
-                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Worst drawdown</p><p className="text-right font-medium" style={{ color: 'var(--error)' }}>{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</p>
-                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>1y return</p><p className="text-right font-medium" style={{ color: 'var(--text-primary)' }}>{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</p>
-                              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>3y return</p><p className="text-right font-medium" style={{ color: 'var(--text-primary)' }}>{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</p>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                    <div className="hidden overflow-x-auto md:block">
-                      <table className="w-full text-left text-sm">
-                        <thead>
-                          <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
-                            <th className="py-2 pr-3 font-semibold">Fund</th>
-                            <th className="py-2 pr-3 font-semibold">Volatility (ann.)</th>
-                            <th className="py-2 pr-3 font-semibold">Worst drawdown</th>
-                            <th className="py-2 pr-3 font-semibold">1y return</th>
-                            <th className="py-2 font-semibold">3y return</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {holdings.map((h) => {
-                            const hist = h.schemeCode ? histories[h.schemeCode] : undefined
-                            const r = hist ? riskFromNavHistory(hist) : null
-                            return (
-                              <tr key={h.id} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
-                                <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{h.name.split(' — ')[0]}</td>
-                                <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{r?.volatilityPct != null ? pct(r.volatilityPct) : 'needs NAV history'}</td>
-                                <td className="py-2 pr-3" style={{ color: 'var(--error)' }}>{r?.maxDrawdownPct != null ? pct(r.maxDrawdownPct) : 'needs NAV history'}</td>
-                                <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{r?.return1y != null ? pct(r.return1y) : 'needs NAV history'}</td>
-                                <td className="py-2" style={{ color: 'var(--text-primary)' }}>{r?.return3y != null ? pct(r.return3y) : 'needs NAV history'}</td>
-                              </tr>
-                            )
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
-                )}
-                {/* Rolling returns + worst drawdown charts — need units; otherwise "needs CAS". */}
-                {!hasUnits ? (
-                  <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    Rolling returns and drawdown charts need your CAS — they are drawn from your units × NAV
-                    history, and there are no units yet.
-                  </p>
-                ) : valuePoints.length > 30 ? (
-                  <div className="mt-5 space-y-5">
-                    <div>
-                      <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Rolling 1-year return</p>
-                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Your portfolio&rsquo;s return over each trailing 12-month window, from real NAVs.</p>
-                      <div className="mt-2">
-                        <LineChart
-                          height={180}
-                          yFmt={(n) => `${n.toFixed(1)}%`}
-                          xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-                          series={[{ label: 'Rolling 1y return', color: 'var(--primary)', points: rolling }]}
-                        />
-                      </div>
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>Worst drawdown</p>
-                      <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>How far your portfolio fell from its peak at each point — the lowest point is your worst drawdown.</p>
-                      <div className="mt-2">
-                        <LineChart
-                          height={180}
-                          yFmt={(n) => `${n.toFixed(1)}%`}
-                          xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-                          series={[{ label: 'Drawdown', color: 'var(--error)', area: true, points: drawdown }]}
-                        />
-                      </div>
-                    </div>
-                  </div>
-                ) : (
-                  <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>Not enough NAV history yet to draw rolling returns — try again after a NAV refresh.</p>
-                )}
-              </Section>
-
-              <Section
-                title="Portfolio vs Nifty 50"
-                sub="Your value-weighted NAV return vs the UTI Nifty 50 fund over the same windows."
-              >
-                <Explain label="What is the Nifty 50?">
-                  The Nifty 50 is India&rsquo;s 50 biggest companies, rolled into one index. The comparison fund
-                  simply tracks it. If your line is above the Nifty line, your funds grew faster than the big-50
-                  market over that period — and vice versa.
-                </Explain>
-                {!hasUnits ? (
-                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    The comparison chart needs your CAS — it is drawn from your units × NAV history.
-                  </p>
-                ) : vsPortfolio.length > 1 && vsNifty.length > 1 ? (
-                  <div className="mb-5">
-                    <div className="mb-3 flex gap-2" role="group" aria-label="Comparison range">
-                      {(['6M', '1Y', 'All'] as const).map((r) => (
-                        <button
-                          key={r}
-                          onClick={() => setVsRange(r)}
-                          aria-pressed={vsRange === r}
-                          className="rounded-full px-3.5 py-1.5 text-xs font-semibold"
-                          style={
-                            vsRange === r
-                              ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)', boxShadow: 'var(--shadow-glow)' }
-                              : { border: '1px solid var(--card-border)', color: 'var(--text-secondary)', background: 'var(--bg-surface)' }
-                          }
-                        >
-                          {r}
-                        </button>
-                      ))}
-                    </div>
-                    <LineChart
-                      height={220}
-                      yFmt={(n) => `${n.toFixed(0)}`}
-                      xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
-                      series={[
-                        { label: 'Your portfolio', color: 'var(--primary)', points: vsPortfolio },
-                        { label: 'Nifty 50 fund', color: '#9ca3af', dashed: true, points: vsNifty },
-                      ]}
-                    />
-                    <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>Both lines start at 100 — above 100 means growth since the start of the range.</p>
-                  </div>
-                ) : (
-                  <p className="mb-5 text-sm" style={{ color: 'var(--text-secondary)' }}>Loading comparison chart… (needs NAV history for your funds and the Nifty 50 fund).</p>
-                )}
-                <div className="space-y-2 md:hidden">
-                  {windows.map((w) => {
-                    const p = portfolioWindowReturn(w.days)
-                    const n = windowReturn(nifty ?? undefined, w.days)
-                    return (
-                      <div key={w.label} className="flex items-baseline justify-between gap-2 rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                        <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{w.label}</p>
-                        <p className="text-sm" style={{ color: 'var(--text-primary)' }}>
-                          You {p != null ? pct(p) : '—'} · Nifty {n != null ? pct(n) : '—'}{' '}
-                          <span className="font-bold" style={{ color: p != null && n != null ? (p - n >= 0 ? 'var(--success)' : 'var(--error)') : 'var(--text-primary)' }}>
-                            {p != null && n != null ? `(${p - n >= 0 ? '+' : ''}${pct(p - n)})` : ''}
-                          </span>
-                        </p>
-                      </div>
-                    )
-                  })}
-                </div>
-                <div className="hidden overflow-x-auto md:block">
-                  <table className="w-full text-left text-sm">
-                    <thead>
-                      <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
-                        <th className="py-2 pr-3 font-semibold">Window</th>
-                        <th className="py-2 pr-3 font-semibold">Your portfolio</th>
-                        <th className="py-2 pr-3 font-semibold">Nifty 50 fund</th>
-                        <th className="py-2 font-semibold">Difference</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {windows.map((w) => {
-                        const p = portfolioWindowReturn(w.days)
-                        const n = windowReturn(nifty ?? undefined, w.days)
-                        return (
-                          <tr key={w.label} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
-                            <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{w.label}</td>
-                            <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{p != null ? pct(p) : '—'}</td>
-                            <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{n != null ? pct(n) : '—'}</td>
-                            <td className="py-2 font-medium" style={{ color: p != null && n != null ? (p - n >= 0 ? 'var(--success)' : 'var(--error)') : 'var(--text-primary)' }}>
-                              {p != null && n != null ? `${p - n >= 0 ? '+' : ''}${pct(p - n)}` : '—'}
-                            </td>
-                          </tr>
-                        )
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              </Section>
-
-              <Section
-                title="Monthly SIP vs growth"
-                sub="What you put in each month vs growth from NAV moves."
-              >
-                {!anyTxns ? (
-                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    Needs your CAS — monthly invested vs growth is built from your CAS transactions.
-                  </p>
-                ) : monthlyFlows.length === 0 ? (
-                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>No monthly data to draw yet.</p>
-                ) : (
-                  <GroupedBars
-                    height={220}
-                    yFmt={(n) => inrShort(n)}
-                    groups={monthlyFlows.map((m) => ({
-                      label: new Date(m.month + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'short' }),
-                      bars: [
-                        { label: 'You put in', value: m.invested, color: '#9ca3af' },
-                        { label: 'Growth', value: m.growth, color: '#22c55e' },
-                      ],
-                    }))}
-                  />
-                )}
-              </Section>
-
-              <Section
-                title="Daily change — last 30 days"
-                sub="How much your portfolio moved each day, from NAV changes. Green is up, red is down."
-              >
-                {dayChanges.length === 0 ? (
-                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    {hasUnits
-                      ? 'No daily moves to draw yet — tap Refresh NAV to fetch two days of NAVs.'
-                      : 'Import your Detailed CAS (with units) and your daily moves will show up here.'}
-                  </p>
-                ) : (
-                  <GroupedBars
-                    height={180}
-                    yFmt={(n) => inrShort(n)}
-                    groups={dayChanges.map((d) => ({
-                      label: new Date(toMs(d.date)).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }),
-                      bars: [{ label: 'Change', value: d.change, color: d.change >= 0 ? 'var(--success)' : 'var(--error)' }],
-                    }))}
-                  />
-                )}
-              </Section>
-            </div>
-          </Collapsible>
-        </div>
-
-        <div className="py-1" style={{ borderTop: '1px solid var(--border)' }}>
-          <Collapsible
-            open={openGroup === 'tax'}
-            onToggle={() => toggleGroup('tax')}
-            ariaLabel="Tax: capital gains and FIFO lots"
-            headerClassName="px-1 py-3"
-            bodyClassName="pb-4 pt-1"
-            summary={
-              <span className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                <b className="text-base" style={{ color: 'var(--text-primary)' }}>Tax</b>
-                <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                  FIFO gains · ₹1.25L exemption
-                </span>
-              </span>
-            }
-          >
-            <div className="space-y-4 pt-2">
-              <div className="divide-y" style={{ borderColor: 'var(--card-border)' }}>
-                <Rowline
-                  label="Capital gains (FIFO) — LTCG harvested"
-                  value={!anyTxns ? 'Needs CAS' : `${inr(ytd.ltcg)} of ₹1.25L exemption`}
-                />
-
-              </div>
-
-              <Section
-                title="Tax harvest"
-                sub="Use your ₹1.25L yearly LTCG exemption before 31 March."
-              >
-                <TaxHarvestSection holdings={holdings} />
-              </Section>
-
-              <Section
-                title="Capital gains — FIFO lots"
-                sub="Oldest units sold first (FIFO). Equity over 12 months is LTCG, under is STCG — ₹1.25L yearly LTCG exemption."
-              >
-                <Explain label="What do LTCG, STCG and FIFO mean?">
-                  When you sell, your profit is a &ldquo;capital gain&rdquo;. Long-term (LTCG) means you held the
-                  units over 12 months — taxed at 12.5% after a ₹1.25L yearly exemption. Short-term (STCG) means
-                  under 12 months — taxed at 20% for equity funds. FIFO means the oldest units you bought are
-                  counted as sold first.
-                </Explain>
-                {!anyTxns ? (
-                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    No transactions yet — see the &ldquo;Needs your CAS&rdquo; note at the top. Unrealised gain on
-                    the snapshot is {inr(holdings.reduce((s, h) => s + (h.currentValue - h.invested), 0))} in total,
-                    but without purchase dates it cannot be split into LTCG / STCG.
-                  </p>
-                ) : (
-                  <>
-                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised LTCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalLtcg)}</p></div>
-                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Unrealised STCG</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(totalStcg)}</p></div>
-                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>LTCG exemption used</p><p className="font-bold" style={{ color: 'var(--text-primary)' }}>{inr(Math.min(totalLtcg, 125000))} / ₹1,25,000</p></div>
-                      <div className="rounded-xl p-3 min-w-0" style={{ background: 'var(--bg-surface)' }}><p className="text-xs" style={{ color: 'var(--text-secondary)' }}>Taxable LTCG (above exemption)</p><p className="font-bold" style={{ color: 'var(--error)' }}>{inr(totalTaxableLtcg)}</p></div>
-                    </div>
-
-                    {/* LTCG vs STCG split + exemption progress + year-to-date realised */}
-                    <div className="mt-4 rounded-xl border p-4 min-w-0" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                      <p className="text-sm font-semibold" style={{ color: 'var(--text-primary)' }}>How your gain splits — and your exemption this year</p>
-                      <div className="mt-3 space-y-2">
-                        {[
-                          { label: 'Long-term gain (held over 12 months)', value: totalLtcg, color: 'var(--success)' },
-                          { label: 'Short-term gain (held under 12 months)', value: totalStcg, color: 'var(--warning)' },
-                        ].map((row) => {
-                          const max = Math.max(totalLtcg, totalStcg, 1)
-                          return (
-                            <div key={row.label}>
-                              <p className="flex justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
-                                <span>{row.label}</span>
-                                <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(row.value)}</span>
-                              </p>
-                              <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-base)' }}>
-                                <div className="animate-bar h-full rounded-full" style={{ width: `${Math.max(2, (row.value / max) * 100)}%`, background: row.color }} />
-                              </div>
-                            </div>
-                          )
-                        })}
-                      </div>
-                      <p className="mt-3 flex justify-between text-sm" style={{ color: 'var(--text-secondary)' }}>
-                        <span>₹1.25L LTCG exemption used this year (from redemptions so far)</span>
-                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{inr(exemptionUsed)} of ₹1,25,000</span>
-                      </p>
-                      <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--bg-base)' }}>
-                        <div
-                          className="animate-bar h-full rounded-full"
-                          style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%`, background: 'var(--gradient-brand)' }}
-                        />
-                      </div>
-                      <p className="mt-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                        Realised this financial year (from redemptions in your CAS): STCG {inr(ytd.stcg)} · LTCG {inr(ytd.ltcg)}.
-                        {exemptionRemaining > 0
-                          ? ` You still have ${inr(exemptionRemaining)} of the ₹1.25L exemption left — long-term gains up to that amount are tax-free.`
-                          : ' Your ₹1.25L exemption is fully used this year — further long-term gains are taxed at 12.5%.'}
-                      </p>
-                    </div>
-                    <div className="mt-4 space-y-2 md:hidden">
-                      {gains.filter((x) => x.g.hasTransactions).map((x) => (
-                        <div key={x.holding.id} className="rounded-xl border p-3" style={{ borderColor: 'var(--card-border)', background: 'var(--bg-surface)' }}>
-                          <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>{x.holding.name}</p>
-                          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</p>
-                          <p className="mt-1 text-sm" style={{ color: 'var(--text-primary)' }}>
-                            LTCG {x.g.ltcg < 0 ? `−${inr(Math.abs(x.g.ltcg))}` : inr(x.g.ltcg)} · STCG{' '}
-                            <span style={{ color: x.g.stcg < 0 ? 'var(--red)' : 'var(--text-primary)' }}>
-                              {x.g.stcg < 0 ? `−${inr(Math.abs(x.g.stcg))}` : inr(x.g.stcg)}
-                            </span>
-                          </p>
-                        </div>
-                      ))}
-                    </div>
-                    <div className="mt-4 hidden overflow-x-auto md:block">
-                      <table className="w-full text-left text-sm">
-                        <thead>
-                          <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)' }}>
-                            <th className="py-2 pr-3 font-semibold">Holding</th>
-                            <th className="py-2 pr-3 font-semibold">Lots</th>
-                            <th className="py-2 pr-3 font-semibold">LTCG</th>
-                            <th className="py-2 font-semibold">STCG</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {gains.filter((x) => x.g.hasTransactions).map((x) => (
-                            <tr key={x.holding.id} className="border-b last:border-0" style={{ borderColor: 'var(--card-border)' }}>
-                              <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text-primary)' }}>{x.holding.name}</td>
-                              <td className="py-2 pr-3" style={{ color: 'var(--text-primary)' }}>{x.g.lots.length} lots · {x.g.totalUnits.toLocaleString('en-IN', { maximumFractionDigits: 2 })} units</td>
-                              <td className="py-2 pr-3" style={{ color: x.g.ltcg < 0 ? 'var(--red)' : 'var(--text-primary)' }}>
-                                {x.g.ltcg < 0 ? `−${inr(Math.abs(x.g.ltcg))}` : inr(x.g.ltcg)}
-                              </td>
-                              <td className="py-2" style={{ color: x.g.stcg < 0 ? 'var(--red)' : 'var(--text-primary)' }}>
-                                {x.g.stcg < 0 ? `−${inr(Math.abs(x.g.stcg))}` : inr(x.g.stcg)}
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  </>
-                )}
-              </Section>
-
-
-            </div>
-          </Collapsible>
-        </div>
-      </div>
+      </section>
 
       {/* Prototype: Bucket Detail bottom sheet */}
       {detailBucketId && (() => {
