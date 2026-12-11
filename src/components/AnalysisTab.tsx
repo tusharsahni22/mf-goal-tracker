@@ -147,6 +147,8 @@ export default function AnalysisTab({
   redeemHoldingId,
   focusBucketsNonce,
   focusBucketId,
+  focusTaxNonce,
+  focusRedeemNonce,
   onImportCas,
 }: {
   holdings: Holding[]
@@ -157,6 +159,8 @@ export default function AnalysisTab({
   redeemHoldingId?: string | null
   focusBucketsNonce?: number
   focusBucketId?: string | null
+  focusTaxNonce?: number
+  focusRedeemNonce?: number
   /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
   onImportCas?: () => void
 }) {
@@ -189,6 +193,8 @@ export default function AnalysisTab({
   )
   const [highlightedBucketId, setHighlightedBucketId] = useState<string | null>(null)
   const bucketsSectionRef = useRef<HTMLDivElement>(null)
+  const taxSectionRef = useRef<HTMLDivElement>(null)
+  const redeemBtnRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (!focusBucketsNonce) return
     setOpenGroup('buckets')
@@ -213,6 +219,27 @@ export default function AnalysisTab({
       window.clearTimeout(clearTimer)
     }
   }, [focusBucketsNonce, focusBucketId])
+  useEffect(() => {
+    if (!focusTaxNonce) return
+    setOpenGroup('tax')
+    const scrollTimer = window.setTimeout(() => {
+      const target = taxSectionRef.current ?? document.getElementById('taxSection')
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 180)
+    return () => window.clearTimeout(scrollTimer)
+  }, [focusTaxNonce])
+  useEffect(() => {
+    if (!focusRedeemNonce) return
+    setOpenGroup('tax')
+    setRedeemMode('amount')
+    setRedeemCapped(false)
+    const scrollTimer = window.setTimeout(() => {
+      const target = redeemBtnRef.current ?? document.getElementById('redeemPreviewBtn')
+      target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      setRedeemSheetOpen(true)
+    }, 180)
+    return () => window.clearTimeout(scrollTimer)
+  }, [focusRedeemNonce])
   const toggleGroup = (g: 'buckets' | 'actions' | 'performance' | 'tax') =>
     setOpenGroup((cur) => (cur === g ? null : g))
   // Redeem preview: the summary rowline is always visible; the full editor
@@ -1003,7 +1030,7 @@ export default function AnalysisTab({
       </div>
 
       {/* Prototype: Tax */}
-      <div>
+      <div id="taxSection" ref={taxSectionRef} className="scroll-mt-24">
         <div className="gt-sec-head">
           <h3 style={{ fontSize: 19 }}>Tax</h3>
           <span className="gt-pill gold">Before 31 Mar</span>
@@ -1080,8 +1107,10 @@ export default function AnalysisTab({
           </>
         )}
         <button
+          id="redeemPreviewBtn"
+          ref={redeemBtnRef}
           type="button"
-          className="gt-btn"
+          className="gt-btn scroll-mt-24"
           onClick={() => {
             haptics.tap()
             setRedeemMode('amount')

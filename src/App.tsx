@@ -128,6 +128,9 @@ export default function App() {
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
   const [focusBucketsNonce, setFocusBucketsNonce] = useState(0)
   const [focusBucketId, setFocusBucketId] = useState<string | null>(null)
+  const [focusTaxNonce, setFocusTaxNonce] = useState(0)
+  const [focusRedeemNonce, setFocusRedeemNonce] = useState(0)
+  const pendingFocusScrollRef = useRef(false)
   const [chipSheetOpen, setChipSheetOpen] = useState(false)
   const [kpiSheet, setKpiSheet] = useState<'xirr' | 'invested' | null>(null)
   const [notifOpen, setNotifOpen] = useState(false)
@@ -889,6 +892,28 @@ export default function App() {
     })
   }
 
+  // Scroll to top on every tab / back navigation unless a targeted deep-link jump is handling scroll.
+  useEffect(() => {
+    if (pendingFocusScrollRef.current) {
+      pendingFocusScrollRef.current = false
+      return
+    }
+    const resetTop = () => {
+      const bodyEl = document.getElementById('gt-app-body')
+      if (bodyEl) bodyEl.scrollTop = 0
+      document.documentElement.scrollTop = 0
+      document.body.scrollTop = 0
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior })
+    }
+    resetTop()
+    const raf = window.requestAnimationFrame(resetTop)
+    const t = window.setTimeout(resetTop, 60)
+    return () => {
+      window.cancelAnimationFrame(raf)
+      window.clearTimeout(t)
+    }
+  }, [tab])
+
   const handleRefreshNav = () => {
     haptics.primary()
     void refreshNav(state.holdings)
@@ -1278,7 +1303,11 @@ export default function App() {
             onOpenBuyList={() => goTab('buylist')}
             onOpenSips={() => goTab('sips')}
             onOpenExpenses={() => goTab('expenses')}
-            onOpenTaxHarvest={() => goTab('analysis')}
+            onOpenTaxHarvest={() => {
+              pendingFocusScrollRef.current = true
+              setFocusTaxNonce((n) => n + 1)
+              goTab('analysis')
+            }}
             onOpenYearReview={() => goTab('year')}
             onOpenKpiSheet={(kind) => setKpiSheet(kind)}
           />
@@ -1294,6 +1323,7 @@ export default function App() {
               onUpdateMcAssumptions={setMcAssumptions}
               onUpdateGoals={setGoals}
               onManageBuckets={(bucketId) => {
+                pendingFocusScrollRef.current = true
                 setFocusBucketId(bucketId ?? null)
                 setFocusBucketsNonce((n) => n + 1)
                 goTab('analysis')
@@ -1328,6 +1358,8 @@ export default function App() {
             onAddHolding={handleAddHolding}
             onRefreshHoldingNav={refreshHoldingNav}
             onManageBuckets={() => {
+              pendingFocusScrollRef.current = true
+              setFocusBucketId(null)
               setFocusBucketsNonce((n) => n + 1)
               goTab('analysis')
             }}
@@ -1338,7 +1370,9 @@ export default function App() {
             onFocusConsumed={() => setFocusHoldingId(null)}
             cloudPreCombine={state.preCombine ?? null}
             onPreviewTax={(id) => {
+              pendingFocusScrollRef.current = true
               setRedeemHoldingId(id)
+              setFocusRedeemNonce((n) => n + 1)
               goTab('analysis')
             }}
           />
@@ -1378,6 +1412,8 @@ export default function App() {
             redeemHoldingId={redeemHoldingId}
             focusBucketsNonce={focusBucketsNonce}
             focusBucketId={focusBucketId}
+            focusTaxNonce={focusTaxNonce}
+            focusRedeemNonce={focusRedeemNonce}
             onImportCas={() => goTab('cas', 'primary')}
           />
         )}
@@ -1484,7 +1520,9 @@ export default function App() {
             allocations={state.allocations}
             buckets={state.buckets ?? []}
             onOpenRedeemPreview={(holdingId) => {
+              pendingFocusScrollRef.current = true
               setRedeemHoldingId(holdingId)
+              setFocusRedeemNonce((n) => n + 1)
               goTab('analysis')
             }}
             onOpenEmergencyGoal={(goalId) => {
@@ -1665,6 +1703,7 @@ export default function App() {
         lastNavRefresh={state.lastNavRefresh ?? null}
         onImportCas={() => goTab('cas')}
         onSelectHolding={(id) => {
+          pendingFocusScrollRef.current = true
           setFocusHoldingId(id)
           goTab('holdings')
         }}

@@ -351,17 +351,33 @@ export default function HoldingsTab({
     }
   }, [forceAdd, onForceAddConsumed])
 
-  // Redirected from Today's change popup: expand chart/orders and scroll to the fund card.
+  // Scroll to top when entering or leaving Fund Detail / Asset Account screens.
+  const prevSubScreenRef = useRef<string | null>(null)
+  useEffect(() => {
+    const cur = openAssetScreenId ? `asset:${openAssetScreenId}` : openFundId ? `fund:${openFundId}` : null
+    if (prevSubScreenRef.current === cur) return
+    prevSubScreenRef.current = cur
+    const raf = window.requestAnimationFrame(() => {
+      const bodyEl = document.getElementById('gt-app-body')
+      if (bodyEl) bodyEl.scrollTop = 0
+      window.scrollTo(0, 0)
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [openFundId, openAssetScreenId])
+
+  // Redirected from Today's change popup: open the dedicated Fund Detail or Asset Account view.
   useEffect(() => {
     if (!focusHoldingId) return
-    setExpandedId(focusHoldingId)
-    setExpandedChart(focusHoldingId)
-    setExpandedOrders(focusHoldingId)
-    window.setTimeout(() => {
-      document.getElementById(`holding-card-${focusHoldingId}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
-    }, 80)
+    const target = holdings.find((x) => x.id === focusHoldingId)
+    if (target && (target.assetType ?? 'mf') !== 'mf') {
+      setOpenFundId(null)
+      setOpenAssetScreenId(target.assetType!)
+    } else {
+      setOpenAssetScreenId(null)
+      setOpenFundId(focusHoldingId)
+    }
     onFocusConsumed?.()
-  }, [focusHoldingId, onFocusConsumed])
+  }, [focusHoldingId, holdings, onFocusConsumed])
 
   const toggleCombineView = () => {
     setCombineView((prev) => {

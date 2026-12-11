@@ -277,6 +277,18 @@ export default function GoalsTab({
   }, [formOpen])
   // Dedicated Goal Detail screen (null = show Goals list).
   const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null)
+  // Scroll to top when entering or leaving Goal Detail.
+  const prevExpandedGoalId = useRef<string | null>(null)
+  useEffect(() => {
+    if (prevExpandedGoalId.current === expandedGoalId) return
+    prevExpandedGoalId.current = expandedGoalId
+    const raf = window.requestAnimationFrame(() => {
+      const bodyEl = document.getElementById('gt-app-body')
+      if (bodyEl) bodyEl.scrollTop = 0
+      window.scrollTo(0, 0)
+    })
+    return () => window.cancelAnimationFrame(raf)
+  }, [expandedGoalId])
   // Tapping a GoalSelector chip (in App) expands that goal. Only on a real
   // change of selection — never on mount.
   const prevSelectedGoalId = useRef(selectedGoalId)
