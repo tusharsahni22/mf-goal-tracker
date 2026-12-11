@@ -1777,7 +1777,7 @@ export default function App() {
                   XIRR {liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}
                 </h3>
                 <p className="gt-sub mt-1">
-                  Money-weighted return across every transaction in your CAS — the honest number, not a fund brochure number.
+                  Money-weighted return, real after inflation, across all holdings — the honest number, not a fund brochure number.
                 </p>
                 <div className="gt-rows mt-2">
                   <div className="gt-row">
@@ -1802,16 +1802,22 @@ export default function App() {
               </>
             ) : (
               (() => {
-                const totalInv = visibleHoldings.reduce((s, h) => s + h.invested, 0)
+                const mfInv = visibleHoldings
+                  .filter((h) => !h.assetType || h.assetType === 'mf')
+                  .reduce((s, h) => s + h.invested, 0)
+                const otherInv = visibleHoldings
+                  .filter((h) => h.assetType && h.assetType !== 'mf')
+                  .reduce((s, h) => s + h.invested, 0)
+                const totalInv = mfInv + otherInv
                 const sipTotal = extractSipsFromHoldings(visibleHoldings).reduce((s, x) => s + x.amount * 12, 0)
-                const sipsApprox = Math.min(totalInv, sipTotal)
-                const lumpApprox = Math.max(0, totalInv - sipsApprox)
+                const sipsApprox = Math.min(mfInv, sipTotal)
+                const lumpApprox = Math.max(0, mfInv - sipsApprox)
                 return (
                   <>
                     <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
                       Invested · {inr(totalInv)}
                     </h3>
-                    <p className="gt-sub mt-1">SIPs plus lump sums across all goals.</p>
+                    <p className="gt-sub mt-1">SIPs, lump sums, and other assets across all holdings.</p>
                     <div className="gt-rows mt-2">
                       <div className="gt-row">
                         <span className="main"><b>SIPs (annualised)</b></span>
@@ -1820,6 +1826,10 @@ export default function App() {
                       <div className="gt-row">
                         <span className="main"><b>Lump sums &amp; prior</b></span>
                         <span className="amt"><b>{inr(lumpApprox)}</b></span>
+                      </div>
+                      <div className="gt-row">
+                        <span className="main"><b>Other assets</b><span>Gold, PPF, EPF, Bank FD, RD &amp; Stocks</span></span>
+                        <span className="amt"><b>{inr(otherInv)}</b></span>
                       </div>
                     </div>
                   </>

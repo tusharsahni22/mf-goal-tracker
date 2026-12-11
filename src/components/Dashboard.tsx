@@ -641,8 +641,8 @@ export default function Dashboard({
     if (nearestDue) {
       const dueMon = new Date(nearestDue.goal.targetDate + 'T00:00:00').toLocaleDateString('en-IN', { month: 'long' })
       list.push({
-        text: `${nearestDue.goal.name} is due in ${dueMon} — ${inr(nearestDue.gap)} still to find`,
-        explain: `${inr(nearestDue.current)} is ready of the ${inr(nearestDue.goal.targetAmount)} target (${pct(nearestDue.progressPct, 0)} funded).`,
+        text: `${nearestDue.goal.name} is due in ${dueMon} — Gap to target ${inr(nearestDue.gap)} (target − current value)`,
+        explain: `Current value ${inr(nearestDue.current)} of ${inr(nearestDue.goal.targetAmount)} target (${pct(nearestDue.progressPct, 0)} funded).`,
         cta: 'Open goal',
         onCta: () => onSelectGoal(nearestDue.goal.id),
       })
@@ -677,14 +677,27 @@ export default function Dashboard({
     [stats],
   )
 
+  const mfInvested = useMemo(
+    () => holdings.filter((h) => !h.assetType || h.assetType === 'mf').reduce((s, h) => s + h.invested, 0),
+    [holdings],
+  )
+  const otherInvested = useMemo(
+    () => holdings.filter((h) => h.assetType && h.assetType !== 'mf').reduce((s, h) => s + h.invested, 0),
+    [holdings],
+  )
+
   const kpiSub = {
-    invested: folioCount > 0 ? `${holdings.length} funds · ${folioCount} folios` : `${holdings.length} funds`,
+    invested:
+      (folioCount > 0
+        ? `${holdings.length} holding${holdings.length === 1 ? '' : 's'} · ${folioCount} folio${folioCount === 1 ? '' : 's'}`
+        : `${holdings.length} holding${holdings.length === 1 ? '' : 's'}`) +
+      (otherInvested > 0 ? ` · MF ${inr(mfInvested)} · Other ${inr(otherInvested)}` : ''),
     current:
       dayChange != null
         ? `${dayChange >= 0 ? '▲' : '▼'} ${inr(Math.abs(dayChange))} today`
         : 'No 1-day change yet',
-    gain: `${gainPct >= 0 ? '+' : ''}${pct(gainPct, 1)} overall`,
-    xirr: 'Per year',
+    gain: `${gainPct >= 0 ? '+' : ''}${pct(gainPct, 1)} on invested`,
+    xirr: 'Money-weighted, real after inflation, all holdings',
   }
 
   // KPIs follow the selected chip: "All goals" shows the portfolio totals,
@@ -704,7 +717,7 @@ export default function Dashboard({
         gainSub: kpiSub.gain,
         xirrSub:
           liveXirr != null || snapshotXirr > 0
-            ? 'Per year'
+            ? 'Money-weighted, real after inflation, all holdings'
             : hasTxns
               ? 'Needs since-inception CAS'
               : 'Needs Detailed CAS',
@@ -729,12 +742,12 @@ export default function Dashboard({
       gainPct: s.gainPct,
       xirr: gx != null ? gx * 100 : null,
       xirrStar: false,
-      investedSub: `${s.holdingCount} fund${s.holdingCount === 1 ? '' : 's'} · ${pct(s.progressPct, 0)} of ${inrShort(s.goal.targetAmount)}`,
+      investedSub: `${s.holdingCount} holding${s.holdingCount === 1 ? '' : 's'} · ${pct(s.progressPct, 0)} of ${inrShort(s.goal.targetAmount)}`,
       currentSub: gDayKnown
         ? `${gDay >= 0 ? '▲' : '▼'} ${inr(Math.abs(gDay))} today`
         : 'No 1-day change yet',
-      gainSub: `${s.gainPct >= 0 ? '+' : ''}${pct(s.gainPct, 1)} overall`,
-      xirrSub: gx != null ? 'Per year' : 'Needs CAS',
+      gainSub: `${s.gainPct >= 0 ? '+' : ''}${pct(s.gainPct, 1)} on invested`,
+      xirrSub: gx != null ? 'Money-weighted, real after inflation' : 'Needs CAS',
     }
   }, [selectedStat, invested, current, gain, gainPct, liveXirr, snapshotXirr, holdings, allocations, kpiSub])
 
@@ -1762,11 +1775,11 @@ export default function Dashboard({
               </>
             )}
             <p className="gt-sub" style={{ marginTop: 6 }}>
-              Invested <span>{hideHome ? '₹*****' : inr(kpi.invested)}</span> ·{' '}
+              Invested <span>{hideHome ? '₹*****' : inr(kpi.invested)}</span> · Gain{' '}
               <span style={{ color: kpi.gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                {hideHome ? '₹****' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)})
+                {hideHome ? '₹****' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)} on invested)
               </span>{' '}
-              · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'}
+              · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'} (real, all holdings)
             </p>
             <div className="gt-chips">
               <button type="button" onClick={onRefreshNav} disabled={refreshing}>
@@ -1792,7 +1805,7 @@ export default function Dashboard({
           {/* 2×2 KPI Grid (prototype .kpi-pair — all 4 clickable) */}
           <div className="gt-kpi-pair">
             <button type="button" className="gt-kpi" onClick={onOpenDaySheet}>
-              <span>Current value · Today</span>
+              <span>Today&rsquo;s change</span>
               <b
                 className={hideHome ? 'gt-blur-amt' : ''}
                 style={{ color: dayChange != null ? (dayChange >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text)' }}
@@ -1814,9 +1827,7 @@ export default function Dashboard({
             <button type="button" className="gt-kpi" onClick={onGoGoals}>
               <span>Goals on track</span>
               <b>{onTrackCount} of {goals.length}</b>
-              <small>
-                {stats[0] ? `${stats[0].goal.name} · ${pct(stats[0].progressPct, 0)}` : 'View all goals'}
-              </small>
+              <small>On track = projected to reach its target at the current SIP</small>
             </button>
           </div>
 
@@ -1978,12 +1989,6 @@ export default function Dashboard({
                     </span>
                   </button>
                 </div>
-                <div className="gt-progress">
-                  <i className="green" style={{ width: '0%' }} />
-                </div>
-                <p className="gt-sub" style={{ marginTop: 8 }}>
-                  Tap Open list to mark each buy as invested this month.
-                </p>
               </div>
             )
           })()}
@@ -1998,7 +2003,7 @@ export default function Dashboard({
             return (
               <div>
                 <div className="gt-sec-head">
-                  <h3>SIPs · next 30 days</h3>
+                  <h3>SIPs · next 30 days · {inr(totalSip)}/mo</h3>
                   <button type="button" className="link" onClick={onOpenSips}>
                     See all
                   </button>
@@ -2027,7 +2032,7 @@ export default function Dashboard({
                         </span>
                         <span className="main">
                           <b className="truncate">{item.sip.name}</b>
-                          <span>Due {fmtDate(item.expectedDate)} · {inr(totalSip)}/mo across all SIPs</span>
+                          <span>Due {fmtDate(item.expectedDate)}</span>
                         </span>
                         <span className="amt">
                           <b>{inr(item.sip.amount)}</b>
@@ -2138,7 +2143,7 @@ export default function Dashboard({
                     </span>
                     <span className="amt">
                       <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(s.current)}</b>
-                      <span>{pct(s.progressPct, 0)} funded</span>
+                      <span>Current value · {pct(s.progressPct, 0)} funded</span>
                     </span>
                     <span className="chev" aria-hidden>
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">

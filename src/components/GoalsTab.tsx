@@ -571,14 +571,14 @@ export default function GoalsTab({
             </div>
           </div>
           <div className="min-w-0 flex-1">
-            <div className="gt-hero-label">{g.name} · {fmtDate(g.targetDate)}</div>
+            <div className="gt-hero-label">Current value · {g.name} · {fmtDate(g.targetDate)}</div>
             <div style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.15 }}>
               {inr(s.current)}
             </div>
             <p className="gt-sub" style={{ marginTop: 6 }}>
               Target {inr(g.targetAmount)}
               <br />
-              {inr(s.gap)} still to find
+              Gap to target {inr(s.gap)} (target − current value)
             </p>
           </div>
         </div>
@@ -616,13 +616,13 @@ export default function GoalsTab({
         <div className="gt-kpi-pair">
           <button type="button" className="gt-kpi" onClick={() => startEdit(g)}>
             <span>Monthly SIP</span>
-            <b>{sip > 0 ? inr(sip) : '—'}</b>
+            <b>{sip > 0 ? inr(sip) : 'no SIP set'}</b>
             <small>Tap to edit goal</small>
           </button>
           <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.()}>
             <span>Glide path</span>
-            <b>{s.monthsLeft <= 12 ? 'Safe' : 'Equity-heavy'}</b>
-            <small>Target equity {equityTarget}%</small>
+            <b>{s.monthsLeft <= 12 ? 'Safe (liquid / debt)' : 'Equity-heavy'}</b>
+            <small>{s.monthsLeft <= 12 ? 'Under 12 months out — keep in safe funds' : `Target equity ${equityTarget}%`}</small>
           </button>
         </div>
 
@@ -639,7 +639,7 @@ export default function GoalsTab({
           )}
           <div className="gt-row">
             <span className="main">
-              <b>SIP needed</b>
+              <b>SIP needed (at 10% p.a.)</b>
               <span>Monthly SIP required to hit the target at 10% p.a.</span>
             </span>
             <span className="amt"><b>{inr(s.sipAt10)}/mo</b></span>
@@ -652,7 +652,7 @@ export default function GoalsTab({
         {/* Where it lands */}
         <div>
           <div className="gt-sec-head">
-            <h3>Where it lands</h3>
+            <h3>Where it lands (at 11% p.a.)</h3>
           </div>
           <div className="gt-chart">
             {(() => {
@@ -774,7 +774,7 @@ export default function GoalsTab({
                   : `This goal finishes ${soonerMonths} month${soonerMonths === 1 ? '' : 's'} sooner.`
             return (
               <div className="gt-mc-card">
-                <b style={{ fontSize: 17, color: 'var(--text)' }}>Extra SIP: {inr(extra)}/month</b>
+                <b style={{ fontSize: 17, color: 'var(--text)' }}>Extra SIP (at {g.safe ? '6' : '12'}% p.a.): {inr(extra)}/month</b>
                 <input
                   type="range"
                   min={0}
@@ -827,11 +827,11 @@ export default function GoalsTab({
                     </span>
                     <span className="main">
                       <b>{b.name}</b>
-                      <span>{v.count} fund{v.count === 1 ? '' : 's'} linked to {g.name}</span>
+                      <span>Folio owner · {v.count} mutual fund{v.count === 1 ? '' : 's'} linked to {g.name}</span>
                     </span>
                     <span className="amt">
                       <b>{inr(v.current)}</b>
-                      <span>{prog}% of target</span>
+                      <span>Current value · {prog}% of target</span>
                     </span>
                     <span className="chev" aria-hidden>
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -915,7 +915,7 @@ export default function GoalsTab({
             <span className="main">
               <b>{g.name}</b>
               <span>
-                {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap {inrShort(s.gap)}
+                {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap to target {inrShort(s.gap)}
                 {g.monthlySip != null && g.monthlySip > 0 ? ` · SIP ${inr(g.monthlySip)}/mo` : ''}
               </span>
               <span className="gt-progress" style={{ display: 'block' }}>
@@ -924,7 +924,7 @@ export default function GoalsTab({
             </span>
             <span className="amt">
               <b>{inr(s.current)}</b>
-              <span>{pct(s.progressPct, 0)} of {inrShort(g.targetAmount)}</span>
+              <span>Current value · {pct(s.progressPct, 0)} of {inrShort(g.targetAmount)}</span>
             </span>
           </button>
           <div className="gt-kebab-wrap">
@@ -1198,10 +1198,10 @@ export default function GoalsTab({
     <div className="space-y-4">
       {/* Prototype Hero: Across N goals */}
       <div>
-        <div className="gt-hero-label">Across {goals.length} goal{goals.length === 1 ? '' : 's'}</div>
+        <div className="gt-hero-label">Goal-linked current value (mutual funds) · {goals.length} goal{goals.length === 1 ? '' : 's'}</div>
         <div className="gt-hero-num">{inr(totalLinked)}</div>
         <p className="gt-sub" style={{ marginTop: 8 }}>
-          Linked to goals · {inr(totalUnlinked)} still unlinked
+          Linked to goals · {inr(totalUnlinked)} unlinked (mutual funds)
         </p>
         {onManageBuckets && (
           <div className="gt-rows" style={{ marginTop: 8 }}>

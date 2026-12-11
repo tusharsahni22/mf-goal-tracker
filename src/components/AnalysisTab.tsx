@@ -298,6 +298,24 @@ export default function AnalysisTab({
     return () => window.removeEventListener('keydown', onKey)
   }, [detailBucketId])
 
+  const [openBucketMenuId, setOpenBucketMenuId] = useState<string | null>(null)
+  const [bucketMenuUp, setBucketMenuUp] = useState(false)
+  useEffect(() => {
+    if (!openBucketMenuId) return
+    const onDown = (e: MouseEvent) => {
+      if (!(e.target as HTMLElement)?.closest('.gt-kebab-wrap')) setOpenBucketMenuId(null)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenBucketMenuId(null)
+    }
+    document.addEventListener('mousedown', onDown)
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [openBucketMenuId])
+
   // --- Redeem preview state ---
   const [redeemId, setRedeemId] = useState<string | null>(null)
   const [redeemMode, setRedeemMode] = useState<'amount' | 'units'>('amount')
@@ -741,65 +759,99 @@ export default function AnalysisTab({
                             : undefined
                         }
                       >
-                        <button
-                          type="button"
-                          className="gt-bucket-main"
-                          onClick={() => {
-                            haptics.tap()
-                            setDetailBucketId(b.id)
-                          }}
-                          aria-label={`Open ${b.name} bucket`}
-                        >
-                          <span className="ic gt-ic-gold" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
-                            </svg>
-                          </span>
-                          <span className="main">
-                            <b>{b.name}</b>
-                            <span>→ {goalName}</span>
-                            {holdsSummary && <span>{holdsSummary}</span>}
-                          </span>
-                          <span className="amt">
-                            <b>{inr(total)}</b>
-                            <span>{members.length} {members.length === 1 ? 'holding' : 'holdings'}</span>
-                          </span>
-                          <span className="chev" aria-hidden="true">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                              <path d="m9 5 7 7-7 7" />
-                            </svg>
-                          </span>
-                        </button>
-                        <div className="gt-bucket-actions">
+                        <div className="gt-goal-row-wrap">
                           <button
                             type="button"
-                            className="gt-mini-btn"
+                            className="gt-bucket-main"
                             onClick={() => {
                               haptics.tap()
-                              const memberMap: Record<string, number> = {}
-                              for (const m of b.members) memberMap[m.holdingId] = m.percent
-                              setBucketPickId('')
-                              setBucketDraft({
-                                id: b.id,
-                                name: b.name,
-                                goalId: b.goalId ?? null,
-                                targetAmount: b.targetAmount ? String(b.targetAmount) : '',
-                                members: memberMap,
-                              })
+                              setOpenBucketMenuId(null)
+                              setDetailBucketId(b.id)
                             }}
+                            aria-label={`Open ${b.name} bucket`}
                           >
-                            Edit
+                            <span className="ic gt-ic-gold" aria-hidden="true">
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
+                              </svg>
+                            </span>
+                            <span className="main">
+                              <b>{b.name}</b>
+                              <span>→ {goalName}</span>
+                              {holdsSummary && <span>{holdsSummary}</span>}
+                            </span>
+                            <span className="amt">
+                              <b>{inr(total)}</b>
+                              <span>{members.length} {members.length === 1 ? 'holding' : 'holdings'}</span>
+                            </span>
                           </button>
-                          <button
-                            type="button"
-                            className="gt-mini-btn danger"
-                            onClick={() => {
-                              haptics.tap()
-                              setDeleteBucketId(b.id)
-                            }}
-                          >
-                            Delete
-                          </button>
+                          <div className="gt-kebab-wrap">
+                            <button
+                              type="button"
+                              className="gt-kebab-btn"
+                              aria-label={`More actions for ${b.name}`}
+                              aria-haspopup="menu"
+                              aria-expanded={openBucketMenuId === b.id}
+                              onClick={(e) => {
+                                haptics.tap()
+                                const rect = e.currentTarget.getBoundingClientRect()
+                                const scroller = document.getElementById('gt-app-body')
+                                const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
+                                setBucketMenuUp(rect.bottom + 110 > bottomLimit)
+                                setOpenBucketMenuId((cur) => (cur === b.id ? null : b.id))
+                              }}
+                            >
+                              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <circle cx="12" cy="5" r="1.9" />
+                                <circle cx="12" cy="12" r="1.9" />
+                                <circle cx="12" cy="19" r="1.9" />
+                              </svg>
+                            </button>
+                            {openBucketMenuId === b.id && (
+                              <div className={`gt-goal-menu${bucketMenuUp ? ' up' : ''}`} role="menu" aria-label={`${b.name} actions`}>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    haptics.tap()
+                                    setOpenBucketMenuId(null)
+                                    const memberMap: Record<string, number> = {}
+                                    for (const m of b.members) memberMap[m.holdingId] = m.percent
+                                    setBucketPickId('')
+                                    setBucketDraft({
+                                      id: b.id,
+                                      name: b.name,
+                                      goalId: b.goalId ?? null,
+                                      targetAmount: b.targetAmount ? String(b.targetAmount) : '',
+                                      members: memberMap,
+                                    })
+                                  }}
+                                  aria-label={`Edit ${b.name}`}
+                                >
+                                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M21.2 6.8a1 1 0 0 0-4-4L3.8 16.2a2 2 0 0 0-.5.8L2 21.4a.5.5 0 0 0 .6.6l4.4-1.3a2 2 0 0 0 .8-.5L21.2 6.8Zm-6.2-1.8 4 4" />
+                                  </svg>
+                                  Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  className="danger"
+                                  onClick={() => {
+                                    haptics.tap()
+                                    setOpenBucketMenuId(null)
+                                    setDeleteBucketId(b.id)
+                                  }}
+                                  aria-label={`Delete ${b.name}`}
+                                >
+                                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                                    <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v6m4-6v6" />
+                                  </svg>
+                                  Delete
+                                </button>
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
                     ))
@@ -811,7 +863,7 @@ export default function AnalysisTab({
                 <>
                   <div className="gt-sub-head">Auto views — Equity / Debt / Gold</div>
                   <p className="gt-sub" style={{ margin: '6px 0 0' }}>
-                    Equity, Debt and Gold are three views of the same money — not extra money.
+                    Equity, Debt and Gold are three views of your mutual funds only (excluding Bank FD, RD, PPF, EPF &amp; physical gold) — not extra money.
                   </p>
                   <div className="gt-rows">
                     {autoList.length === 0 ? (
@@ -836,7 +888,7 @@ export default function AnalysisTab({
                           </span>
                           <span className="amt">
                             <b>{inr(val)}</b>
-                            <span>{pctVal.toFixed(1).replace(/\.0$/, '')}% · read-only</span>
+                            <span>{pctVal.toFixed(1).replace(/\.0$/, '')}% of mutual funds · read-only</span>
                           </span>
                         </div>
                       ))
@@ -954,7 +1006,7 @@ export default function AnalysisTab({
                     {redeemHolding.folio ? ` …/${redeemHolding.folio.slice(-2)}` : ''}
                   </b>
                   <p className="gt-sub" style={{ margin: '5px 0 0' }}>
-                    {redeemHolding.units != null ? `${redeemHolding.units.toFixed(3)} units · ` : ''}
+                    Sample {inr(defaultRedeemPreview.value)} withdrawal from your largest liquid fund · {redeemHolding.units != null ? `${redeemHolding.units.toFixed(3)} units held · ` : ''}
                     NAV ₹{priceOf(redeemHolding).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
                   </p>
                   <div className="gt-rows" style={{ marginTop: 6 }}>
@@ -1107,6 +1159,10 @@ export default function AnalysisTab({
         </p>
 
         {(() => {
+          const mfHoldings = holdings.filter((h) => !h.assetType || h.assetType === 'mf')
+          const otherHoldings = holdings.filter((h) => h.assetType && h.assetType !== 'mf')
+          const mfGain = mfHoldings.reduce((s, h) => s + (h.currentValue - h.invested), 0)
+          const otherGain = otherHoldings.reduce((s, h) => s + (h.currentValue - h.invested), 0)
           const totalInvestedAll = holdings.reduce((s, h) => s + h.invested, 0)
           const totalGainAll = totalCurrent - totalInvestedAll
           const totalGainPctAll = totalInvestedAll > 0 ? (totalGainAll / totalInvestedAll) * 100 : 0
@@ -1115,7 +1171,10 @@ export default function AnalysisTab({
               <div className="gt-row">
                 <span className="main">
                   <b>Total gain</b>
-                  <span>On {inr(totalInvestedAll)} invested</span>
+                  <span>
+                    On {inr(totalInvestedAll)} invested · Mutual funds {mfGain >= 0 ? '+' : '−'}{inr(Math.abs(mfGain))}
+                    {otherHoldings.length > 0 ? ` · Other assets ${otherGain >= 0 ? '+' : '−'}${inr(Math.abs(otherGain))}` : ''}
+                  </span>
                 </span>
                 <span className="amt">
                   <b>{totalGainAll >= 0 ? '+' : '−'}{inr(Math.abs(totalGainAll))}</b>
@@ -1149,6 +1208,9 @@ export default function AnalysisTab({
             <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling5y != null ? '5-year window' : 'Needs 5Y'}</span>
           </div>
         </div>
+        <p className="gt-sub" style={{ margin: '8px 0 0' }}>
+          Rolling returns are cumulative over each window (1Y, 3Y, 5Y) from your mutual fund cashflows and AMFI NAV history — not annualised, and exclude other assets.
+        </p>
 
         <div className="gt-sub-head">Per-fund volatility &amp; drawdown</div>
         {(() => {
@@ -1301,7 +1363,7 @@ export default function AnalysisTab({
                       )
                     })}
                     <div className="gt-row">
-                      <span className="main"><b>Portfolio today</b></span>
+                      <span className="main"><b>Mutual funds today</b></span>
                       <span className="amt">
                         <b className={todaySum >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
                           {todaySum >= 0 ? '+' : '−'}{inr(Math.abs(todaySum))}
@@ -1518,7 +1580,7 @@ export default function AnalysisTab({
           <span className="gt-pill gold">Before 31 Mar</span>
         </div>
         <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-          Lot-level FIFO detail — which gains are long-term, and how much exemption is still free.
+          Lot-level FIFO detail (mutual funds only) — which gains are long-term, and how much exemption is still free.
         </p>
         <div className="gt-rows" style={{ marginTop: 8 }}>
           <div className="gt-row">
@@ -1595,7 +1657,12 @@ export default function AnalysisTab({
               </table>
             </div>
             <p className="gt-sub" style={{ margin: '8px 0 0' }}>
-              Debt/liquid lots are taxed at slab rate, so they carry no LTCG/STCG split.
+              Mutual-funds-only: {(() => {
+                const excluded = holdings.filter((h) => (h.assetType && h.assetType !== 'mf') || !(h.transactions && h.transactions.length > 0))
+                return excluded.length > 0
+                  ? `excludes ${excluded.map((h) => h.name.split(' — ')[0]).join(', ')}. `
+                  : ''
+              })()}Debt/liquid lots are taxed at slab rate, so they carry no LTCG/STCG split.
               Short-term losses offset gains — they are shown, not hidden.
             </p>
           </>

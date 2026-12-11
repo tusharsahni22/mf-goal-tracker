@@ -2057,12 +2057,21 @@ nav.bottom-nav,
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.gt-asset-amt-label {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-top: auto;
+  padding-top: 8px;
+  display: block;
+}
 .gt-asset-amt {
   font-size: 24px;
   font-weight: 800;
   letter-spacing: -0.02em;
-  margin-top: auto;
-  padding-top: 10px;
+  margin-top: 2px;
   line-height: 1.15;
   display: block;
 }

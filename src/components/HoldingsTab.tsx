@@ -8,7 +8,7 @@ import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
-import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
+import { combineSameHoldings, countDuplicateGroups, normalizeFundKey } from '../lib/holdingsMerge'
 import { rateStale, resolveInterestRates, updateRateEntry } from '../lib/rates'
 import { ppfMaturityFromOpened, projectEpfValue, projectPpfValue } from './InterestRatesTab'
 import {
@@ -341,6 +341,20 @@ export default function HoldingsTab({
     [activeHoldings],
   )
   const duplicateGroupCount = useMemo(() => countDuplicateGroups(mfActiveHoldings), [mfActiveHoldings])
+  const duplicateGroupSummary = useMemo(() => {
+    if (duplicateGroupCount === 0) return ''
+    const groups = new Map<string, { name: string; count: number }>()
+    for (const h of mfActiveHoldings) {
+      const k = normalizeFundKey(h)
+      const g = groups.get(k)
+      if (g) g.count++
+      else groups.set(k, { name: shortName(h.name), count: 1 })
+    }
+    return [...groups.values()]
+      .filter((g) => g.count > 1)
+      .map((g) => `${g.name} (${g.count} folios)`)
+      .join(', ')
+  }, [duplicateGroupCount, mfActiveHoldings])
   const combinedPreview = useMemo(
     () => (combineView && duplicateGroupCount > 0 ? combineSameHoldings(mfActiveHoldings, allocations, goals) : null),
     [combineView, duplicateGroupCount, mfActiveHoldings, allocations, goals],
@@ -780,7 +794,8 @@ export default function HoldingsTab({
                 </span>
               </span>
             </div>
-            <div className="gt-hero-num" style={{ marginTop: 14 }}>
+            <div className="gt-hero-label" style={{ marginTop: 14, marginBottom: 2 }}>Current value</div>
+            <div className="gt-hero-num" style={{ marginTop: 0 }}>
               {pending ? '— pending NAV' : inr(h.currentValue)}
             </div>
             <p className="gt-sub" style={{ marginTop: 8 }}>
@@ -789,7 +804,7 @@ export default function HoldingsTab({
                 <>
                   {' · '}
                   <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                    {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))} ({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})
+                    Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))} ({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})
                   </span>
                   {formatHoldingXirr(xirr, h)}
                 </>
@@ -860,7 +875,7 @@ export default function HoldingsTab({
 
             <div className="gt-sec-head">
               <h3>Recent transactions</h3>
-              <span className="gt-sub">{txList.length} total</span>
+              <span className="gt-sub">{txList.length} transaction{txList.length === 1 ? '' : 's'}</span>
             </div>
             {txList.length === 0 ? (
               <div className="gt-empty">
@@ -888,7 +903,7 @@ export default function HoldingsTab({
                       </span>
                       <span className="amt">
                         <b className={isSell ? 'gt-gain-neg' : undefined}>
-                          {isSell ? '−' : '+'}{inr(Math.abs(tx.amount))}
+                          {isSell ? `−${inr(Math.abs(tx.amount))}` : `Invested ${inr(Math.abs(tx.amount))}`}
                         </b>
                       </span>
                     </div>
@@ -961,7 +976,7 @@ export default function HoldingsTab({
             <p className="gt-sub" style={{ marginTop: 6 }}>
               Invested {inr(investedTotal)} ·{' '}
               <span style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                {gainTotal >= 0 ? '+' : '−'}{inr(Math.abs(gainTotal))} ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
+                Gain {gainTotal >= 0 ? '+' : '−'}{inr(Math.abs(gainTotal))} ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
               </span>
             </p>
           </div>
@@ -1056,6 +1071,9 @@ export default function HoldingsTab({
                     </svg>
                   </span>
                 </span>
+                <span className="gt-asset-amt-label">
+                  {a.id === 'fd' ? 'Principal' : a.id === 'rd' ? 'Amount paid' : 'Current value'}
+                </span>
                 <span className="gt-asset-amt">{inr(a.balance)}</span>
                 {cardMeta && <span className="gt-asset-meta">{cardMeta}</span>}
                 <span className="gt-asset-note">Separate from mutual funds</span>
@@ -1100,7 +1118,10 @@ export default function HoldingsTab({
             <div className="gt-row">
               <span className="main">
                 <b>Combine same funds</b>
-                <span>Merge {duplicateGroupCount} duplicate scheme {duplicateGroupCount === 1 ? 'group' : 'groups'} into one row</span>
+                <span>
+                  Merge {duplicateGroupCount} duplicate scheme {duplicateGroupCount === 1 ? 'group' : 'groups'} into one row
+                  {duplicateGroupSummary ? ` — ${duplicateGroupSummary}` : ''}
+                </span>
               </span>
               <button
                 type="button"
@@ -1626,7 +1647,7 @@ export default function HoldingsTab({
               ['all', 'All'],
               ['equity', 'Equity'],
               ['debt', 'Debt'],
-              ['metal', 'Gold'],
+              ['metal', 'Gold fund'],
             ] as const).map(([k, label]) => (
               <button
                 key={k}
@@ -2577,8 +2598,8 @@ export default function HoldingsTab({
         const asset = sortedOtherAssets.find((a) => a.id === openAssetScreenId)
         if (!asset) return null
         const gain = asset.balance - asset.invested
-        const kpi2Label = asset.id === 'stock' ? 'Gain' : asset.id === 'gold' ? 'Value added' : 'Interest earned'
-        const kpi2Sub = asset.id === 'stock' ? 'Current value minus invested' : asset.id === 'gold' ? 'Increase in gold value' : asset.id === 'ppf' || asset.id === 'epf' ? 'Credited to the account' : 'Credited by the bank'
+        const kpi2Label = asset.id === 'stock' || asset.id === 'gold' ? 'Gain' : 'Interest earned'
+        const kpi2Sub = asset.id === 'stock' || asset.id === 'gold' ? 'Current value minus invested' : asset.id === 'ppf' || asset.id === 'epf' ? 'Credited to the account' : 'Credited by the bank'
         const hasMultipleOpts = asset.id !== 'stock'
         const allAssetItems = [...asset.items, ...asset.hiddenItems]
         const assetTxns = allAssetItems
@@ -2741,7 +2762,10 @@ export default function HoldingsTab({
                 <span className="gt-detail-title" style={{ display: 'block' }}>{asset.name}</span>
               </span>
             </div>
-            <div className="gt-hero-num" style={{ marginTop: 16 }}>{inr(asset.balance)}</div>
+            <div className="gt-hero-label" style={{ marginTop: 14, marginBottom: 2 }}>
+              {asset.id === 'fd' ? 'Principal' : asset.id === 'rd' ? 'Amount paid' : 'Current value'}
+            </div>
+            <div className="gt-hero-num" style={{ marginTop: 0 }}>{inr(asset.balance)}</div>
             <p className="gt-sub" style={{ marginTop: 8 }}>
               {asset.items.length > 0 || assetTxns.length > 0
                 ? `Total invested ${inr(asset.invested)} · ${kpi2Label.toLowerCase()} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
@@ -3596,7 +3620,7 @@ export default function HoldingsTab({
               : asset.id === 'rd'
                 ? [1000, 2500, 5000, 10000]
                 : [5000, 10000, 25000, 50000]
-        const kpi2Label = asset.id === 'stock' ? 'Gain' : asset.id === 'gold' ? 'Value added' : 'Interest earned'
+        const kpi2Label = asset.id === 'stock' || asset.id === 'gold' ? 'Gain' : 'Interest earned'
 
         const liveMaturityPreview = (() => {
           if (assetTxnType !== 'amount' || parsedTxnAmt <= 0 || computedTenureMonths <= 0) return null
@@ -3744,7 +3768,7 @@ export default function HoldingsTab({
 
               {assetStep === 'account' && (
                 <>
-                  <div className="gt-hero-label">{asset.sub}</div>
+                  <div className="gt-hero-label">{asset.sub} · {asset.id === 'fd' ? 'Principal' : asset.id === 'rd' ? 'Amount paid' : 'Current value'}</div>
                   <div className="gt-hero-num">{inr(asset.balance)}</div>
                   <p className="gt-sub mt-2">
                     {asset.count > 0

@@ -121,8 +121,8 @@ export default function MoreTab({
           <span className="main">
             <b style={{ fontSize: 16 }}>{displayName}</b>
             <span>
-              {inr(totalValue)} · {holdingsCount} holding{holdingsCount === 1 ? '' : 's'}
-              {xirrPct != null ? ` · XIRR ${xirrPct.toFixed(2)}%` : ''}
+              Current value {inr(totalValue)} · {holdingsCount} holding{holdingsCount === 1 ? '' : 's'}
+              {xirrPct != null ? ` · Portfolio XIRR ${xirrPct.toFixed(2)}% (real, all holdings)` : ''}
             </span>
           </span>
           <button
