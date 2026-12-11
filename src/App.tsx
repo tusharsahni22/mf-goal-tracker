@@ -53,6 +53,7 @@ import BuyListTab from './components/BuyListTab'
 import SipsTab from './components/SipsTab'
 import FamilyView from './components/FamilyView'
 import YearReview from './components/YearReview'
+import InterestRatesTab from './components/InterestRatesTab'
 import { extractSipsFromHoldings } from './lib/sips'
 import { useDismissedBanner } from './lib/useDismissedBanner'
 
@@ -71,6 +72,7 @@ type Tab =
   | 'buylist'
   | 'sips'
   | 'year'
+  | 'rates'
 
 const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
   { id: 'dashboard', label: 'Home', short: 'Home', kicker: 'MF Goal Tracker' },
@@ -82,6 +84,7 @@ const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
   { id: 'expenses', label: 'Expenses', short: 'Expenses', kicker: 'More · Planning' },
   { id: 'retirement', label: 'Retirement', short: 'Retire', kicker: 'More · Planning' },
   { id: 'backup', label: 'Backup & Settings', short: 'Backup', kicker: 'More · Data' },
+  { id: 'rates', label: 'Interest rates', short: 'Rates', kicker: 'More · Settings' },
   { id: 'emergency', label: 'I need money fast', short: 'Emergency', kicker: 'More · Money tools' },
   { id: 'family', label: 'Family view', short: 'Family', kicker: 'More · Read-only' },
   { id: 'buylist', label: 'Payday buy list', short: 'Buy list', kicker: 'Home' },
@@ -89,7 +92,7 @@ const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
   { id: 'year', label: 'Year in review', short: 'Review', kicker: 'Home' },
 ]
 
-const MORE_TABS: Tab[] = ['retirement', 'expenses', 'emergency', 'family', 'holdings', 'year', 'cas', 'backup']
+const MORE_TABS: Tab[] = ['retirement', 'expenses', 'emergency', 'family', 'holdings', 'year', 'cas', 'backup', 'rates']
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis', 'more']
 
 type Theme = 'light' | 'dark'
@@ -176,6 +179,134 @@ export default function App() {
       document.removeEventListener('keydown', handleKeyDown)
     }
   }, [userMenuOpen])
+
+  // Swipe-down-to-close for all bottom sheets (.gt-sheet-panel).
+  useEffect(() => {
+    let activePanel: HTMLElement | null = null
+    let startY = 0
+    let startTime = 0
+    let currentDy = 0
+    let dragging = false
+    let startedInGrabBar = false
+
+    const closePanel = (panel: HTMLElement) => {
+      haptics.tap()
+      panel.style.transition = ''
+      panel.style.transform = ''
+      const scrim = panel.previousElementSibling as HTMLElement | null
+      if (scrim && scrim.classList.contains('fixed')) {
+        scrim.click()
+        return
+      }
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    }
+
+    const resetDrag = (panel: HTMLElement) => {
+      panel.style.transition = 'transform 0.2s ease'
+      panel.style.transform = ''
+      setTimeout(() => {
+        panel.style.transition = ''
+      }, 210)
+    }
+
+    const onTouchStart = (ev: TouchEvent) => {
+      if (ev.touches.length !== 1) return
+      const panel = (ev.target as HTMLElement | null)?.closest?.('.gt-sheet-panel') as HTMLElement | null
+      if (!panel) return
+      const rect = panel.getBoundingClientRect()
+      const t = ev.touches[0]
+      startedInGrabBar = t.clientY - rect.top <= 48
+      if (!startedInGrabBar && panel.scrollTop > 0) return
+      activePanel = panel
+      startY = t.clientY
+      startTime = Date.now()
+      currentDy = 0
+      dragging = false
+    }
+
+    const onTouchMove = (ev: TouchEvent) => {
+      if (!activePanel || ev.touches.length !== 1) return
+      const dy = ev.touches[0].clientY - startY
+      if (!dragging) {
+        if (dy > 6 && (startedInGrabBar || activePanel.scrollTop <= 0)) {
+          dragging = true
+          activePanel.style.transition = 'none'
+        } else if (dy < -6) {
+          activePanel = null
+          return
+        } else {
+          return
+        }
+      }
+      if (dragging) {
+        currentDy = Math.max(0, dy)
+        activePanel.style.transform = `translateY(${currentDy}px)`
+        if (ev.cancelable) ev.preventDefault()
+      }
+    }
+
+    const onTouchEnd = () => {
+      if (!activePanel) return
+      const panel = activePanel
+      const elapsed = Math.max(1, Date.now() - startTime)
+      const velocity = currentDy / elapsed
+      const shouldClose = dragging && (currentDy > 72 || (currentDy > 28 && velocity > 0.45))
+      activePanel = null
+      dragging = false
+      if (shouldClose) closePanel(panel)
+      else if (currentDy > 0) resetDrag(panel)
+      currentDy = 0
+    }
+
+    const onPointerDown = (ev: PointerEvent) => {
+      if (ev.pointerType !== 'mouse' || ev.button !== 0) return
+      const panel = (ev.target as HTMLElement | null)?.closest?.('.gt-sheet-panel') as HTMLElement | null
+      if (!panel) return
+      const rect = panel.getBoundingClientRect()
+      if (ev.clientY - rect.top > 48) return
+      activePanel = panel
+      startedInGrabBar = true
+      startY = ev.clientY
+      startTime = Date.now()
+      currentDy = 0
+      dragging = false
+    }
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (!activePanel || ev.pointerType !== 'mouse') return
+      const dy = ev.clientY - startY
+      if (!dragging && dy > 4) {
+        dragging = true
+        activePanel.style.transition = 'none'
+      }
+      if (dragging) {
+        currentDy = Math.max(0, dy)
+        activePanel.style.transform = `translateY(${currentDy}px)`
+      }
+    }
+
+    const onPointerUp = (ev: PointerEvent) => {
+      if (ev.pointerType !== 'mouse') return
+      onTouchEnd()
+    }
+
+    document.addEventListener('touchstart', onTouchStart, { passive: true })
+    document.addEventListener('touchmove', onTouchMove, { passive: false })
+    document.addEventListener('touchend', onTouchEnd)
+    document.addEventListener('touchcancel', onTouchEnd)
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('pointermove', onPointerMove)
+    document.addEventListener('pointerup', onPointerUp)
+    return () => {
+      document.removeEventListener('touchstart', onTouchStart)
+      document.removeEventListener('touchmove', onTouchMove)
+      document.removeEventListener('touchend', onTouchEnd)
+      document.removeEventListener('touchcancel', onTouchEnd)
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('pointermove', onPointerMove)
+      document.removeEventListener('pointerup', onPointerUp)
+    }
+  }, [])
   const [casRefreshKey, setCasRefreshKey] = useState(0)
   const cloudHydratedRef = useRef(false)
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -644,7 +775,7 @@ export default function App() {
 
   const [showZeroValue, setShowZeroValue] = useState(false)
   const visibleHoldings = useMemo(
-    () => (showZeroValue ? state.holdings : state.holdings.filter((h) => h.valuePending || Math.round(h.currentValue) > 0)),
+    () => state.holdings.filter((h) => !h.hidden && (showZeroValue || h.valuePending || Math.round(h.currentValue) > 0)),
     [state.holdings, showZeroValue],
   )
 
@@ -1375,6 +1506,11 @@ export default function App() {
               setFocusRedeemNonce((n) => n + 1)
               goTab('analysis')
             }}
+            interestRates={state.interestRates}
+            onUpdateInterestRates={(rates) => update({ interestRates: rates })}
+            onOpenRates={() => goTab('rates', 'primary')}
+            fdTdsPref={state.fdTdsPref}
+            onUpdateFdTdsPref={(pref) => update({ fdTdsPref: pref })}
           />
         )}
         {tab === 'cas' && (
@@ -1550,13 +1686,22 @@ export default function App() {
             onDone={() => goTab('dashboard', 'tap', true)}
           />
         )}
+        {tab === 'rates' && (
+          <InterestRatesTab
+            holdings={state.holdings}
+            interestRates={state.interestRates}
+            onSaveRates={(rates) => update({ interestRates: rates })}
+            onShowNotice={(msg) => showNotice(msg)}
+          />
+        )}
         {tab === 'more' && (
           <MoreTab
             user={user}
             totalValue={visibleHoldings.reduce((s, h) => s + (h.valuePending ? 0 : h.currentValue), 0)}
             holdingsCount={visibleHoldings.length}
-            folioCount={new Set(visibleHoldings.map((h) => h.folio).filter(Boolean)).size}
+            folioCount={new Set(visibleHoldings.filter((h) => (h.assetType ?? 'mf') === 'mf').map((h) => h.folio).filter(Boolean)).size}
             xirrPct={liveXirr != null ? liveXirr * 100 : state.snapshotXirr > 0 ? state.snapshotXirr : null}
+            interestRates={state.interestRates}
             onNavigate={(t) => goTab(t)}
             onOpenProfile={() => setProfileOpen(true)}
             onOpenAuth={() => setAuthModalOpen(true)}

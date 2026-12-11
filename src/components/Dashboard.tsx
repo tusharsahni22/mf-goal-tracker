@@ -383,13 +383,46 @@ export default function Dashboard({
   const folioCount = useMemo(() => {
     const set = new Set<string>()
     for (const h of holdings) {
-      if (!h.folio) continue
+      if ((h.assetType ?? 'mf') !== 'mf' || !h.folio) continue
       for (const part of h.folio.split(',')) {
         const trimmed = part.trim()
         if (trimmed) set.add(trimmed)
       }
     }
     return set.size
+  }, [holdings])
+
+  const assetBreakdown = useMemo(() => {
+    let mf = 0
+    let other = 0
+    const byType: Record<string, number> = {}
+    for (const h of holdings) {
+      if (h.valuePending) continue
+      const t = h.assetType ?? 'mf'
+      if (t === 'mf') {
+        mf += h.currentValue
+      } else {
+        other += h.currentValue
+        byType[t] = (byType[t] ?? 0) + h.currentValue
+      }
+    }
+    const labels: Record<string, string> = {
+      ppf: 'PPF',
+      gold: 'Gold',
+      fd: 'Bank FD',
+      rd: 'RD',
+      epf: 'EPF',
+      stock: 'Stocks',
+      silver: 'Silver',
+      nps: 'NPS',
+      bond: 'Bonds',
+      bank: 'Bank',
+    }
+    const parts = Object.entries(byType)
+      .filter(([, v]) => v > 0)
+      .sort((a, b) => b[1] - a[1])
+      .map(([k, v]) => `${labels[k] ?? k.toUpperCase()} ${inr(v)}`)
+    return { mf, other, parts }
   }, [holdings])
 
   const codes = useMemo(
@@ -1692,7 +1725,20 @@ export default function Dashboard({
                 {inr(kpi.current)}
               </span>
             </button>
-            <p className="gt-sub" style={{ marginTop: 8 }}>
+            {!selectedStat && (
+              <>
+                <p className="gt-sub" style={{ marginTop: 6 }}>
+                  Mutual funds <b className={hideHome ? 'gt-blur-amt' : ''} style={{ color: 'var(--text)' }}>{inr(assetBreakdown.mf)}</b> · Other assets{' '}
+                  <b className={hideHome ? 'gt-blur-amt' : ''} style={{ color: 'var(--text)' }}>{inr(assetBreakdown.other)}</b>
+                </p>
+                {assetBreakdown.parts.length > 0 && (
+                  <p className={`gt-sub${hideHome ? ' gt-blur-amt' : ''}`} style={{ marginTop: 2 }}>
+                    {assetBreakdown.parts.join(' · ')}
+                  </p>
+                )}
+              </>
+            )}
+            <p className="gt-sub" style={{ marginTop: 6 }}>
               Invested <span className={hideHome ? 'gt-blur-amt' : ''}>{inr(kpi.invested)}</span> ·{' '}
               <span
                 className={hideHome ? 'gt-blur-amt' : ''}

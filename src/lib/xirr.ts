@@ -48,8 +48,8 @@ export function xirr(txns: Tx[], finalValue: number, finalDate: string): number 
 
   flows.sort((a, b) => a.date.getTime() - b.date.getTime())
   const d0 = flows[0].date.getTime()
-  // Same-day cashflows have 0 elapsed years; annualised XIRR is undefined (don't let bisection return -97%).
-  if (flows[flows.length - 1].date.getTime() <= d0) return null
+  // Holdings younger than 7 days have too short a window for meaningful annualised XIRR (prevents -97% noise).
+  if ((flows[flows.length - 1].date.getTime() - d0) / 86400000 < 7) return null
   const npv = (r: number) =>
     flows.reduce(
       (sum, f) => sum + f.amount / Math.pow(1 + r, (f.date.getTime() - d0) / 31557600000),

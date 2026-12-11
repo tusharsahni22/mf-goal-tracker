@@ -83,7 +83,7 @@ export default function DayChangeSheet({
         role="dialog"
         aria-modal="true"
         aria-label="Today's change"
-        className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+        className="gt-sheet-panel relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
         style={{
           background: 'var(--surface)',
           borderColor: 'var(--border)',

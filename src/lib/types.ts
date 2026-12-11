@@ -61,6 +61,12 @@ export interface Holding {
   yearlyContribution?: number
   tenureMonths?: number
   stockPrice?: number
+  ppfExtensions?: number
+  ppfExtendDeposits?: boolean
+  ppfPlannedYearly?: number
+  epfServiceYears?: number
+  fdPayout?: 'cumulative' | 'payout'
+  rdPaidInstalments?: number
   /** Active SIP tracking (Phase 5). */
   sipAmount?: number
   sipDay?: number
@@ -245,6 +251,22 @@ export interface AppState {
   dateOfBirth?: string
   /** Folio -> nominee name(s) extracted from CAS PDFs, synced with cloud/backup. */
   nominees?: Record<string, string>
+  /** Editable statutory rates (PPF / EPF) synced across devices. */
+  interestRates?: InterestRatesConfig
+  /** FD after-TDS display preference, synced across devices. */
+  fdTdsPref?: { show: boolean; rate: 10 | 20 }
+}
+
+export interface InterestRateEntry {
+  rate: number
+  asOf: string
+  lastChecked: string
+  nextReview: string
+}
+
+export interface InterestRatesConfig {
+  ppf: InterestRateEntry
+  epf: InterestRateEntry
 }
 
 export interface ParsedHolding {

@@ -1,6 +1,8 @@
 import React from 'react'
 import type { User } from 'firebase/auth'
+import type { InterestRatesConfig } from '../lib/types'
 import { inr } from '../lib/format'
+import { resolveInterestRates } from '../lib/rates'
 
 export type MoreTarget =
   | 'retirement'
@@ -12,6 +14,7 @@ export type MoreTarget =
   | 'year'
   | 'cas'
   | 'backup'
+  | 'rates'
 
 interface MoreTabProps {
   user: User | null
@@ -19,6 +22,7 @@ interface MoreTabProps {
   holdingsCount: number
   folioCount: number
   xirrPct: number | null
+  interestRates?: InterestRatesConfig
   onNavigate: (tab: MoreTarget) => void
   onOpenProfile: () => void
   onOpenAuth: () => void
@@ -53,6 +57,8 @@ function MoreIcon({ name }: { name: string }) {
       return <svg {...p}><path d="M12 3v4m0 10v4M3 12h4m10 0h4M6 6l2.5 2.5m7 7L18 18m0-12-2.5 2.5m-7 7L6 18" /></svg>
     case 'upload':
       return <svg {...p}><path d="M12 16V4m0 0 4 4m-4-4L8 8M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></svg>
+    case 'pct':
+      return <svg {...p}><path d="M19 5 5 19M7.5 9a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm9 11a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" /></svg>
     default:
       return <svg {...p}><path d="M12 4v12m0 0 4-4m-4 4-4-4M4 19h16" /></svg>
   }
@@ -74,11 +80,13 @@ export default function MoreTab({
   holdingsCount,
   folioCount,
   xirrPct,
+  interestRates,
   onNavigate,
   onOpenProfile,
   onOpenAuth,
   onSignOut,
 }: MoreTabProps) {
+  const rates = resolveInterestRates(interestRates)
   const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Local Tracker'
   const initial = displayName.slice(0, 1).toUpperCase()
 
@@ -142,10 +150,15 @@ export default function MoreTab({
         {row('year', 'spark', 'green', 'Year in review', 'Your annual money summary')}
       </div>
 
+      <div className="gt-menu-group">Settings</div>
+      <div className="gt-rows">
+        {row('rates', 'pct', 'green', 'Interest rates', `PPF ${rates.ppf.rate}% · EPF ${rates.epf.rate}% · editable, never hard-coded`)}
+        {row('backup', 'download', 'grey', 'Backup & Settings', 'Export, restore, theme, alerts')}
+      </div>
+
       <div className="gt-menu-group">Data</div>
       <div className="gt-rows">
         {row('cas', 'upload', 'gold', 'Import CAS', 'Gmail auto-import + manual upload')}
-        {row('backup', 'download', 'grey', 'Backup & Settings', 'Export, restore, theme, alerts')}
       </div>
 
       {user ? (

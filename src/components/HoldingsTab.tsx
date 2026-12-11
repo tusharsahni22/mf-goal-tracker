@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Allocations, AssetType, Bucket, Goal, Holding } from '../lib/types'
+import type { Allocations, AssetType, Bucket, Goal, Holding, InterestRatesConfig } from '../lib/types'
 import { classifyHolding, dayChangeForHolding } from '../lib/analysis'
 import { fmtDate, inr, inrShort, localDateString, pct, uid } from '../lib/format'
 import { realXirr } from '../lib/cpi'
@@ -9,6 +9,8 @@ import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
 import { combineSameHoldings, countDuplicateGroups } from '../lib/holdingsMerge'
+import { rateStale, resolveInterestRates, updateRateEntry } from '../lib/rates'
+import { ppfMaturityFromOpened, projectEpfValue, projectPpfValue } from './InterestRatesTab'
 import {
   ASSET_TYPE_LABELS,
   fdMaturityValue,
@@ -31,6 +33,31 @@ function shortName(name: string): string {
   return name.split(' — ')[0]
 }
 
+function holdingAgeDays(h: Holding): number | null {
+  const candidates: string[] = []
+  if (h.purchaseDate && /^\d{4}-\d{2}-\d{2}/.test(h.purchaseDate)) candidates.push(h.purchaseDate.slice(0, 10))
+  for (const t of h.transactions ?? []) {
+    if (t.date && /^\d{4}-\d{2}-\d{2}/.test(t.date)) candidates.push(t.date.slice(0, 10))
+  }
+  if (candidates.length === 0) return null
+  candidates.sort()
+  const earliest = new Date(`${candidates[0]}T00:00:00`).getTime()
+  const today = new Date(`${localDateString()}T00:00:00`).getTime()
+  if (Number.isNaN(earliest) || Number.isNaN(today)) return null
+  return Math.round((today - earliest) / 86400000)
+}
+
+function xirrTooNew(h: Holding): boolean {
+  const age = holdingAgeDays(h)
+  return age != null && age < 7
+}
+
+function formatHoldingXirr(xirr: number | null, h: Holding): string {
+  if (xirrTooNew(h)) return ' · XIRR — (shows after 7 days)'
+  if (xirr != null && Number.isFinite(xirr)) return ` · XIRR ${pct(xirr * 100, 1)}`
+  return ''
+}
+
 function maskTail(v?: string | null): string {
   const s = String(v || '').trim()
   if (!s) return ''
@@ -38,7 +65,8 @@ function maskTail(v?: string | null): string {
 }
 
 function addMonthsIso(iso: string, months: number): string {
-  if (!iso || !months) return ''
+  if (!iso) return ''
+  if (!months) return iso
   const parts = iso.split('-').map(Number)
   if (parts.length !== 3 || parts.some(Number.isNaN)) return ''
   const [y, m, d] = parts
@@ -58,49 +86,77 @@ function fmtTenure(months?: number): string {
   return `${months} mo`
 }
 
-function entryMaturity(assetId: AssetType, h: Holding): { date: string; amount: number } | null {
+function rdPaidCount(h: Holding): number {
+  const tenure = h.tenureMonths ?? 0
+  if (tenure <= 0) return 0
+  const paid = h.rdPaidInstalments ?? (h.transactions?.filter((t) => t.amount > 0).length || 1)
+  return Math.max(0, Math.min(tenure, paid))
+}
+
+function entryMaturity(
+  assetId: AssetType,
+  h: Holding,
+): { date: string; amount: number; gross: number; principal: number; interest: number; payout: 'cumulative' | 'payout' } | null {
   const startDate = h.purchaseDate || h.snapshotDate
   const tenure = h.tenureMonths ?? 0
   if (!startDate || tenure <= 0) return null
   const rate = h.interestRatePct ?? 0
   const comp = h.compoundingPerYear ?? 4
-  const amount =
+  const principal = assetId === 'fd' ? h.invested || h.currentValue : assetId === 'rd' ? (h.monthlyContribution ?? h.invested) * tenure : 0
+  const gross =
     assetId === 'fd'
       ? fdMaturityValue(h.invested || h.currentValue, rate, tenure / 12, comp)
       : assetId === 'rd'
         ? rdMaturityValue(h.monthlyContribution ?? h.invested, rate, tenure, comp)
         : 0
-  if (!(amount > 0)) return null
+  if (!(gross > 0)) return null
+  const payout: 'cumulative' | 'payout' = assetId === 'fd' && h.fdPayout === 'payout' ? 'payout' : 'cumulative'
   const date = h.maturityDate || addMonthsIso(startDate, tenure)
-  return date ? { date, amount } : null
+  return date
+    ? {
+        date,
+        amount: payout === 'payout' ? principal : gross,
+        gross,
+        principal,
+        interest: Math.max(0, gross - principal),
+        payout,
+      }
+    : null
 }
 
-function ppfAccountInfo(items: Holding[], balance: number) {
+function maturityBasis(assetId: AssetType, h: Holding): string {
+  const rateTxt = h.interestRatePct != null ? `${h.interestRatePct}%` : '—'
+  if (assetId === 'fd' && h.fdPayout === 'payout') {
+    return `at ${rateTxt} compounded quarterly · interest paid out · maturity amount is principal only, before TDS`
+  }
+  return `at ${rateTxt} compounded quarterly, before TDS`
+}
+
+function ppfAccountInfo(items: Holding[], balance: number, defaultRate: number) {
   const primary = items[0]
   const accountNo = primary?.accountNumber ?? ''
   const opened = primary?.purchaseDate ?? ''
-  const rate = primary?.interestRatePct ?? STATUTORY_RATES.ppf.ratePct
-  const maturityIso = opened ? addMonthsIso(opened, 15 * 12) : ''
-  let projected: number | null = null
-  if (maturityIso && balance > 0) {
-    const matMs = new Date(`${maturityIso}T00:00:00`).getTime()
-    const years = Math.max(0, (matMs - Date.now()) / (365.25 * 24 * 3600 * 1000))
-    projected = balance * Math.pow(1 + rate / 100, years)
-  }
-  return { accountNo, opened, rate, maturityIso, projected }
+  const rate = defaultRate
+  const extensions = primary?.ppfExtensions ?? 0
+  const extendDeposits = primary?.ppfExtendDeposits ?? true
+  const plannedYearly = primary?.ppfPlannedYearly ?? 0
+  const fyEndYear = opened ? (() => { const [y, m] = opened.split('-').map(Number); return m >= 4 ? y + 1 : y })() : null
+  const maturityIso = opened ? ppfMaturityFromOpened(opened, extensions) : ''
+  const projected =
+    maturityIso && balance > 0
+      ? projectPpfValue(balance, opened, rate, extensions, extendDeposits, plannedYearly)
+      : null
+  return { accountNo, opened, rate, extensions, extendDeposits, plannedYearly, fyEndYear, maturityIso, projected }
 }
 
-function epfAccountInfo(items: Holding[], balance: number) {
+function epfAccountInfo(items: Holding[], balance: number, defaultRate: number) {
   const primary = items[0]
   const uan = primary?.accountNumber ?? ''
-  const rate = primary?.interestRatePct ?? STATUTORY_RATES.epf.ratePct
-  let projected: number | null = null
-  if (balance > 0) {
-    const targetMs = new Date(2058, 6, 22).getTime()
-    const years = Math.max(0, (targetMs - Date.now()) / (365.25 * 24 * 3600 * 1000))
-    projected = balance * Math.pow(1 + rate / 100, years)
-  }
-  return { uan, rate, projected }
+  const rate = defaultRate
+  const serviceYears = primary?.epfServiceYears ?? 0
+  const projected = projectEpfValue(balance, rate)
+  const pensionMonthly = serviceYears > 0 ? Math.round((15000 * serviceYears) / 70) : null
+  return { uan, rate, serviceYears, projected, pensionMonthly }
 }
 
 export default function HoldingsTab({
@@ -123,6 +179,11 @@ export default function HoldingsTab({
   cloudPreCombine,
   showZeroValue: showZeroValueProp,
   onToggleZeroValue,
+  interestRates,
+  onUpdateInterestRates,
+  onOpenRates,
+  fdTdsPref,
+  onUpdateFdTdsPref,
 }: {
   holdings: Holding[]
   goals: Goal[]
@@ -155,7 +216,13 @@ export default function HoldingsTab({
   cloudPreCombine?: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null
   showZeroValue?: boolean
   onToggleZeroValue?: () => void
+  interestRates?: InterestRatesConfig
+  onUpdateInterestRates?: (rates: InterestRatesConfig) => void
+  onOpenRates?: () => void
+  fdTdsPref?: { show: boolean; rate: 10 | 20 }
+  onUpdateFdTdsPref?: (pref: { show: boolean; rate: 10 | 20 }) => void
 }) {
+  const resolvedRates = resolveInterestRates(interestRates)
   // First run (no holdings): show the add form straight away.
   const [showAdd, setShowAdd] = useState(holdings.length === 0)
   const [query, setQuery] = useState('')
@@ -165,6 +232,7 @@ export default function HoldingsTab({
   const [picked, setPicked] = useState<SchemeSearchResult | null>(null)
   const [units, setUnits] = useState('')
   const [invested, setInvested] = useState('')
+  const [mfFirstInvested, setMfFirstInvested] = useState(() => localDateString())
   const [linkingId, setLinkingId] = useState<string | null>(null)
   const [linkQuery, setLinkQuery] = useState('')
   const [linkResults, setLinkResults] = useState<SchemeSearchResult[]>([])
@@ -268,12 +336,16 @@ export default function HoldingsTab({
     [holdings],
   )
 
-  const duplicateGroupCount = useMemo(() => countDuplicateGroups(activeHoldings), [activeHoldings])
-  const combinedPreview = useMemo(
-    () => (combineView && duplicateGroupCount > 0 ? combineSameHoldings(activeHoldings, allocations, goals) : null),
-    [combineView, duplicateGroupCount, activeHoldings, allocations, goals],
+  const mfActiveHoldings = useMemo(
+    () => activeHoldings.filter((h) => (h.assetType ?? 'mf') === 'mf'),
+    [activeHoldings],
   )
-  const displayHoldings = combinedPreview ? combinedPreview.holdings : activeHoldings
+  const duplicateGroupCount = useMemo(() => countDuplicateGroups(mfActiveHoldings), [mfActiveHoldings])
+  const combinedPreview = useMemo(
+    () => (combineView && duplicateGroupCount > 0 ? combineSameHoldings(mfActiveHoldings, allocations, goals) : null),
+    [combineView, duplicateGroupCount, mfActiveHoldings, allocations, goals],
+  )
+  const displayHoldings = combinedPreview ? combinedPreview.holdings : mfActiveHoldings
   const sourceIdsByPrimaryId = useMemo(() => {
     const map = new Map<string, string[]>()
     if (!combinedPreview) return map
@@ -341,7 +413,7 @@ export default function HoldingsTab({
   const [confirmRemoveAssetId, setConfirmRemoveAssetId] = useState<AssetType | null>(null)
   const [openAssetSheetId, setOpenAssetSheetId] = useState<AssetType | null>(null)
   const [assetStep, setAssetStep] = useState<'account' | 'choose' | 'form'>('account')
-  const [assetTxnType, setAssetTxnType] = useState<'amount' | 'extra'>('amount')
+  const [assetTxnType, setAssetTxnType] = useState<'amount' | 'extra' | 'instalment'>('amount')
   const [assetTxnAmt, setAssetTxnAmt] = useState('')
   const [assetTxnDate, setAssetTxnDate] = useState(() => localDateString())
   const [assetTxnNote, setAssetTxnNote] = useState('')
@@ -354,6 +426,7 @@ export default function HoldingsTab({
   const [assetTenure, setAssetTenure] = useState('1')
   const [assetTenureUnit, setAssetTenureUnit] = useState<'months' | 'years'>('years')
   const [assetFormRate, setAssetFormRate] = useState('')
+  const [assetPayout, setAssetPayout] = useState<'cumulative' | 'payout'>('cumulative')
   const [assetReceipt, setAssetReceipt] = useState('')
   const [assetNickname, setAssetNickname] = useState('')
   const [assetAcctNo, setAssetAcctNo] = useState('')
@@ -368,6 +441,20 @@ export default function HoldingsTab({
   const [acctEditNo, setAcctEditNo] = useState('')
   const [acctEditDate, setAcctEditDate] = useState('')
   const [acctEditRate, setAcctEditRate] = useState('')
+  const [ppfPlannedInput, setPpfPlannedInput] = useState('')
+  const [epfServiceInput, setEpfServiceInput] = useState('')
+  const [localFdShowTds, setLocalFdShowTds] = useState(true)
+  const [localFdTdsRate, setLocalFdTdsRate] = useState<10 | 20>(10)
+  const fdShowTds = fdTdsPref?.show ?? localFdShowTds
+  const fdTdsRate = fdTdsPref?.rate ?? localFdTdsRate
+  const setFdShowTds = (show: boolean) => {
+    if (onUpdateFdTdsPref) onUpdateFdTdsPref({ show, rate: fdTdsRate })
+    else setLocalFdShowTds(show)
+  }
+  const setFdTdsRate = (rate: 10 | 20) => {
+    if (onUpdateFdTdsPref) onUpdateFdTdsPref({ show: fdShowTds, rate })
+    else setLocalFdTdsRate(rate)
+  }
   const assetStripRef = useRef<HTMLDivElement>(null)
   const [openMenuHoldingId, setOpenMenuHoldingId] = useState<string | null>(null)
   const [holdingMenuUp, setHoldingMenuUp] = useState(false)
@@ -517,6 +604,7 @@ export default function HoldingsTab({
         currentValue: inv,
         valuePending: true,
         snapshotDate: localDateString(),
+        purchaseDate: mfFirstInvested || localDateString(),
         source: 'manual',
         nav: null,
         navDate: null,
@@ -527,6 +615,7 @@ export default function HoldingsTab({
     setPicked(null)
     setUnits('')
     setInvested('')
+    setMfFirstInvested(localDateString())
     setResults([])
     setQuery('')
     haptics.success()
@@ -702,7 +791,7 @@ export default function HoldingsTab({
                   <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
                     {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))} ({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})
                   </span>
-                  {xirr != null ? ` · XIRR ${pct(xirr * 100, 1)}` : ''}
+                  {formatHoldingXirr(xirr, h)}
                 </>
               )}
             </p>
@@ -809,39 +898,19 @@ export default function HoldingsTab({
             )}
 
             <div className="gt-goal-actions" style={{ justifyContent: 'flex-start', flexWrap: 'wrap', paddingTop: 16 }}>
-              {onPreviewTax && (h.transactions ?? []).length > 0 && (
+              {onManageBuckets && (
                 <button
                   type="button"
                   className="gt-mini-btn"
                   onClick={() => {
                     haptics.tap()
-                    onPreviewTax(h.id)
+                    setOpenFundId(null)
+                    onManageBuckets()
                   }}
                 >
-                  Redeem preview
+                  Transfer to goal
                 </button>
               )}
-              <button
-                type="button"
-                className="gt-mini-btn"
-                onClick={() => {
-                  haptics.tap()
-                  onUpdateHoldings(holdings.map((x) => (x.id === h.id ? { ...x, hidden: !x.hidden } : x)))
-                  setOpenFundId(null)
-                }}
-              >
-                {h.hidden ? 'Unhide' : 'Hide'}
-              </button>
-              <button
-                type="button"
-                className="gt-mini-btn danger"
-                onClick={() => {
-                  haptics.tap()
-                  setConfirmRemoveId(h.id)
-                }}
-              >
-                Remove
-              </button>
             </div>
           </div>
         )
@@ -854,21 +923,50 @@ export default function HoldingsTab({
         </p>
       )}
       {/* Prototype Hero: Holdings */}
-      {activeHoldings.length > 0 && (
-        <div>
-          <div className="gt-hero-label">
-            Holdings · {displayHoldings.length} {combineView ? 'schemes (combined)' : 'holdings'}
-            {zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}
+      {activeHoldings.length > 0 && (() => {
+        const mfFolioSet = new Set<string>()
+        let mfVal = 0
+        let otherVal = 0
+        for (const x of activeHoldings) {
+          if (x.valuePending) continue
+          if ((x.assetType ?? 'mf') === 'mf') {
+            mfVal += x.currentValue
+            if (x.folio) {
+              for (const part of x.folio.split(',')) {
+                const tr = part.trim()
+                if (tr) mfFolioSet.add(tr)
+              }
+            }
+          } else {
+            otherVal += x.currentValue
+          }
+        }
+        const otherParts = sortedOtherAssets.filter((a) => a.items.length > 0 && a.balance > 0)
+        return (
+          <div>
+            <div className="gt-hero-label">
+              Current value · {activeHoldings.length} holding{activeHoldings.length === 1 ? '' : 's'} · {mfFolioSet.size} folio{mfFolioSet.size === 1 ? '' : 's'}
+              {zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}
+            </div>
+            <div className="gt-hero-num">{inr(currentTotal)}</div>
+            <p className="gt-sub" style={{ marginTop: 6 }}>
+              Mutual funds <b style={{ color: 'var(--text)' }}>{inr(mfVal)}</b> · Other assets{' '}
+              <b style={{ color: 'var(--text)' }}>{inr(otherVal)}</b>
+            </p>
+            {otherParts.length > 0 && (
+              <p className="gt-sub" style={{ marginTop: 2 }}>
+                {otherParts.map((a) => `${a.name} ${inr(a.balance)}`).join(' · ')}
+              </p>
+            )}
+            <p className="gt-sub" style={{ marginTop: 6 }}>
+              Invested {inr(investedTotal)} ·{' '}
+              <span style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
+                {gainTotal >= 0 ? '+' : '−'}{inr(Math.abs(gainTotal))} ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
+              </span>
+            </p>
           </div>
-          <div className="gt-hero-num">{inr(currentTotal)}</div>
-          <p className="gt-sub" style={{ marginTop: 8 }}>
-            Invested {inr(investedTotal)} ·{' '}
-            <span style={{ color: gainTotal >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-              {gainTotal >= 0 ? '+' : '−'}{inr(Math.abs(gainTotal))} ({gainTotal >= 0 ? '+' : ''}{pct(gainTotalPct)})
-            </span>
-          </p>
-        </div>
-      )}
+        )
+      })()}
 
       {/* Other assets swipeable carousel (sorted highest balance first) */}
       <div>
@@ -898,12 +996,12 @@ export default function HoldingsTab({
           {sortedOtherAssets.map((a) => {
             let cardMeta = ''
             if (a.id === 'ppf') {
-              const info = ppfAccountInfo(a.items, a.balance)
+              const info = ppfAccountInfo(a.items, a.balance, resolvedRates.ppf.rate)
               cardMeta = info.opened
                 ? `Matures ${fmtDate(info.maturityIso)}${info.projected != null ? ` · projected ${inr(info.projected)}` : ''}`
                 : 'Add opened date for maturity'
             } else if (a.id === 'epf') {
-              const info = epfAccountInfo(a.items, a.balance)
+              const info = epfAccountInfo(a.items, a.balance, resolvedRates.epf.rate)
               cardMeta = info.projected != null
                 ? `${info.uan ? `UAN ${maskTail(info.uan)} · ` : ''}Projected at 58 · ${inr(info.projected)}`
                 : info.uan
@@ -911,12 +1009,12 @@ export default function HoldingsTab({
                   : 'Single account'
             } else if (a.id === 'fd' || a.id === 'rd') {
               const mats = a.items
-                .map((it) => entryMaturity(a.id, it))
-                .filter((m): m is { date: string; amount: number } => Boolean(m))
-                .sort((x, y) => x.date.localeCompare(y.date))
+                .map((it) => ({ it, m: entryMaturity(a.id, it) }))
+                .filter((x): x is { it: Holding; m: NonNullable<ReturnType<typeof entryMaturity>> } => Boolean(x.m))
+                .sort((x, y) => x.m.date.localeCompare(y.m.date))
               if (mats.length > 0) {
                 const near = mats[0]
-                cardMeta = `${a.items.length > 1 ? `${a.items.length} deposits · next matures ` : 'Matures '}${fmtDate(near.date)} · est. ${inr(near.amount)}`
+                cardMeta = `${a.items.length > 1 ? `${a.items.length} deposits · next matures ` : 'Matures '}${fmtDate(near.m.date)} · est. ${inr(near.m.amount)} · ${maturityBasis(a.id, near.it)}`
               } else {
                 cardMeta = 'Maturity shown per deposit'
               }
@@ -984,9 +1082,16 @@ export default function HoldingsTab({
         </div>
       </div>
 
-      {/* Prototype toggle rows: Combine same funds + Show ₹0 holdings */}
+      {/* Mutual funds sub-header + toggle rows: Combine same funds + Show ₹0 holdings */}
       {holdings.length > 0 && (
-        <div className="gt-rows">
+        <>
+          <div className="gt-sec-head">
+            <h3>
+              Mutual funds · {displayHoldings.length} {combineView ? 'schemes' : 'holdings'}
+              {zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}
+            </h3>
+          </div>
+          <div className="gt-rows">
           {duplicateGroupCount > 0 && (
             <div className="gt-row">
               <span className="main">
@@ -1056,6 +1161,7 @@ export default function HoldingsTab({
             </div>
           )}
         </div>
+        </>
       )}
 
       <button
@@ -1450,7 +1556,7 @@ export default function HoldingsTab({
             </div>
           )}
           {picked && (
-            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+            <div className="mt-4 grid gap-3 sm:grid-cols-4">
               <label className="text-xs font-medium text-[var(--muted)]">
                 Units
                 <input
@@ -1470,6 +1576,16 @@ export default function HoldingsTab({
                   className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                 />
               </label>
+              <label className="text-xs font-medium text-[var(--muted)]">
+                First invested
+                <input
+                  type="date"
+                  value={mfFirstInvested}
+                  max={localDateString()}
+                  onChange={(e) => setMfFirstInvested(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                />
+              </label>
               <div className="flex items-end">
                 <button
                   onClick={submitAdd}
@@ -1479,6 +1595,9 @@ export default function HoldingsTab({
                   Add holding
                 </button>
               </div>
+              <p className="text-xs text-[var(--muted)] sm:col-span-4">
+                XIRR shows after 7 days — a holding younger than that shows XIRR —.
+              </p>
             </div>
           )}
         </div>
@@ -1606,7 +1725,7 @@ export default function HoldingsTab({
                       <span>
                         {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
                         {h.folio ? ` · folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : ''}
-                        {!pending && xirr != null ? ` · XIRR ${pct(xirr * 100, 1)}` : ''}
+                        {!pending ? formatHoldingXirr(xirr, h) : ''}
                         {!pending && dc ? ` · Today ${dc.amount >= 0 ? '+' : '−'}${inr(Math.abs(dc.amount))}` : ''}
                       </span>
                     </span>
@@ -2462,13 +2581,13 @@ export default function HoldingsTab({
           .flatMap((it) => (it.transactions ?? []).map((tx) => ({ ...tx, holdingName: it.name })))
           .sort((a, b) => b.date.localeCompare(a.date))
 
-        const ppfInfo = asset.id === 'ppf' ? ppfAccountInfo(allAssetItems, asset.balance) : null
-        const epfInfo = asset.id === 'epf' ? epfAccountInfo(allAssetItems, asset.balance) : null
+        const ppfInfo = asset.id === 'ppf' ? ppfAccountInfo(allAssetItems, asset.balance, resolvedRates.ppf.rate) : null
+        const epfInfo = asset.id === 'epf' ? epfAccountInfo(allAssetItems, asset.balance, resolvedRates.epf.rate) : null
         const matList =
           asset.id === 'fd' || asset.id === 'rd'
             ? asset.items
                 .map((e) => ({ e, m: entryMaturity(asset.id, e) }))
-                .filter((x): x is { e: Holding; m: { date: string; amount: number } } => Boolean(x.m))
+                .filter((x): x is { e: Holding; m: NonNullable<ReturnType<typeof entryMaturity>> } => Boolean(x.m))
                 .sort((a, b) => a.m.date.localeCompare(b.m.date))
             : []
 
@@ -2481,7 +2600,11 @@ export default function HoldingsTab({
                 ? [{ date: e.purchaseDate || e.snapshotDate, amount: e.invested }]
                 : []
           const entryXirr = realXirr(txnsForXirr, e.currentValue, localDateString())
-          const xirrTxt = entryXirr != null && entryXirr * 100 > -90 ? ` · XIRR ${pct(entryXirr * 100, 1)}` : ' · XIRR —'
+          const xirrTxt = xirrTooNew(e)
+            ? ' · XIRR — (shows after 7 days)'
+            : entryXirr != null && entryXirr * 100 > -90
+              ? ` · XIRR ${pct(entryXirr * 100, 1)}`
+              : ' · XIRR —'
           let sub = `${asset.name} · invested ${inr(e.invested)}${xirrTxt}`
           if (asset.id === 'ppf') {
             sub = `PPF · invested ${inr(e.invested)} · interest ${inr(Math.max(0, e.currentValue - e.invested))}${ppfInfo?.opened ? ` · matures ${fmtDate(ppfInfo.maturityIso)}` : ''}`
@@ -2496,8 +2619,11 @@ export default function HoldingsTab({
             if (asset.id === 'rd' && e.monthlyContribution) bits.push(`${inr(e.monthlyContribution)}/month`)
             if (e.interestRatePct != null) bits.push(`${e.interestRatePct}% p.a.`)
             if (e.tenureMonths) bits.push(fmtTenure(e.tenureMonths))
-            if (m) bits.push(`matures ${fmtDate(m.date)} · est. ${inr(m.amount)}`)
-            sub = bits.length > 0 ? bits.join(' · ') : `${asset.name} · invested ${inr(e.invested)}${xirrTxt}`
+            if (e.purchaseDate) bits.push(`started ${fmtDate(e.purchaseDate)}`)
+            if (asset.id === 'fd' && e.fdPayout) bits.push(e.fdPayout === 'payout' ? 'Payout' : 'Cumulative')
+            if (asset.id === 'rd' && e.tenureMonths) bits.push(`${rdPaidCount(e)} of ${e.tenureMonths} instalments paid`)
+            if (m) bits.push(`matures ${fmtDate(m.date)} · est. ${inr(m.amount)} · ${maturityBasis(asset.id, e)}`)
+            sub = bits.length > 0 ? `${bits.join(' · ')}${xirrTxt}` : `${asset.name} · invested ${inr(e.invested)}${xirrTxt}`
           } else if (asset.id === 'stock') {
             const bits = [`Stocks · invested ${inr(e.invested)}`]
             if (e.ticker) bits.push(e.ticker)
@@ -2629,132 +2755,465 @@ export default function HoldingsTab({
                 <small>{kpi2Sub}</small>
               </div>
             </div>
-            {ppfInfo && (
+            {ppfInfo && (() => {
+              const primaryPpf = allAssetItems[0]
+              const updatePpfPrimary = (patch: Partial<Holding>) => {
+                if (primaryPpf) {
+                  onUpdateHoldings(holdings.map((x) => (x.id === primaryPpf.id ? { ...x, ...patch } : x)))
+                } else {
+                  onAddHolding({
+                    id: uid('asset'),
+                    name: 'PPF Account',
+                    assetType: 'ppf',
+                    invested: 0,
+                    currentValue: 0,
+                    source: 'manual',
+                    snapshotDate: localDateString(),
+                    transactions: [],
+                    ...patch,
+                  })
+                }
+              }
+              return (
+                <>
+                  <div className="gt-sec-head">
+                    <h3>Account details</h3>
+                    <span className="gt-sub">Single PPF account</span>
+                  </div>
+                  {rateStale(resolvedRates.ppf) && (
+                    <button type="button" className="gt-banner amber" onClick={() => onOpenRates?.()}>
+                      <b>Rate may be revised — check and update</b>
+                      <p>
+                        The PPF rate was last checked {fmtDate(resolvedRates.ppf.lastChecked)} and its next review (~{fmtDate(resolvedRates.ppf.nextReview)}) has passed. Tap to update it in Interest rates.
+                      </p>
+                    </button>
+                  )}
+                  <div className="gt-acct-panel">
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Account number</b>
+                        <span>Optional · shown masked</span>
+                      </span>
+                      <span className="amt"><b>{ppfInfo.accountNo ? maskTail(ppfInfo.accountNo) : 'Not added'}</b></span>
+                    </div>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Account opened</b>
+                        <span>{ppfInfo.opened && ppfInfo.fyEndYear ? `Financial year ends 31 Mar ${ppfInfo.fyEndYear}` : 'Add the opened date to see maturity'}</span>
+                      </span>
+                      <span className="amt"><b>{ppfInfo.opened ? fmtDate(ppfInfo.opened) : 'Not added'}</b></span>
+                    </div>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Maturity date</b>
+                        <span>
+                          {ppfInfo.extensions > 0
+                            ? `Includes a ${ppfInfo.extensions * 5}-year extension`
+                            : '15 years from the end of the FY you opened in'}
+                        </span>
+                      </span>
+                      <span className="amt"><b>{ppfInfo.opened ? fmtDate(ppfInfo.maturityIso) : '—'}</b></span>
+                    </div>
+                    {ppfInfo.opened && ppfInfo.fyEndYear && (
+                      <p className="gt-proj-note">
+                        Rule: PPF matures 15 years from the end of the financial year in which it was opened (31 Mar {ppfInfo.fyEndYear} + 15 years
+                        {ppfInfo.extensions > 0 ? ` + ${ppfInfo.extensions * 5} extension years` : ''}).
+                      </p>
+                    )}
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Interest rate</b>
+                        <span>As of {resolvedRates.ppf.asOf} · last checked {fmtDate(resolvedRates.ppf.lastChecked)} · edit in Interest rates</span>
+                      </span>
+                      <span className="amt"><b>{ppfInfo.rate}% p.a.</b></span>
+                    </div>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Projected maturity value</b>
+                        <span>At {ppfInfo.rate}% p.a. compounded annually till maturity</span>
+                      </span>
+                      <span className="amt"><b>{ppfInfo.projected != null ? inr(ppfInfo.projected) : '—'}</b></span>
+                    </div>
+                    <p className="gt-proj-note">
+                      {ppfInfo.plannedYearly > 0
+                        ? `Projection includes planned deposits of ${inr(ppfInfo.plannedYearly)}/year${
+                            ppfInfo.extensions > 0
+                              ? ppfInfo.extendDeposits
+                                ? ' through the extension.'
+                                : ' until the original maturity, not during the extension.'
+                              : ' until maturity.'
+                          }`
+                        : "Projected — today's balance only, future deposits not included."}
+                    </p>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Extension</b>
+                        <span>
+                          {ppfInfo.extensions > 0
+                            ? `+${ppfInfo.extensions * 5} years (${ppfInfo.extensions} block${ppfInfo.extensions === 1 ? '' : 's'})${ppfInfo.opened ? ` · matures ${fmtDate(ppfInfo.maturityIso)}` : ''} · ${ppfInfo.extendDeposits ? 'with fresh deposits' : 'without fresh deposits'}`
+                            : 'None yet — extend in 5-year blocks after maturity'}
+                        </span>
+                      </span>
+                    </div>
+                    <div className="gt-btn-row">
+                      <button
+                        type="button"
+                        className="gt-btn ghost"
+                        onClick={() => {
+                          haptics.tap()
+                          updatePpfPrimary({ ppfExtensions: ppfInfo.extensions + 1 })
+                        }}
+                      >
+                        Extend by 5 years
+                      </button>
+                      {ppfInfo.extensions > 0 && (
+                        <button
+                          type="button"
+                          className="gt-btn ghost"
+                          onClick={() => {
+                            haptics.tap()
+                            updatePpfPrimary({ ppfExtensions: Math.max(0, ppfInfo.extensions - 1) })
+                          }}
+                        >
+                          Remove extension
+                        </button>
+                      )}
+                    </div>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Fresh deposits during extension</b>
+                        <span>{ppfInfo.extendDeposits ? 'You keep depositing in the extension years' : 'No fresh deposits — balance keeps earning interest'}</span>
+                      </span>
+                      <button
+                        type="button"
+                        className={`gt-toggle${ppfInfo.extendDeposits ? ' on' : ''}`}
+                        aria-label="Fresh deposits during extension"
+                        aria-pressed={ppfInfo.extendDeposits}
+                        onClick={() => {
+                          haptics.tap()
+                          updatePpfPrimary({ ppfExtendDeposits: !ppfInfo.extendDeposits })
+                        }}
+                      />
+                    </div>
+                    <label className="gt-field-label" htmlFor="gtPpfPlanned">Planned yearly deposit (₹, optional)</label>
+                    <div className="gt-inline-field">
+                      <input
+                        id="gtPpfPlanned"
+                        inputMode="numeric"
+                        placeholder={ppfInfo.plannedYearly > 0 ? ppfInfo.plannedYearly.toLocaleString('en-IN') : 'e.g. 60,000'}
+                        value={ppfPlannedInput}
+                        onChange={(e) => setPpfPlannedInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="gt-btn"
+                        onClick={() => {
+                          const raw = ppfPlannedInput.trim()
+                          const amt = Math.min(150000, Math.max(0, parseInt(raw.replace(/[^0-9]/g, ''), 10) || 0))
+                          haptics.success()
+                          updatePpfPrimary({ ppfPlannedYearly: raw === '' ? 0 : amt })
+                          setPpfPlannedInput(amt > 0 ? amt.toLocaleString('en-IN') : '')
+                        }}
+                      >
+                        Save
+                      </button>
+                    </div>
+                    <p className="gt-proj-note">
+                      {ppfInfo.plannedYearly > 0
+                        ? "Planned deposits are included in the projection above. Clear the field to go back to today's balance only."
+                        : "Leave empty and the projection stays today's-balance-only. PPF deposits are capped at ₹1,50,000 per financial year."}
+                    </p>
+                    <button
+                      type="button"
+                      className="gt-btn ghost"
+                      onClick={() => {
+                        haptics.tap()
+                        setAcctEditNo(ppfInfo.accountNo)
+                        setAcctEditDate(ppfInfo.opened)
+                        setAcctEditRate(String(ppfInfo.rate))
+                        setEditingAssetAccount('ppf')
+                      }}
+                    >
+                      {ppfInfo.accountNo || ppfInfo.opened ? 'Edit account details' : 'Add account details'}
+                    </button>
+                    {onOpenRates && (
+                      <button type="button" className="gt-btn ghost" onClick={() => { haptics.tap(); onOpenRates() }}>
+                        Edit interest rates
+                      </button>
+                    )}
+                  </div>
+                </>
+              )
+            })()}
+            {epfInfo && (() => {
+              const primaryEpf = allAssetItems[0]
+              const updateEpfPrimary = (patch: Partial<Holding>) => {
+                if (primaryEpf) {
+                  onUpdateHoldings(holdings.map((x) => (x.id === primaryEpf.id ? { ...x, ...patch } : x)))
+                } else {
+                  onAddHolding({
+                    id: uid('asset'),
+                    name: 'EPF Account',
+                    assetType: 'epf',
+                    invested: 0,
+                    currentValue: 0,
+                    source: 'manual',
+                    snapshotDate: localDateString(),
+                    transactions: [],
+                    ...patch,
+                  })
+                }
+              }
+              return (
+                <>
+                  <div className="gt-sec-head">
+                    <h3>Account details</h3>
+                    <span className="gt-sub">Single EPF account</span>
+                  </div>
+                  {rateStale(resolvedRates.epf) && (
+                    <button type="button" className="gt-banner amber" onClick={() => onOpenRates?.()}>
+                      <b>Rate may be revised — check and update</b>
+                      <p>
+                        The EPF rate was last checked {fmtDate(resolvedRates.epf.lastChecked)} and its next review (~{fmtDate(resolvedRates.epf.nextReview)}) has passed. Tap to update it in Interest rates.
+                      </p>
+                    </button>
+                  )}
+                  <div className="gt-acct-panel">
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>UAN</b>
+                        <span>Optional · shown masked</span>
+                      </span>
+                      <span className="amt"><b>{epfInfo.uan ? maskTail(epfInfo.uan) : 'Not added'}</b></span>
+                    </div>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Interest rate</b>
+                        <span>{resolvedRates.epf.asOf} · last checked {fmtDate(resolvedRates.epf.lastChecked)} · edit in Interest rates</span>
+                      </span>
+                      <span className="amt"><b>{epfInfo.rate}% p.a.</b></span>
+                    </div>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Projected value at age 58</b>
+                        <span>In 2058, at {epfInfo.rate}% p.a.</span>
+                      </span>
+                      <span className="amt"><b>{epfInfo.projected != null ? inr(epfInfo.projected) : '—'}</b></span>
+                    </div>
+                    <p className="gt-proj-note">Projection — today&apos;s balance only, future contributions not included.</p>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Pension (EPS) estimate</b>
+                        <span>
+                          {epfInfo.pensionMonthly != null
+                            ? `Estimate · (₹15,000 × ${epfInfo.serviceYears} years of service) / 70`
+                            : 'Enter years of service below to estimate it'}
+                        </span>
+                      </span>
+                      <span className="amt"><b>{epfInfo.pensionMonthly != null ? `${inr(epfInfo.pensionMonthly)}/month` : '—'}</b></span>
+                    </div>
+                    <label className="gt-field-label" htmlFor="gtEpfServiceYears">Years of service</label>
+                    <div className="gt-inline-field">
+                      <input
+                        id="gtEpfServiceYears"
+                        inputMode="decimal"
+                        placeholder={epfInfo.serviceYears > 0 ? String(epfInfo.serviceYears) : 'e.g. 10'}
+                        value={epfServiceInput}
+                        onChange={(e) => setEpfServiceInput(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="gt-btn"
+                        onClick={() => {
+                          const raw = epfServiceInput.trim()
+                          const yrs = Math.min(50, Math.max(0, parseFloat(raw) || 0))
+                          haptics.success()
+                          updateEpfPrimary({ epfServiceYears: raw === '' ? 0 : yrs })
+                          setEpfServiceInput(yrs > 0 ? String(yrs) : '')
+                        }}
+                      >
+                        Save
+                      </button>
+                    </div>
+                    <p className="gt-proj-note">
+                      Pension is separate — the projection above is the EPF balance only. Estimate uses the ₹15,000 wage ceiling: monthly pension ≈ (₹15,000 × years of service) / 70.
+                    </p>
+                    <button
+                      type="button"
+                      className="gt-btn ghost"
+                      onClick={() => {
+                        haptics.tap()
+                        setAcctEditNo(epfInfo.uan)
+                        setAcctEditDate('')
+                        setAcctEditRate(String(epfInfo.rate))
+                        setEditingAssetAccount('epf')
+                      }}
+                    >
+                      {epfInfo.uan ? 'Edit account details' : 'Add account details'}
+                    </button>
+                    {onOpenRates && (
+                      <button type="button" className="gt-btn ghost" onClick={() => { haptics.tap(); onOpenRates() }}>
+                        Edit interest rates
+                      </button>
+                    )}
+                  </div>
+                </>
+              )
+            })()}
+            {matList.length > 0 && (() => {
+              const totalMat = matList.reduce((s, x) => s + x.m.amount, 0)
+              const totalInterest = matList.reduce((s, x) => s + x.m.interest, 0)
+              const anyPayout = matList.some((x) => x.m.payout === 'payout')
+              const afterTdsOf = (m: NonNullable<ReturnType<typeof entryMaturity>>) =>
+                m.principal + m.interest * (1 - fdTdsRate / 100)
+              const totalAfterTds = matList.reduce((s, x) => s + afterTdsOf(x.m), 0)
+              return (
+                <>
+                  <div className="gt-sec-head">
+                    <h3>Maturity</h3>
+                    <span className="gt-sub">Estimate · before TDS</span>
+                  </div>
+                  <div className="gt-acct-panel">
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Next maturity</b>
+                        <span>{matList[0].e.name}</span>
+                      </span>
+                      <span className="amt"><b>{fmtDate(matList[0].m.date)}</b></span>
+                    </div>
+                    {matList.map(({ e, m }) => (
+                      <div key={e.id} className="gt-row">
+                        <span className="main">
+                          <b>{e.name}</b>
+                          <span>
+                            Matures {fmtDate(m.date)} · {maturityBasis(asset.id, e)}
+                            {asset.id === 'rd' && e.tenureMonths ? ` · ${rdPaidCount(e)} of ${e.tenureMonths} instalments paid` : ''}
+                          </span>
+                        </span>
+                        <span className="amt">
+                          <b>{inr(m.amount)}</b>
+                          {asset.id === 'fd' && fdShowTds && <span>after TDS {inr(afterTdsOf(m))}</span>}
+                        </span>
+                      </div>
+                    ))}
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>{matList.length > 1 ? 'Total maturity amount (est., before TDS)' : 'Maturity amount (est., before TDS)'}</b>
+                        <span>
+                          {matList.length > 1
+                            ? `${matList.length} deposits combined · each at its own rate, compounded quarterly, before TDS`
+                            : maturityBasis(asset.id, matList[0].e)}
+                        </span>
+                      </span>
+                      <span className="amt">
+                        <b>{inr(totalMat)}</b>
+                        {asset.id === 'fd' && fdShowTds && <span>after TDS {inr(totalAfterTds)}</span>}
+                      </span>
+                    </div>
+                    <div className="gt-row">
+                      <span className="main">
+                        <b>Interest (est., before TDS)</b>
+                        <span>{anyPayout ? 'Payout FD interest is paid out during the tenure, not at maturity' : 'Principal + interest at maturity'}</span>
+                      </span>
+                      <span className="amt"><b>{inr(totalInterest)}</b></span>
+                    </div>
+                    {asset.id === 'fd' && (
+                      <>
+                        <div className="gt-row">
+                          <span className="main">
+                            <b>Show after TDS</b>
+                            <span>TDS is deducted on interest only, not principal</span>
+                          </span>
+                          <button
+                            type="button"
+                            className={`gt-toggle${fdShowTds ? ' on' : ''}`}
+                            aria-label="Show after TDS"
+                            aria-pressed={fdShowTds}
+                            onClick={() => { haptics.tap(); setFdShowTds(!fdShowTds) }}
+                          />
+                        </div>
+                        {fdShowTds && (
+                          <>
+                            <div className="gt-seg" role="group" aria-label="TDS rate">
+                              <button
+                                type="button"
+                                className={fdTdsRate === 10 ? 'on' : ''}
+                                aria-pressed={fdTdsRate === 10}
+                                onClick={() => { haptics.tap(); setFdTdsRate(10) }}
+                              >
+                                10% (PAN)
+                              </button>
+                              <button
+                                type="button"
+                                className={fdTdsRate === 20 ? 'on' : ''}
+                                aria-pressed={fdTdsRate === 20}
+                                onClick={() => { haptics.tap(); setFdTdsRate(20) }}
+                              >
+                                20% (no PAN)
+                              </button>
+                            </div>
+                            <div className="gt-row">
+                              <span className="main">
+                                <b>{anyPayout ? 'Total received after TDS (est.)' : 'Maturity amount after TDS (est.)'}</b>
+                                <span>Principal + interest after {fdTdsRate}% TDS on interest ({fdTdsRate === 10 ? 'PAN' : 'no PAN'})</span>
+                              </span>
+                              <span className="amt"><b>{inr(totalAfterTds)}</b></span>
+                            </div>
+                            <p className="gt-proj-note">
+                              Before TDS {inr(anyPayout ? totalMat + totalInterest : totalMat)} · after TDS {inr(totalAfterTds)}. Actual TDS depends on total interest across banks and your PAN status.
+                            </p>
+                          </>
+                        )}
+                      </>
+                    )}
+                    {asset.id === 'rd' && (
+                      <p className="gt-proj-note">Maturity estimate assumes the remaining instalments are paid on time.</p>
+                    )}
+                  </div>
+                </>
+              )
+            })()}
+            {asset.id === 'rd' && asset.items.filter((e) => (e.purchaseDate || e.snapshotDate) && (e.tenureMonths ?? 0) > 0).length > 0 && (
               <>
                 <div className="gt-sec-head">
-                  <h3>Account details</h3>
-                  <span className="gt-sub">Single PPF account</span>
+                  <h3>Instalment schedule</h3>
+                  <span className="gt-sub">Paid / Pending</span>
                 </div>
-                <div className="gt-acct-panel">
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Account number</b>
-                      <span>Optional · shown masked</span>
-                    </span>
-                    <span className="amt"><b>{ppfInfo.accountNo ? maskTail(ppfInfo.accountNo) : 'Not added'}</b></span>
-                  </div>
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Account opened</b>
-                      <span>Maturity is 15 years from opening</span>
-                    </span>
-                    <span className="amt"><b>{ppfInfo.opened ? fmtDate(ppfInfo.opened) : 'Not added'}</b></span>
-                  </div>
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Maturity date</b>
-                      <span>Opened date + 15 years</span>
-                    </span>
-                    <span className="amt"><b>{ppfInfo.opened ? fmtDate(ppfInfo.maturityIso) : '—'}</b></span>
-                  </div>
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Interest rate</b>
-                      <span>Editable — used for the projection</span>
-                    </span>
-                    <span className="amt"><b>{ppfInfo.rate}% p.a.</b></span>
-                  </div>
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Projected maturity value</b>
-                      <span>At {ppfInfo.rate}% p.a. till maturity</span>
-                    </span>
-                    <span className="amt"><b>{ppfInfo.projected != null ? inr(ppfInfo.projected) : '—'}</b></span>
-                  </div>
-                  <p className="gt-proj-note">Projected — today&apos;s balance only, future deposits not included.</p>
-                  <button
-                    type="button"
-                    className="gt-btn ghost"
-                    onClick={() => {
-                      haptics.tap()
-                      setAcctEditNo(ppfInfo.accountNo)
-                      setAcctEditDate(ppfInfo.opened)
-                      setAcctEditRate(String(ppfInfo.rate))
-                      setEditingAssetAccount('ppf')
-                    }}
-                  >
-                    {ppfInfo.accountNo || ppfInfo.opened ? 'Edit account details' : 'Add account details'}
-                  </button>
-                </div>
-              </>
-            )}
-            {epfInfo && (
-              <>
-                <div className="gt-sec-head">
-                  <h3>Account details</h3>
-                  <span className="gt-sub">Single EPF account</span>
-                </div>
-                <div className="gt-acct-panel">
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>UAN</b>
-                      <span>Optional · shown masked</span>
-                    </span>
-                    <span className="amt"><b>{epfInfo.uan ? maskTail(epfInfo.uan) : 'Not added'}</b></span>
-                  </div>
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Interest rate</b>
-                      <span>Editable — used for the projection</span>
-                    </span>
-                    <span className="amt"><b>{epfInfo.rate}% p.a.</b></span>
-                  </div>
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Projected value at age 58</b>
-                      <span>In 2058, at {epfInfo.rate}% p.a.</span>
-                    </span>
-                    <span className="amt"><b>{epfInfo.projected != null ? inr(epfInfo.projected) : '—'}</b></span>
-                  </div>
-                  <p className="gt-proj-note">Projection — today&apos;s balance only, future contributions not included.</p>
-                  <button
-                    type="button"
-                    className="gt-btn ghost"
-                    onClick={() => {
-                      haptics.tap()
-                      setAcctEditNo(epfInfo.uan)
-                      setAcctEditDate('')
-                      setAcctEditRate(String(epfInfo.rate))
-                      setEditingAssetAccount('epf')
-                    }}
-                  >
-                    {epfInfo.uan ? 'Edit account details' : 'Add account details'}
-                  </button>
-                </div>
-              </>
-            )}
-            {matList.length > 0 && (
-              <>
-                <div className="gt-sec-head">
-                  <h3>Maturity</h3>
-                  <span className="gt-sub">Estimate · quarterly compounding</span>
-                </div>
-                <div className="gt-acct-panel">
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>Next maturity</b>
-                      <span>{matList[0].e.name}</span>
-                    </span>
-                    <span className="amt"><b>{fmtDate(matList[0].m.date)}</b></span>
-                  </div>
-                  <div className="gt-row">
-                    <span className="main">
-                      <b>{matList.length > 1 ? 'Total maturity amount (est.)' : 'Maturity amount (est.)'}</b>
-                      <span>{matList.length > 1 ? `${matList.length} deposits combined` : 'Principal + interest at maturity'}</span>
-                    </span>
-                    <span className="amt"><b>{inr(matList.reduce((s, x) => s + x.m.amount, 0))}</b></span>
-                  </div>
-                </div>
+                {asset.items
+                  .filter((e) => (e.purchaseDate || e.snapshotDate) && (e.tenureMonths ?? 0) > 0)
+                  .map((e) => {
+                    const tenure = e.tenureMonths ?? 0
+                    const paid = rdPaidCount(e)
+                    const start = e.purchaseDate || e.snapshotDate
+                    const instAmt = e.monthlyContribution ?? e.invested
+                    return (
+                      <div key={`sched-${e.id}`} style={{ marginTop: 8 }}>
+                        {asset.items.length > 1 && <div className="gt-sub-head">{e.name}</div>}
+                        <p className="gt-sub" style={{ margin: '6px 0 0' }}>
+                          <b style={{ color: 'var(--text)' }}>{paid} of {tenure} instalments paid</b> · {inr(instAmt)}/month · maturity estimate assumes the remaining instalments are paid on time.
+                        </p>
+                        <div className="gt-acct-panel gt-sched-panel">
+                          {Array.from({ length: tenure }, (_, idx) => {
+                            const done = idx < paid
+                            return (
+                              <div key={idx} className="gt-row">
+                                <span className="main">
+                                  <b>Instalment {idx + 1}</b>
+                                  <span>{fmtDate(addMonthsIso(start, idx))}</span>
+                                </span>
+                                <span className="amt">
+                                  <b>{inr(instAmt)}</b>
+                                  <span className={`gt-pill ${done ? 'gt-pill-green' : 'gt-pill-grey'}`}>
+                                    {done ? 'Paid' : 'Pending'}
+                                  </span>
+                                </span>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )
+                  })}
               </>
             )}
             <button
@@ -2770,6 +3229,7 @@ export default function HoldingsTab({
                 setAssetTenure(asset.id === 'fd' ? '1' : '12')
                 setAssetTenureUnit(asset.id === 'fd' ? 'years' : 'months')
                 setAssetFormRate(asset.id === 'fd' ? '7.1' : asset.id === 'rd' ? '6.5' : '')
+                setAssetPayout('cumulative')
                 setAssetReceipt('')
                 setAssetNickname('')
                 setAssetAcctNo('')
@@ -3089,7 +3549,7 @@ export default function HoldingsTab({
           .flatMap((it) => (it.transactions ?? []).map((tx) => ({ ...tx, holdingName: it.name })))
           .sort((a, b) => b.date.localeCompare(a.date))
 
-        const assetOptionsMap: Record<string, { type: 'amount' | 'extra'; label: string; sub: string; tone: 'gold' | 'green' | 'blue' | 'amber'; notePlaceholder: string }[]> = {
+        const assetOptionsMap: Record<string, { type: 'amount' | 'extra' | 'instalment'; label: string; sub: string; tone: 'gold' | 'green' | 'blue' | 'amber' | 'teal'; notePlaceholder: string }[]> = {
           ppf: [
             { type: 'amount', label: 'Add Amount', sub: 'Deposit you made into PPF', tone: 'gold', notePlaceholder: 'e.g. Monthly deposit' },
             { type: 'extra', label: 'Add Interest', sub: 'Interest credited by the bank', tone: 'green', notePlaceholder: 'e.g. FY interest' },
@@ -3099,15 +3559,16 @@ export default function HoldingsTab({
             { type: 'extra', label: 'Add Value', sub: 'Increase in gold value', tone: 'green', notePlaceholder: 'e.g. Price went up' },
           ],
           fd: [
-            { type: 'amount', label: 'Add FD', sub: 'Fixed deposit you opened', tone: 'blue', notePlaceholder: 'e.g. HDFC Bank · 1 year' },
+            { type: 'amount', label: 'Add FD', sub: 'New fixed deposit — multiples allowed, each tracked separately', tone: 'blue', notePlaceholder: 'e.g. HDFC Bank · 1 year' },
             { type: 'extra', label: 'Add Interest', sub: 'Interest credited by the bank', tone: 'green', notePlaceholder: 'e.g. Quarterly interest' },
           ],
           rd: [
-            { type: 'amount', label: 'Add RD', sub: 'Instalment you deposited', tone: 'green', notePlaceholder: 'e.g. Monthly instalment' },
+            { type: 'amount', label: 'Add RD', sub: 'New recurring deposit — multiples allowed, each tracked separately', tone: 'teal', notePlaceholder: 'e.g. Monthly instalment' },
+            { type: 'instalment', label: 'Add Instalment', sub: 'Pay the next instalment on an existing RD', tone: 'teal', notePlaceholder: 'e.g. Monthly instalment' },
             { type: 'extra', label: 'Add Interest', sub: 'Interest credited by the bank', tone: 'green', notePlaceholder: 'e.g. Quarterly interest' },
           ],
           epf: [
-            { type: 'amount', label: 'Add Contribution', sub: 'Contribution deducted / deposited', tone: 'blue', notePlaceholder: 'e.g. Monthly contribution' },
+            { type: 'amount', label: 'Add Contribution', sub: 'Into your single EPF account', tone: 'blue', notePlaceholder: 'e.g. Monthly contribution' },
             { type: 'extra', label: 'Add Interest', sub: 'Interest credited to the account', tone: 'green', notePlaceholder: 'e.g. Yearly interest' },
           ],
           stock: [
@@ -3149,7 +3610,7 @@ export default function HoldingsTab({
         const saveAssetTransaction = () => {
           if (parsedTxnAmt <= 0) return
           const targetExisting =
-            assetTxnType === 'extra' && assetEntrySel
+            (assetTxnType === 'extra' || assetTxnType === 'instalment') && assetEntrySel
               ? asset.items.find((x) => x.id === assetEntrySel) ?? asset.items[0]
               : asset.items[0]
           const desc =
@@ -3159,24 +3620,30 @@ export default function HoldingsTab({
                 : asset.id === 'rd'
                   ? assetBank.trim() ? `${assetBank.trim()} RD` : activeOption.label
                   : assetTxnNote.trim() || activeOption.label
-              : asset.id === 'ppf'
-                ? `Interest credited (FY ${assetTxnFy})`
-                : assetTxnNote.trim() || activeOption.label
+              : assetTxnType === 'instalment' && targetExisting
+                ? `${targetExisting.name} · instalment ${rdPaidCount(targetExisting) + 1} of ${targetExisting.tenureMonths ?? '?'} Paid`
+                : asset.id === 'ppf'
+                  ? `Interest credited (FY ${assetTxnFy})`
+                  : assetTxnNote.trim() || activeOption.label
           const txnDate = assetTxnDate || localDateString()
           const newTx = {
             date: txnDate,
             amount: parsedTxnAmt,
             description: desc,
           }
-          // PPF and EPF remain single accounts; extra/interest updates the selected (or first) entry.
-          if (targetExisting && (asset.id === 'ppf' || asset.id === 'epf' || assetTxnType === 'extra')) {
+          // PPF and EPF remain single accounts; extra/interest or RD instalment updates the selected (or first) entry.
+          if (targetExisting && (asset.id === 'ppf' || asset.id === 'epf' || assetTxnType === 'extra' || assetTxnType === 'instalment')) {
             onUpdateHoldings(
               holdings.map((x) =>
                 x.id === targetExisting.id
                   ? {
                       ...x,
-                      invested: x.invested + (assetTxnType === 'amount' ? parsedTxnAmt : 0),
+                      invested: x.invested + (assetTxnType === 'amount' || assetTxnType === 'instalment' ? parsedTxnAmt : 0),
                       currentValue: x.currentValue + parsedTxnAmt,
+                      rdPaidInstalments:
+                        assetTxnType === 'instalment' && x.tenureMonths
+                          ? Math.min(x.tenureMonths, rdPaidCount(x) + 1)
+                          : x.rdPaidInstalments,
                       accountNumber: asset.id === 'epf' && assetUan.trim() && !x.accountNumber ? assetUan.trim() : x.accountNumber,
                       transactions: [newTx, ...(x.transactions ?? [])],
                     }
@@ -3192,7 +3659,7 @@ export default function HoldingsTab({
                   : asset.id === 'fd'
                     ? assetNickname.trim() || (assetBank.trim() ? `${assetBank.trim()} FD` : 'Bank FD')
                     : asset.id === 'rd'
-                      ? assetBank.trim() ? `${assetBank.trim()} RD` : 'Recurring Deposit'
+                      ? assetNickname.trim() || (assetBank.trim() ? `${assetBank.trim()} RD` : 'Recurring Deposit')
                       : asset.id === 'stock'
                         ? assetTxnNote.trim() || assetTicker.trim().toUpperCase() || 'Stock'
                         : assetTxnNote.trim() || asset.name
@@ -3210,13 +3677,15 @@ export default function HoldingsTab({
                     : asset.id === 'epf' && assetUan.trim()
                       ? assetUan.trim()
                       : undefined,
-              nickname: asset.id === 'fd' && assetNickname.trim() ? assetNickname.trim() : undefined,
+              nickname: (asset.id === 'fd' || asset.id === 'rd') && assetNickname.trim() ? assetNickname.trim() : undefined,
               ticker: asset.id === 'stock' && assetTicker.trim() ? assetTicker.trim().toUpperCase() : undefined,
               units: asset.id === 'stock' && parsedShares > 0 ? parsedShares : undefined,
               stockPrice: asset.id === 'stock' && parsedBuyPrice > 0 ? parsedBuyPrice : undefined,
               metalGrams: asset.id === 'gold' && parsedGrams > 0 ? parsedGrams : undefined,
               metalPurity: asset.id === 'gold' && assetPurity ? assetPurity : undefined,
               monthlyContribution: asset.id === 'rd' ? parsedTxnAmt : undefined,
+              rdPaidInstalments: asset.id === 'rd' ? 1 : undefined,
+              fdPayout: asset.id === 'fd' ? assetPayout : undefined,
               tenureMonths: (asset.id === 'fd' || asset.id === 'rd') && computedTenureMonths > 0 ? computedTenureMonths : undefined,
               interestRatePct:
                 asset.id === 'fd' || asset.id === 'rd'
@@ -3387,6 +3856,15 @@ export default function HoldingsTab({
                       onClick={() => {
                         haptics.tap()
                         setAssetTxnType(opt.type)
+                        if (opt.type === 'instalment') {
+                          const firstRd = asset.items[0]
+                          if (firstRd) {
+                            setAssetEntrySel(firstRd.id)
+                            if (firstRd.monthlyContribution) {
+                              setAssetTxnAmt(firstRd.monthlyContribution.toLocaleString('en-IN'))
+                            }
+                          }
+                        }
                         setAssetStep('form')
                       }}
                     >
@@ -3508,6 +3986,26 @@ export default function HoldingsTab({
                       </div>
                     </>
                   )}
+                  {assetTxnType === 'instalment' && asset.id === 'rd' && asset.items.length > 0 && (
+                    <div className="gt-field">
+                      <label htmlFor="gtAssetRdSel">Which RD?</label>
+                      <select
+                        id="gtAssetRdSel"
+                        value={assetEntrySel || asset.items[0].id}
+                        onChange={(e) => {
+                          setAssetEntrySel(e.target.value)
+                          const found = asset.items.find((x) => x.id === e.target.value)
+                          if (found?.monthlyContribution) setAssetTxnAmt(found.monthlyContribution.toLocaleString('en-IN'))
+                        }}
+                      >
+                        {asset.items.map((it) => (
+                          <option key={it.id} value={it.id}>
+                            {it.name} · {rdPaidCount(it)} of {it.tenureMonths ?? '?'} paid · {inr(it.monthlyContribution ?? it.invested)}/mo
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <div className="gt-field">
                     <label htmlFor="gtAssetAmt">
                       {assetTxnType === 'amount' && asset.id === 'fd'
@@ -3557,10 +4055,21 @@ export default function HoldingsTab({
                   )}
                   <div className="gt-ppf-preview">
                     {liveMaturityPreview
-                      ? `Matures ${fmtDate(liveMaturityPreview.date)} · Maturity amount est. ${inr(liveMaturityPreview.amount)} (quarterly compounding)`
-                      : assetTxnType === 'amount'
-                        ? `New balance ${inr(asset.balance + parsedTxnAmt)} · Total invested ${inr(asset.invested + parsedTxnAmt)}`
-                        : `New balance ${inr(asset.balance + parsedTxnAmt)} · ${kpi2Label} ${inr(gain + parsedTxnAmt)}`}
+                      ? asset.id === 'fd' && assetPayout === 'payout'
+                        ? `Matures ${fmtDate(liveMaturityPreview.date)} · Maturity amount est. ${inr(parsedTxnAmt)} (principal only) · interest paid out est. ${inr(Math.max(0, liveMaturityPreview.amount - parsedTxnAmt))} · at ${parsedFormRate || 0}% compounded quarterly, before TDS`
+                        : `Matures ${fmtDate(liveMaturityPreview.date)} · Maturity amount est. ${inr(liveMaturityPreview.amount)} · at ${parsedFormRate || 0}% compounded quarterly, before TDS`
+                      : assetTxnType === 'instalment' && asset.id === 'rd'
+                        ? (() => {
+                            const selRd = asset.items.find((x) => x.id === assetEntrySel) ?? asset.items[0]
+                            if (!selRd) return 'Add an RD first — instalments are paid into a specific RD.'
+                            const paid = rdPaidCount(selRd)
+                            const tenure = selRd.tenureMonths ?? 0
+                            if (tenure > 0 && paid >= tenure) return `All ${tenure} instalments of ${selRd.name} are already paid.`
+                            return `Marks instalment ${paid + 1} of ${tenure} Paid · new balance ${inr(asset.balance + parsedTxnAmt)}`
+                          })()
+                        : assetTxnType === 'amount'
+                          ? `New balance ${inr(asset.balance + parsedTxnAmt)} · Total invested ${inr(asset.invested + parsedTxnAmt)}`
+                          : `New balance ${inr(asset.balance + parsedTxnAmt)} · ${kpi2Label} ${inr(gain + parsedTxnAmt)}`}
                   </div>
                   <div className="gt-field">
                     <label htmlFor="gtAssetDate">{assetTxnType === 'amount' && (asset.id === 'fd' || asset.id === 'rd') ? 'Start date' : 'Date'}</label>
@@ -3606,6 +4115,19 @@ export default function HoldingsTab({
                           onChange={(e) => setAssetFormRate(e.target.value)}
                         />
                       </div>
+                      {asset.id === 'fd' && (
+                        <div className="gt-field">
+                          <label htmlFor="gtAssetPayout">Interest payout</label>
+                          <select
+                            id="gtAssetPayout"
+                            value={assetPayout}
+                            onChange={(e) => setAssetPayout(e.target.value === 'payout' ? 'payout' : 'cumulative')}
+                          >
+                            <option value="cumulative">Cumulative — interest reinvested</option>
+                            <option value="payout">Payout — interest paid out, maturity amount is principal only</option>
+                          </select>
+                        </div>
+                      )}
                       {asset.id === 'fd' ? (
                         <div className="gt-field-row">
                           <div className="gt-field">
@@ -3628,14 +4150,25 @@ export default function HoldingsTab({
                           </div>
                         </div>
                       ) : (
-                        <div className="gt-field">
-                          <label htmlFor="gtAssetAcctNo">Account no. (optional)</label>
-                          <input
-                            id="gtAssetAcctNo"
-                            placeholder="e.g. RD account number"
-                            value={assetAcctNo}
-                            onChange={(e) => setAssetAcctNo(e.target.value)}
-                          />
+                        <div className="gt-field-row">
+                          <div className="gt-field">
+                            <label htmlFor="gtAssetAcctNo">Account no. (optional)</label>
+                            <input
+                              id="gtAssetAcctNo"
+                              placeholder="e.g. RD account number"
+                              value={assetAcctNo}
+                              onChange={(e) => setAssetAcctNo(e.target.value)}
+                            />
+                          </div>
+                          <div className="gt-field">
+                            <label htmlFor="gtAssetRdNick">Nickname (optional)</label>
+                            <input
+                              id="gtAssetRdNick"
+                              placeholder="e.g. Marriage RD"
+                              value={assetNickname}
+                              onChange={(e) => setAssetNickname(e.target.value)}
+                            />
+                          </div>
                         </div>
                       )}
                       <p className="gt-sub" style={{ margin: '10px 0 0' }}>
@@ -3767,10 +4300,13 @@ export default function HoldingsTab({
         const targetItems = holdings.filter((h) => (h.assetType ?? 'mf') === editingAssetAccount)
         const primary = targetItems[0]
         const saveAccountDetails = () => {
-          const parsedRate = Math.max(0.1, Math.min(25, Number(acctEditRate) || (isPpf ? STATUTORY_RATES.ppf.ratePct : STATUTORY_RATES.epf.ratePct)))
+          const parsedRate = Math.max(0.1, Math.min(25, Number(acctEditRate) || (isPpf ? resolvedRates.ppf.rate : resolvedRates.epf.rate)))
           const cleanedNo = acctEditNo.trim()
           const openedDate = isPpf ? acctEditDate.trim() : ''
-          const maturityIso = isPpf && openedDate ? addMonthsIso(openedDate, 15 * 12) : undefined
+          const maturityIso = isPpf && openedDate ? ppfMaturityFromOpened(openedDate, primary?.ppfExtensions ?? 0) : undefined
+          if (onUpdateInterestRates) {
+            onUpdateInterestRates(updateRateEntry(resolvedRates, editingAssetAccount, parsedRate))
+          }
           if (primary) {
             onUpdateHoldings(
               holdings.map((x) =>

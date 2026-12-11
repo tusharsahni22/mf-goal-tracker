@@ -3214,6 +3214,89 @@ nav.bottom-nav,
   line-height: 1.5;
   margin: 8px 0 0;
 }
+.gt-inline-field {
+  display: flex;
+  gap: 10px;
+  align-items: stretch;
+  margin-top: 8px;
+}
+.gt-inline-field input {
+  flex: 1;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 12px 18px;
+  font-size: 15px;
+  font-weight: 700;
+  outline: none;
+  min-height: 48px;
+}
+.gt-inline-field .gt-btn {
+  flex: 0 0 auto;
+  width: auto;
+  margin-top: 0;
+  padding: 12px 20px;
+}
+.gt-field-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 18px 0 0;
+}
+.gt-acct-panel .gt-seg {
+  margin-top: 12px;
+}
+.gt-acct-panel .gt-banner {
+  margin-top: 12px;
+}
+.gt-rate-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0 2px;
+}
+.gt-rate-head .ic {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+}
+.gt-rate-head .ic svg {
+  width: 20px;
+  height: 20px;
+}
+.gt-rate-head .main {
+  flex: 1;
+  min-width: 0;
+}
+.gt-rate-head .main b {
+  font-size: 16px;
+  display: block;
+}
+.gt-rate-head .main span {
+  color: var(--muted);
+  font-size: 12.5px;
+  display: block;
+  margin-top: 2px;
+  line-height: 1.45;
+}
+.gt-sched-panel {
+  max-height: 420px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.gt-sheet-panel {
+  max-height: 64dvh !important;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+  will-change: transform;
+}
 @media print {
   body.printing-family .gt-side,
   body.printing-family .gt-app-head,
