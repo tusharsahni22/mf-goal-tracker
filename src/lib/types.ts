@@ -88,6 +88,7 @@ export interface Holding {
   purchaseDate?: string | null
   /** Hidden from totals and main list until "Show hidden" is toggled. */
   hidden?: boolean
+  nominee?: string
 }
 
 export interface Goal {

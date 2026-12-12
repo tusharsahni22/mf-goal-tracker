@@ -264,11 +264,11 @@ export default function HoldingsTab({
     setExpandedOrders(null)
   }
   const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null)
-  const [editDraft, setEditDraft] = useState<{ name: string; invested: string; currentValue: string; units: string; rate: string; tenure: string; maturity: string; account: string; ticker: string; grams: string; purity: string; monthly: string }>({
+  const [editDraft, setEditDraft] = useState<{ name: string; invested: string; currentValue: string; units: string; rate: string; tenure: string; maturity: string; account: string; ticker: string; grams: string; purity: string; monthly: string; nominee: string }>({
     name: '',
     invested: '',
     currentValue: '',
-    units: '', rate: '', tenure: '', maturity: '', account: '', ticker: '', grams: '', purity: '', monthly: '',
+    units: '', rate: '', tenure: '', maturity: '', account: '', ticker: '', grams: '', purity: '', monthly: '', nominee: '',
   })
   const [newOrder, setNewOrder] = useState<{ date: string; kind: 'buy' | 'sell'; amount: string; units: string; note: string }>({
     date: localDateString(),
@@ -1926,7 +1926,7 @@ export default function HoldingsTab({
                         </svg>
                         Broker tag
                       </button>
-<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuHoldingId(null); const src = holdings.find((x) => x.id === h.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? ''), rate: String(src.interestRatePct ?? ''), tenure: String(src.tenureMonths ?? ''), maturity: src.maturityDate ?? '', account: src.accountNumber ?? '', ticker: src.ticker ?? '', grams: String(src.metalGrams ?? ''), purity: src.metalPurity ?? '', monthly: String(src.monthlyContribution ?? '') }); setEditingHoldingId(src.id) } }}>
+<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuHoldingId(null); const src = holdings.find((x) => x.id === h.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? ''), rate: String(src.interestRatePct ?? ''), tenure: String(src.tenureMonths ?? ''), maturity: src.maturityDate ?? '', account: src.accountNumber ?? '', ticker: src.ticker ?? '', grams: String(src.metalGrams ?? ''), purity: src.metalPurity ?? '', monthly: String(src.monthlyContribution ?? ''), nominee: src.nominee ?? '' }); setEditingHoldingId(src.id) } }}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
                         Edit
                       </button>
@@ -2178,7 +2178,7 @@ export default function HoldingsTab({
                   </button>
                   {openMenuEntryId === e.id && (
                     <div className="gt-goal-menu" role="menu" aria-label={`${e.name} actions`}>
-<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuEntryId(null); const src = holdings.find((x) => x.id === e.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? ''), rate: String(src.interestRatePct ?? ''), tenure: String(src.tenureMonths ?? ''), maturity: src.maturityDate ?? '', account: src.accountNumber ?? '', ticker: src.ticker ?? '', grams: String(src.metalGrams ?? ''), purity: src.metalPurity ?? '', monthly: String(src.monthlyContribution ?? '') }); setEditingHoldingId(src.id) } }}>
+<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuEntryId(null); const src = holdings.find((x) => x.id === e.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? ''), rate: String(src.interestRatePct ?? ''), tenure: String(src.tenureMonths ?? ''), maturity: src.maturityDate ?? '', account: src.accountNumber ?? '', ticker: src.ticker ?? '', grams: String(src.metalGrams ?? ''), purity: src.metalPurity ?? '', monthly: String(src.monthlyContribution ?? ''), nominee: src.nominee ?? '' }); setEditingHoldingId(src.id) } }}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
                         Edit
                       </button>
@@ -2881,7 +2881,7 @@ export default function HoldingsTab({
           <div className="fixed inset-0" style={{ background: 'rgba(4, 8, 18, 0.55)' }} onClick={() => setEditingHoldingId(null)} />
           <div className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3" style={{ background: 'var(--surface)', borderTop: '1px solid var(--border)', borderRadius: '32px 32px 0 0', maxHeight: '88vh', paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', color: 'var(--text)' }}>
             <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
-            <h3 className="text-[19px] font-bold tracking-tight">Edit holding</h3>
+            {(() => { const eh = holdings.find((x) => x.id === editingHoldingId); const at = eh?.assetType ?? 'mf'; return (<><h3 className="text-[19px] font-bold tracking-tight">Edit {at === 'fd' ? 'FD' : at === 'rd' ? 'RD' : at === 'gold' ? 'gold' : at === 'stock' ? 'stock' : 'holding'}</h3>
             <p className="gt-sub mt-1">Everything manually entered can be corrected here.</p>
             <div className="gt-field"><label>Name</label><input value={editDraft.name} onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })} /></div>
             <div className="gt-field-row">
@@ -2889,28 +2889,29 @@ export default function HoldingsTab({
               <div className="gt-field"><label>Current value (₹)</label><input inputMode="decimal" value={editDraft.currentValue} onChange={(e) => setEditDraft({ ...editDraft, currentValue: e.target.value })} /></div>
             </div>
             <div className="gt-field-row">
-              <div className="gt-field"><label>Units / shares</label><input inputMode="decimal" value={editDraft.units} onChange={(e) => setEditDraft({ ...editDraft, units: e.target.value })} /></div>
-              <div className="gt-field"><label>Interest rate (% p.a.)</label><input inputMode="decimal" value={editDraft.rate} onChange={(e) => setEditDraft({ ...editDraft, rate: e.target.value })} /></div>
+              {(at === 'mf' || at === 'stock') && (<div className="gt-field"><label>Units / shares</label><input inputMode="decimal" value={editDraft.units} onChange={(e) => setEditDraft({ ...editDraft, units: e.target.value })} /></div>)}
+              {(at === 'fd' || at === 'rd' || at === 'ppf' || at === 'epf' || at === 'bond') && (<div className="gt-field"><label>Interest rate (% p.a.)</label><input inputMode="decimal" value={editDraft.rate} onChange={(e) => setEditDraft({ ...editDraft, rate: e.target.value })} /></div>)}
             </div>
-            <div className="gt-field-row">
+            {(at === 'fd' || at === 'rd' || at === 'bond') && (<div className="gt-field-row">
               <div className="gt-field"><label>Tenure (months)</label><input inputMode="numeric" value={editDraft.tenure} onChange={(e) => setEditDraft({ ...editDraft, tenure: e.target.value })} /></div>
               <div className="gt-field"><label>Maturity date</label><input type="date" value={editDraft.maturity} onChange={(e) => setEditDraft({ ...editDraft, maturity: e.target.value })} /></div>
+            </div>)}
+            <div className="gt-field-row">
+              {(at === 'rd' || at === 'ppf' || at === 'epf' || at === 'nps') && (<div className="gt-field"><label>Monthly contribution (₹)</label><input inputMode="decimal" value={editDraft.monthly} onChange={(e) => setEditDraft({ ...editDraft, monthly: e.target.value })} /></div>)}
+              {(at === 'fd' || at === 'rd' || at === 'bank' || at === 'ppf' || at === 'epf') && (<div className="gt-field"><label>Account number</label><input value={editDraft.account} onChange={(e) => setEditDraft({ ...editDraft, account: e.target.value })} /></div>)}
             </div>
             <div className="gt-field-row">
-              <div className="gt-field"><label>Monthly contribution (₹)</label><input inputMode="decimal" value={editDraft.monthly} onChange={(e) => setEditDraft({ ...editDraft, monthly: e.target.value })} /></div>
-              <div className="gt-field"><label>Account number</label><input value={editDraft.account} onChange={(e) => setEditDraft({ ...editDraft, account: e.target.value })} /></div>
+              {at === 'stock' && (<div className="gt-field"><label>Ticker</label><input value={editDraft.ticker} onChange={(e) => setEditDraft({ ...editDraft, ticker: e.target.value })} /></div>)}
+              {(at === 'gold' || at === 'silver') && (<div className="gt-field"><label>Grams</label><input inputMode="decimal" value={editDraft.grams} onChange={(e) => setEditDraft({ ...editDraft, grams: e.target.value })} /></div>)}
             </div>
-            <div className="gt-field-row">
-              <div className="gt-field"><label>Ticker (stocks)</label><input value={editDraft.ticker} onChange={(e) => setEditDraft({ ...editDraft, ticker: e.target.value })} /></div>
-              <div className="gt-field"><label>Grams (gold)</label><input inputMode="decimal" value={editDraft.grams} onChange={(e) => setEditDraft({ ...editDraft, grams: e.target.value })} /></div>
-            </div>
-            <div className="gt-field"><label>Purity (gold, e.g. 24K)</label><input value={editDraft.purity} onChange={(e) => setEditDraft({ ...editDraft, purity: e.target.value })} /></div>
+            {(at === 'gold' || at === 'silver') && (<div className="gt-field"><label>Purity (e.g. 24K)</label><input value={editDraft.purity} onChange={(e) => setEditDraft({ ...editDraft, purity: e.target.value })} /></div>)}
+            <div className="gt-field"><label>Nominee name</label><input placeholder="e.g. Mother name" value={editDraft.nominee} onChange={(e) => setEditDraft({ ...editDraft, nominee: e.target.value })} /></div>
             <button type="button" className="gt-btn" onClick={() => {
               const n = (v: string) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : undefined }
-              onUpdateHoldings(holdings.map((x) => x.id === editingHoldingId ? { ...x, name: editDraft.name.trim() || x.name, invested: n(editDraft.invested) ?? x.invested, currentValue: n(editDraft.currentValue) ?? x.currentValue, units: n(editDraft.units) ?? x.units, interestRatePct: n(editDraft.rate) ?? x.interestRatePct, tenureMonths: n(editDraft.tenure) ?? x.tenureMonths, maturityDate: editDraft.maturity || x.maturityDate, monthlyContribution: n(editDraft.monthly) ?? x.monthlyContribution, accountNumber: editDraft.account.trim() || x.accountNumber, ticker: editDraft.ticker.trim() || x.ticker, metalGrams: n(editDraft.grams) ?? x.metalGrams, metalPurity: editDraft.purity.trim() || x.metalPurity } : x))
+              onUpdateHoldings(holdings.map((x) => x.id === editingHoldingId ? { ...x, name: editDraft.name.trim() || x.name, invested: n(editDraft.invested) ?? x.invested, currentValue: n(editDraft.currentValue) ?? x.currentValue, units: n(editDraft.units) ?? x.units, interestRatePct: n(editDraft.rate) ?? x.interestRatePct, tenureMonths: n(editDraft.tenure) ?? x.tenureMonths, maturityDate: editDraft.maturity || x.maturityDate, monthlyContribution: n(editDraft.monthly) ?? x.monthlyContribution, accountNumber: editDraft.account.trim() || x.accountNumber, ticker: editDraft.ticker.trim() || x.ticker, metalGrams: n(editDraft.grams) ?? x.metalGrams, metalPurity: editDraft.purity.trim() || x.metalPurity, nominee: editDraft.nominee.trim() || x.nominee } : x))
               setEditingHoldingId(null)
             }}>Save changes</button>
-            <button type="button" className="gt-btn ghost" onClick={() => setEditingHoldingId(null)}>Cancel</button>
+            <button type="button" className="gt-btn ghost" onClick={() => setEditingHoldingId(null)}>Cancel</button></>) })()}
           </div>
         </div>
       )}
