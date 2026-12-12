@@ -12,8 +12,11 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const activeCandidate =
     summary.candidates.find((c) => c.holdingId === selectedId) ?? summary.bestCandidate
-  const [redeemAmount, setRedeemAmount] = useState<number>(() =>
-    Math.min(40000, activeCandidate?.suggestedAmount ?? 40000),
+  // Default to the full suggested amount: all long-term units when their gain
+  // fits inside the remaining exemption. (Was an arbitrary ₹40,000 cap, which
+  // made the slider land at a different, unexplained position per fund.)
+  const [redeemAmount, setRedeemAmount] = useState<number>(
+    () => activeCandidate?.suggestedAmount ?? 0,
   )
   const [reminded, setReminded] = useState<boolean>(() => {
     try {
@@ -30,7 +33,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
       Math.ceil((activeCandidate?.currentValue ?? 50000) / 5000) * 5000,
     ),
   )
-  const clampedAmount = Math.min(Math.max(5000, redeemAmount), Math.round(activeCandidate?.currentValue ?? maxSlider))
+  const clampedAmount = Math.min(Math.max(0, redeemAmount), Math.round(activeCandidate?.currentValue ?? maxSlider))
   const sim = activeCandidate
     ? simulateHarvest(activeCandidate, clampedAmount, summary.exemptionRemaining)
     : null
@@ -105,7 +108,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
                   className={c.holdingId === activeCandidate.holdingId ? 'on' : ''}
                   onClick={() => {
                     setSelectedId(c.holdingId)
-                    setRedeemAmount(Math.min(40000, c.suggestedAmount || 40000))
+                    setRedeemAmount(c.suggestedAmount)
                   }}
                 >
                   {c.name.split(' - ')[0].split(' Fund')[0]} · {inr(c.unrealisedLtcg)}
@@ -116,18 +119,27 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
 
           <div>
             <div className="flex items-baseline justify-between gap-2">
-              <span className="gt-hero-label" style={{ marginBottom: 0 }}>Redeem &amp; rebuy amount</span>
+              <span className="gt-hero-label" style={{ marginBottom: 0 }}>Long-term units to redeem &amp; rebuy</span>
               <strong className="text-xl font-extrabold" style={{ color: 'var(--text)' }}>{inr(clampedAmount)}</strong>
             </div>
+            <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+              ≈ {activeCandidate.price > 0 ? (clampedAmount / activeCandidate.price).toFixed(3) : '0'} of{' '}
+              {activeCandidate.ltcgUnits.toFixed(3)} long-term units · slider max {inr(activeCandidate.currentValue)} = all
+              long-term units in this fund
+            </p>
             <input
               type="range"
-              min={5000}
-              max={Math.max(5000, Math.round(activeCandidate.currentValue))}
-              step={5000}
+              min={0}
+              max={Math.max(0, Math.round(activeCandidate.currentValue))}
+              step={1000}
               value={clampedAmount}
               onChange={(e) => setRedeemAmount(Number(e.target.value))}
-              aria-label="Harvest redeem amount"
+              aria-label="Long-term units to redeem and rebuy, in rupees"
             />
+            <div className="flex justify-between" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+              <span>₹0</span>
+              <span>{inr(activeCandidate.currentValue)} (all long-term units)</span>
+            </div>
           </div>
 
           <div className={`gt-banner ${sim.exceedsExemption ? 'amber' : 'green'}`}>
@@ -135,7 +147,9 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
               Books {inr(sim.gainBooked)} of gain · {sim.exceedsExemption ? `tax ≈ ${inr(sim.taxDue)} above exemption` : 'tax ₹0'}
             </b>
             <p>
-              Saves about {inr(sim.futureTaxSaved)} of future LTCG tax. Rebuy the same fund the next day — your goal allocation does not change.
+              Uses {inr(sim.exemptGain)} of your {inr(summary.exemptionRemaining)} exemption left. Saves about{' '}
+              {inr(sim.futureTaxSaved)} of future LTCG tax. Rebuy the same fund the next day — your goal allocation does
+              not change.
             </p>
           </div>
 

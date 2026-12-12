@@ -14,7 +14,11 @@ export interface HarvestCandidate {
   holdingId: string
   name: string
   folio: string
+  /** Value of the long-term lots only (not the whole holding). */
   currentValue: number
+  /** Units in those long-term lots, and the NAV they were valued at. */
+  ltcgUnits: number
+  price: number
   unrealisedLtcg: number
   gainPct: number
   suggestedAmount: number
@@ -91,6 +95,7 @@ export function harvestOpportunity(
     const price = priceOf(h)
     let unrealisedLtcg = 0
     let ltcgValue = 0
+    let ltcgUnits = 0
 
     for (const lot of lots) {
       if (isLongTerm(type, lot.date, asOf)) {
@@ -98,6 +103,7 @@ export function harvestOpportunity(
         if (gain > 0) {
           unrealisedLtcg += gain
           ltcgValue += lot.units * price
+          ltcgUnits += lot.units
         }
       }
     }
@@ -115,6 +121,8 @@ export function harvestOpportunity(
       name: h.name,
       folio: h.folio ?? '',
       currentValue: ltcgValue,
+      ltcgUnits,
+      price,
       unrealisedLtcg,
       gainPct,
       suggestedAmount: Math.max(0, Math.min(suggestedAmount, Math.round(h.currentValue))),
