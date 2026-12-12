@@ -919,7 +919,8 @@ export default function GoalsTab({
     const ringRadius = 21
     const ringCirc = 2 * Math.PI * ringRadius
     const ringOffset = ringCirc * (1 - p / 100)
-    const metaLine = `${s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap ${inrShort(s.gap)}`
+    const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${s.monthsLeft} months left` : ''}`
+    const onTrack = s.gap <= 0 || (g.monthlySip ?? 0) >= s.sipAt10
     const sipLine = `${g.monthlySip != null && g.monthlySip > 0 ? `SIP ${inr(g.monthlySip)}/mo · needed ` : 'no SIP set · needed '}${inr(s.sipAt10)}/mo (10% p.a.)`
     return (
       <div key={g.id} className="gt-goal-item">
@@ -964,7 +965,15 @@ export default function GoalsTab({
               <b>{inr(s.current)}</b>
               <span>{p}% of {inrShort(g.targetAmount)}</span>
             </span>
-            <span className="g-sip">{sipLine}</span>
+            <span className="g-card-body">
+              <span className={`gt-pill ${onTrack ? 'green' : 'red'}`}>{onTrack ? 'On track' : 'Behind'}</span>
+              <span className="gt-progress"><i style={{ width: `${p}%` }} /></span>
+              <span className="g-foot">
+                <span>Saved {inr(s.current)} · {p}%</span>
+                <span>Gap {inr(s.gap)}</span>
+                <span>{sipLine}</span>
+              </span>
+            </span>
           </button>
           <div className="gt-kebab-wrap">
             <button
@@ -1264,33 +1273,33 @@ export default function GoalsTab({
 
   return (
     <div className="space-y-4">
-      {/* Prototype Hero: Across N goals */}
-      <div>
-        <div className="gt-hero-label">Goal-linked current value (mutual funds) · {goals.length} goal{goals.length === 1 ? '' : 's'}</div>
-        <div className="gt-hero-num">{inr(totalLinked)}</div>
-        <p className="gt-sub" style={{ marginTop: 8 }}>
-          Linked to goals · {inr(totalUnlinked)} unlinked (mutual funds)
-        </p>
-        {onManageBuckets && (
-          <div className="gt-rows" style={{ marginTop: 8 }}>
-            <button type="button" className="gt-row" onClick={() => onManageBuckets()}>
-              <span className="ic gold" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <polygon points="12 2 2 7 12 12 22 7 12 2" />
-                  <polyline points="2 17 12 22 22 17" />
-                  <polyline points="2 12 12 17 22 12" />
-                </svg>
-              </span>
-              <span className="main">
-                <b>Manage buckets →</b>
-                <span>
-                  {buckets.length} bucket{buckets.length === 1 ? '' : 's'} linked to goals · in Analysis
-                </span>
-              </span>
-              <span className="chev" aria-hidden="true">›</span>
-            </button>
+      {(() => {
+        const totalTarget = goals.reduce((a, g) => a + g.targetAmount, 0)
+        const onTrackCount = stats.filter((s) => s.gap <= 0 || (s.goal.monthlySip ?? 0) >= s.sipAt10).length
+        const savedPct = totalTarget > 0 ? Math.round((totalLinked / totalTarget) * 1000) / 10 : 0
+        return (
+          <div className="gt-summary-card">
+            <div className="gt-hero-label">Goals {goals.length} · On track {onTrackCount} of {goals.length}</div>
+            <div className="gt-row" style={{ borderTop: 0, padding: '4px 0' }}>
+              <span className="main"><b>Total target</b></span>
+              <span className="amt"><b>{inr(totalTarget)}</b></span>
+            </div>
+            <div className="gt-row" style={{ padding: '4px 0' }}>
+              <span className="main"><b>Saved so far</b><span>{inr(totalUnlinked)} unlinked (mutual funds)</span></span>
+              <span className="amt"><b>{inr(totalLinked)}</b></span>
+            </div>
+            <div className="gt-progress" style={{ marginTop: 10 }}><i style={{ width: `${Math.min(100, savedPct)}%` }} /></div>
+            <p className="gt-sub" style={{ margin: '8px 0 0' }}>{savedPct}% of total target saved</p>
           </div>
+        )
+      })()}
+      <div className="gt-btn-row">
+        <button type="button" className="gt-btn" onClick={() => { haptics.primary(); addGoal() }}>+ Add goal</button>
+        {onManageBuckets && (
+          <button type="button" className="gt-btn ghost" onClick={() => onManageBuckets()}>⇄ Move money</button>
         )}
+      </div>
+      <div>
         <div className="gt-chips">
           {([
             ['all', 'All'],
@@ -1316,28 +1325,43 @@ export default function GoalsTab({
           <p className="gt-sub">Try a different filter above.</p>
         </div>
       ) : (
-        <div className="gt-rows" style={{ marginTop: 14 }}>
+        <div className="gt-goal-cards">
           {orderedStats.map((s) => renderGoalRow(s))}
         </div>
       )}
 
-      <div className="gt-goal-foot">
-        <button
-          type="button"
-          onClick={() => {
-            haptics.primary()
-            addGoal()
-          }}
-          className="gt-btn"
-        >
-          + Add goal
-        </button>
-        {onManageBuckets && (
-          <button type="button" onClick={() => onManageBuckets()} className="gt-btn ghost" style={{ marginTop: 10 }}>
-            Move money between goals
-          </button>
-        )}
-      </div>
+      {onManageBuckets && (
+        <div className="gt-summary-card" style={{ marginTop: 18 }}>
+          <div className="gt-sec-head" style={{ marginTop: 0 }}>
+            <h3>Manage buckets</h3>
+            <button type="button" className="link" onClick={() => onManageBuckets()}>Open in Analysis</button>
+          </div>
+          <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+            {buckets.length} bucket{buckets.length === 1 ? '' : 's'} linked to goals — tap a bucket to manage its fund slices.
+          </p>
+          <div className="gt-rows" style={{ marginTop: 6 }}>
+            {buckets.map((b) => {
+              const goalName = goals.find((g) => g.id === b.goalId)?.name ?? 'No goal'
+              const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
+              return (
+                <button key={b.id} type="button" className="gt-row" onClick={() => onManageBuckets()}>
+                  <span className="ic gt-ic-gold" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" /></svg>
+                  </span>
+                  <span className="main">
+                    <b>{b.name}</b>
+                    <span>→ {goalName} · {members.length} fund{members.length === 1 ? '' : 's'}</span>
+                  </span>
+                  <span className="amt">
+                    <span className="gt-amt-label">Current value</span>
+                    <b>{inr(bucketValue(b, holdings).current)}</b>
+                  </span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       <Explain label="What is a glide path?">
         A glide path is the plan to slowly move a goal&rsquo;s money from equity funds (which grow fast but

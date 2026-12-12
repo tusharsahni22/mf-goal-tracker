@@ -3699,3 +3699,16 @@ nav.bottom-nav,
 
 .gt-field input[type='date'] { -webkit-appearance: none; appearance: none; }
 .gt-field input[type='date']::-webkit-date-and-time-value { text-align: left; }
+
+.gt-summary-card { background: var(--surface); border: 1px solid var(--border); border-radius: 28px !important; padding: 18px 16px; }
+.gt-btn-row { display: flex; gap: 10px; margin-top: 14px; }
+.gt-btn-row .gt-btn { flex: 1; margin-top: 0; }
+.gt-progress { display: block; height: 8px; border-radius: 99px; background: var(--highlight); overflow: hidden; }
+.gt-progress i { display: block; height: 100%; background: var(--primary); border-radius: 99px; }
+.gt-goal-cards { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.gt-goal-cards .gt-goal-item { background: var(--surface); border: 1px solid var(--border); border-radius: 28px !important; padding: 6px 16px 14px; }
+.gt-row.gt-goal-row { grid-template-areas: "ring main amt" "body body body"; }
+.gt-goal-row .g-card-body { grid-area: body; display: block; margin-top: 6px; }
+.gt-goal-row .g-card-body .gt-progress { margin-top: 10px; }
+.gt-goal-row .g-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
+.gt-pill.green { color: var(--green); } .gt-pill.red { color: var(--red); }
