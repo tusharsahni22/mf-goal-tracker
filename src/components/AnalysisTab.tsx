@@ -786,12 +786,11 @@ export default function AnalysisTab({
                             <span className="main">
                               <b>{b.name}</b>
                               <span>Bucket · folio owner {b.name} → {goalName}</span>
-                              {holdsSummary && <span>{holdsSummary}</span>}
+                              <span>{members.length} fund{members.length === 1 ? '' : 's'} · tap to see names</span>
                             </span>
                             <span className="amt">
                               <span className="gt-amt-label">Current value</span>
                               <b>{inr(total)}</b>
-                              <span>{members.length} {members.length === 1 ? 'holding' : 'holdings'}</span>
                             </span>
                           </button>
                           <div className="gt-kebab-wrap">
@@ -1030,42 +1029,6 @@ export default function AnalysisTab({
                   )
                 })}
               </div>
-              {redeemHolding && defaultRedeemPreview && (
-                <div className="gt-redeem-card">
-                  <div className="gt-hero-label" style={{ marginBottom: 4 }}>Redeem preview</div>
-                  <b style={{ fontSize: 16, lineHeight: 1.4, display: 'block' }}>
-                    Sell {inr(defaultRedeemPreview.value)} from {redeemHolding.name.split(' — ')[0]}
-                  </b>
-                  <p className="gt-sub" style={{ margin: '5px 0 0' }}>
-                    Sample {inr(defaultRedeemPreview.value)} withdrawal from your largest liquid fund · {redeemHolding.units != null ? `${redeemHolding.units.toFixed(3)} units held · ` : ''}
-                    NAV ₹{priceOf(redeemHolding).toLocaleString('en-IN', { maximumFractionDigits: 2 })}
-                  </p>
-                  <div className="gt-rows" style={{ marginTop: 6 }}>
-                    <div className="gt-row">
-                      <span className="main"><b>Estimated tax</b></span>
-                      <span className="amt"><b>{inr(defaultRedeemPreview.totalTax)}</b></span>
-                    </div>
-                    <div className="gt-row">
-                      <span className="main"><b>Net in bank</b></span>
-                      <span className="amt"><b>{inr(defaultRedeemPreview.net)}</b></span>
-                    </div>
-                  </div>
-                  <button
-                    id="redeemPreviewBtn"
-                    ref={redeemBtnRef}
-                    type="button"
-                    className="gt-btn scroll-mt-24"
-                    onClick={() => {
-                      haptics.tap()
-                      setRedeemMode('amount')
-                      setRedeemCapped(false)
-                      setRedeemSheetOpen(true)
-                    }}
-                  >
-                    Open redeem preview
-                  </button>
-                </div>
-              )}
             </>
           )
         })()}
@@ -2289,21 +2252,55 @@ export default function AnalysisTab({
                   </span>
                   <span className="amt"><b>{inr(preview.value)}</b></span>
                 </div>
+                <div
+                  aria-hidden
+                  style={{ display: 'flex', height: 14, borderRadius: 999, overflow: 'hidden', background: 'var(--highlight)', margin: '14px 0 8px' }}
+                >
+                  <i style={{ display: 'block', height: '100%', background: '#2fbf71', width: `${preview.units > 0 ? (preview.ltcgUnits / preview.units) * 100 : 0}%` }} />
+                  <i style={{ display: 'block', height: '100%', background: '#f5a623', width: `${preview.units > 0 ? (preview.stcgUnits / preview.units) * 100 : 0}%` }} />
+                </div>
                 <div className="gt-row">
                   <span className="main">
-                    <b>Gain booked (FIFO)</b>
+                    <b style={{ color: '#2fbf71' }}>LTCG · held over 1 year</b>
                     <span>
-                      {preview.type === 'debt'
-                        ? `Debt — taxed at ${Math.round(slabRate * 100)}% slab`
-                        : `Equity / Gold LTCG — ${inr(exemptionRemaining)} exemption left`}
+                      {preview.ltcgUnits.toFixed(2)} units · {inr(preview.ltcgUnits * navPrice)}
+                      {preview.type === 'equity' ? ` · under ${inr(exemptionRemaining)} exemption` : ` · ${preview.ltcgRateLabel}`}
                     </span>
                   </span>
-                  <span className="amt"><b>{inr(preview.totalGain)}</b></span>
+                  <span className="amt">
+                    <b>{inr(preview.ltcgGain)}</b>
+                    <span>gain · tax {inr(preview.ltcgTax)}</span>
+                  </span>
                 </div>
                 <div className="gt-row">
-                  <span className="main"><b>Estimated tax</b></span>
-                  <span className="amt"><b>{inr(preview.totalTax)}</b></span>
+                  <span className="main">
+                    <b style={{ color: '#f5a623' }}>STCG · held under 1 year</b>
+                    <span>
+                      {preview.stcgUnits > 0
+                        ? `${preview.stcgUnits.toFixed(2)} units · ${inr(preview.stcgUnits * navPrice)} · ${preview.stcgRateLabel}, no exemption`
+                        : 'No short-term units in this redeem'}
+                    </span>
+                  </span>
+                  <span className="amt">
+                    <b>{inr(preview.stcgGain)}</b>
+                    <span>gain · tax {inr(preview.stcgTax)}</span>
+                  </span>
                 </div>
+                <div className="gt-row">
+                  <span className="main">
+                    <b>Exit load</b>
+                    <span>Fund charge, not tax{exitLoadLoading ? ' · checking…' : preview.exitLoadLabel ? ` · ${preview.exitLoadLabel}` : ''}</span>
+                  </span>
+                  <span className="amt"><b>−{inr(preview.exitLoad)}</b></span>
+                </div>
+                {preview.type === 'equity' && (
+                  <div className="gt-row">
+                    <span className="main"><b>Exemption left after this</b></span>
+                    <span className="amt">
+                      <b>{inr(Math.max(0, exemptionRemaining - Math.min(Math.max(preview.ltcgGain, 0), exemptionRemaining)))} of {inr(LTCG_EXEMPTION)}</b>
+                    </span>
+                  </div>
+                )}
                 <div className="gt-row">
                   <span className="main">
                     <b>Net in bank</b>

@@ -2741,9 +2741,14 @@ nav.bottom-nav,
 .gt-chips {
   display: flex;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
   margin-top: 16px;
 }
+.gt-chips::-webkit-scrollbar { display: none; }
+.gt-chips button { flex: 0 0 auto; white-space: nowrap; }
 .gt-chips button {
   border: 1px solid var(--border);
   background: var(--row);

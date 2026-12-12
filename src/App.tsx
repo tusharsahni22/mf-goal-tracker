@@ -1721,6 +1721,10 @@ export default function App() {
             xirrPct={liveXirr != null ? liveXirr * 100 : state.snapshotXirr > 0 ? state.snapshotXirr : null}
             interestRates={state.interestRates}
             onNavigate={(t) => goTab(t)}
+            onOpenRedeem={() => {
+              goTab('analysis')
+              setFocusRedeemNonce((n) => n + 1)
+            }}
             onOpenProfile={() => setProfileOpen(true)}
             onOpenAuth={() => setAuthModalOpen(true)}
             onSignOut={() => void handleSignOut()}

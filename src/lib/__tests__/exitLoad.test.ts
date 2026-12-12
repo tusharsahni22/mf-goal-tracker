@@ -83,3 +83,33 @@ describe('parseExitLoadText', () => {
     expect(plan!.totalSaved).toBeCloseTo(15625, 0)
   })
 })
+
+describe('redeemPreview STCG/LTCG split (FIFO, CAS lots)', () => {
+  it('splits units, gain and tax long vs short term', async () => {
+    const { redeemPreview } = await import('../tax')
+    const h = {
+      id: 'parag', name: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth', folio: '1/0',
+      invested: 143000, currentValue: 167634, units: 1736.19, nav: 96.55,
+      snapshotDate: '2026-12-12', source: 'cas' as const,
+      transactions: [
+        // 1,087.52 LT units, cost ₹83,787 → gain ₹21,213 at NAV 96.55
+        { date: '2024-01-01', amount: 83787, units: 1087.52, nav: 77.04 },
+        // 648.67 ST units, cost ₹59,206 → gain ₹3,428
+        { date: '2026-06-01', amount: 59206, units: 648.67, nav: 91.27 },
+      ],
+    }
+    const all = redeemPreview(h as never, 1736.19, { asOf: '2026-12-12', exemptionRemaining: 125000 })
+    expect(all).not.toBeNull()
+    expect(all!.ltcgUnits).toBeCloseTo(1087.52, 2)
+    expect(all!.stcgUnits).toBeCloseTo(648.67, 2)
+    expect(Math.abs(all!.ltcgGain - 21213)).toBeLessThan(10)
+    expect(Math.abs(all!.stcgGain - 3428)).toBeLessThan(10)
+    expect(Math.round(all!.ltcgTax)).toBe(0)
+    expect(Math.abs(all!.stcgTax - 686)).toBeLessThan(2)
+    expect(Math.abs(all!.totalTax - 686)).toBeLessThan(2)
+    // Long-term only: no STCG, no tax.
+    const ltOnly = redeemPreview(h as never, 1087.52, { asOf: '2026-12-12', exemptionRemaining: 125000 })
+    expect(ltOnly!.stcgUnits).toBe(0)
+    expect(Math.round(ltOnly!.totalTax)).toBe(0)
+  })
+})

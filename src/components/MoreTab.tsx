@@ -24,6 +24,7 @@ interface MoreTabProps {
   xirrPct: number | null
   interestRates?: InterestRatesConfig
   onNavigate: (tab: MoreTarget) => void
+  onOpenRedeem: () => void
   onOpenProfile: () => void
   onOpenAuth: () => void
   onSignOut: () => void
@@ -82,6 +83,7 @@ export default function MoreTab({
   xirrPct,
   interestRates,
   onNavigate,
+  onOpenRedeem,
   onOpenProfile,
   onOpenAuth,
   onSignOut,
@@ -147,6 +149,16 @@ export default function MoreTab({
         {row('emergency', 'shield', 'red', 'Emergency cash', 'Break-glass redemption order', 'New')}
         {row('family', 'users', 'blue', 'Family view', 'Read-only page for family', 'New')}
         {row('holdings', 'layers', 'gold', 'Holdings', `${holdingsCount} holdings · ${folioCount} folios · broker tags`)}
+        <button type="button" className="gt-row" onClick={onOpenRedeem}>
+          <span className="ic gt-ic-gold" aria-hidden>
+            <MoreIcon name="wallet" />
+          </span>
+          <span className="main">
+            <b>Redeem preview</b>
+            <span>STCG / LTCG split, tax and net in bank before you redeem</span>
+          </span>
+          <Chevron />
+        </button>
         {row('year', 'spark', 'green', 'Year in review', 'Your annual money summary')}
       </div>
 
