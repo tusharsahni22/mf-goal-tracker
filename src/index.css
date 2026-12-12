@@ -3123,18 +3123,24 @@ nav.bottom-nav,
   color: var(--primary);
 }
 .gt-analysis-section {
-  scroll-margin-top: 10px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: 28px !important;
-  padding: 18px 16px 20px;
-  margin-top: 18px;
+  scroll-margin-top: 64px;
+  margin-top: 34px;
+  padding-top: 22px;
+  border-top: 2px solid var(--highlight);
 }
 .gt-analysis-section .gt-sec-head {
   margin-top: 0;
 }
 .gt-analysis-section .gt-sec-head h3 {
-  font-size: 20px;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.gt-analysis-nav {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--bg);
+  padding: 10px 0;
 }
 .gt-bucket-controls {
   display: flex;
