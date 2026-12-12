@@ -920,7 +920,7 @@ export default function GoalsTab({
     const ringCirc = 2 * Math.PI * ringRadius
     const ringOffset = ringCirc * (1 - p / 100)
     const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${s.monthsLeft} months left` : ''}`
-    const onTrack = s.gap <= 0 || (g.monthlySip ?? 0) >= s.sipAt10
+    const onTrack = goalOnTrack(s)
     const sipLine = `${g.monthlySip != null && g.monthlySip > 0 ? `SIP ${inr(g.monthlySip)}/mo · needed ` : 'no SIP set · needed '}${inr(s.sipAt10)}/mo (10% p.a.)`
     return (
       <div key={g.id} className="gt-goal-item">
@@ -1275,7 +1275,7 @@ export default function GoalsTab({
     <div className="space-y-4">
       {(() => {
         const totalTarget = goals.reduce((a, g) => a + g.targetAmount, 0)
-        const onTrackCount = stats.filter((s) => s.gap <= 0 || (s.goal.monthlySip ?? 0) >= s.sipAt10).length
+        const onTrackCount = stats.filter(goalOnTrack).length
         const savedPct = totalTarget > 0 ? Math.round((totalLinked / totalTarget) * 1000) / 10 : 0
         return (
           <div className="gt-summary-card">
