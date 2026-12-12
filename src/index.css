@@ -3685,3 +3685,11 @@ nav.bottom-nav,
     overflow: visible !important;
   }
 }
+
+.gt-icon-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.gt-icon-choice { width: 44px; height: 44px; border-radius: 50% !important; display: grid; place-items: center; background: var(--highlight); border: 2px solid transparent; }
+.gt-icon-choice svg { width: 20px; height: 20px; }
+.gt-icon-choice.gold { color: var(--primary); } .gt-icon-choice.green { color: var(--green); }
+.gt-icon-choice.blue { color: var(--blue); } .gt-icon-choice.amber { color: var(--amber); }
+.gt-icon-choice.teal { color: var(--teal); } .gt-icon-choice.violet { color: var(--violet); }
+.gt-icon-choice.on { border-color: var(--primary); }
