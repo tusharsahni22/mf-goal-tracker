@@ -3724,3 +3724,9 @@ nav.bottom-nav,
 .bottom-nav{background:var(--surface) !important}
 .gt-chip-row,.gt-filters{mask-image:linear-gradient(to right,#000 92%,transparent);-webkit-mask-image:linear-gradient(to right,#000 92%,transparent)}
 .gt-goal-card .gt-goal-meta{white-space:normal;overflow:visible;text-overflow:clip}
+
+/* Goal card exactly as prototype: meta full width, kebab top-right */
+.gt-goal-item{position:relative}
+.gt-goal-row .g-meta{white-space:normal !important;overflow:visible !important;text-overflow:clip !important;line-height:1.45}
+.gt-goal-item .gt-kebab-wrap{position:absolute;top:10px;right:10px}
+.gt-goal-row .main{padding-right:44px}

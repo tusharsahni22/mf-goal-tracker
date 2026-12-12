@@ -961,10 +961,6 @@ export default function GoalsTab({
               <b>{g.name}</b>
               <span className="g-meta">{metaLine}</span>
             </span>
-            <span className="amt">
-              <b>{inr(s.current)}</b>
-              <span>{p}% of {inrShort(g.targetAmount)}</span>
-            </span>
             <span className="g-card-body">
               <span className={`gt-pill ${onTrack ? 'green' : 'red'}`}>{onTrack ? 'On track' : 'Behind'}</span>
               <span className="gt-progress"><i style={{ width: `${p}%` }} /></span>
