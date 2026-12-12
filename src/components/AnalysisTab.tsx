@@ -95,12 +95,12 @@ function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
       return { label: 'Due soon — keep in safe', tone: 'mint' }
     case 'equity-to-safe':
       return {
-        label: `Move ${inr(r.moveAmount)} — safe (liquid / debt)`,
+        label: `Move ${inr(r.moveAmount)} from equity to safe (liquid / debt)`,
         tone: 'amber',
       }
     case 'safe-to-equity':
       return {
-        label: `Move ${inr(r.moveAmount)} — equity`,
+        label: `Move ${inr(r.moveAmount)} from safe to equity`,
         tone: 'amber',
       }
   }
@@ -1009,8 +1009,11 @@ export default function AnalysisTab({
                               : noHoldings
                                 ? 'No holdings linked'
                                 : a.label}
-                          {!noHoldings &&
-                            ` · Current equity ${Math.round(r.currentEquityPct)}% · Target ${r.targetEquityPct}% · ${r.monthsLeft} months left`}
+                          {!noHoldings && (
+                            <span style={{ display: 'block' }}>
+                              Current equity {Math.round(r.currentEquityPct)}% · Target {r.targetEquityPct}% · {r.monthsLeft} months left
+                            </span>
+                          )}
                         </span>
                       </span>
                       {onTarget ? (
