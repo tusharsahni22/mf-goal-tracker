@@ -786,8 +786,7 @@ export default function AnalysisTab({
                             </span>
                             <span className="main">
                               <b>{b.name}</b>
-                              <span>Bucket · folio owner {b.name} → {goalName}</span>
-                              <span>{members.length} fund{members.length === 1 ? '' : 's'} · tap to see names</span>
+                              <span>→ {goalName} · {members.length} fund{members.length === 1 ? '' : 's'} · tap to see names</span>
                             </span>
                             <span className="amt">
                               <span className="gt-amt-label">Current value</span>
