@@ -3112,6 +3112,17 @@ nav.bottom-nav,
 }
 .gt-analysis-section {
   scroll-margin-top: 10px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 28px !important;
+  padding: 18px 16px 20px;
+  margin-top: 18px;
+}
+.gt-analysis-section .gt-sec-head {
+  margin-top: 0;
+}
+.gt-analysis-section .gt-sec-head h3 {
+  font-size: 20px;
 }
 .gt-bucket-controls {
   display: flex;

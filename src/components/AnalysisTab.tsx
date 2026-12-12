@@ -180,6 +180,7 @@ export default function AnalysisTab({
     members: Record<string, number>
   } | null>(null)
   const [detailBucketId, setDetailBucketId] = useState<string | null>(null)
+  const [showUnassignedDetail, setShowUnassignedDetail] = useState(false)
   const [bucketPickId, setBucketPickId] = useState<string>('')
   const [bucketSearch, setBucketSearch] = useState('')
   const [bucketFilter, setBucketFilter] = useState<'all' | 'selected'>('all')
@@ -607,8 +608,8 @@ export default function AnalysisTab({
       {/* Prototype: 4-section jump bar */}
       <div className="gt-analysis-nav" aria-label="Analysis sections">
         <button type="button" onClick={() => { haptics.tap(); bucketsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Buckets</button>
-        <button type="button" onClick={() => { haptics.tap(); rebalanceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Rebalance</button>
         <button type="button" onClick={() => { haptics.tap(); riskSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Risk</button>
+        <button type="button" onClick={() => { haptics.tap(); rebalanceSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Rebalance</button>
         <button type="button" onClick={() => { haptics.tap(); taxSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }}>Tax lots</button>
       </div>
 
@@ -909,7 +910,7 @@ export default function AnalysisTab({
                 <>
                   <div className="gt-sub-head">Unassigned</div>
                   <div className="gt-rows">
-                    <div className="gt-row">
+                    <button type="button" className="gt-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setShowUnassignedDetail((v) => !v)} aria-expanded={showUnassignedDetail}>
                       <span className="ic gt-ic-grey" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01" />
@@ -935,9 +936,26 @@ export default function AnalysisTab({
                       <span className="amt">
                         <span className="gt-amt-label">Current value</span>
                         <b>{inr(unassigned.current)}</b>
-                        <span>{unassignedCount} {unassignedCount === 1 ? 'holding' : 'holdings'}</span>
+                        <span>{unassignedCount} {unassignedCount === 1 ? 'holding' : 'holdings'} · tap to see which</span>
                       </span>
-                    </div>
+                    </button>
+                    {showUnassignedDetail && holdings
+                      .filter((h) => (bucketTotals[h.id] ?? 0) < 100)
+                      .map((h) => ({ h, un: Math.round(h.currentValue * (100 - (bucketTotals[h.id] ?? 0)) / 100) }))
+                      .filter((x) => x.un > 0)
+                      .sort((a, b) => b.un - a.un)
+                      .map(({ h, un }) => (
+                        <div key={h.id} className="gt-row">
+                          <span className="main">
+                            <b>{h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
+                            <span>{(!h.assetType || h.assetType === 'mf') ? 'Mutual fund' : 'Other asset'} · of {inr(h.currentValue)} current value</span>
+                          </span>
+                          <span className="amt">
+                            <span className="gt-amt-label">Unassigned</span>
+                            <b>{inr(un)}</b>
+                          </span>
+                        </div>
+                      ))}
                   </div>
                 </>
               )}
@@ -966,75 +984,7 @@ export default function AnalysisTab({
         })()}
       </section>
 
-      {/* 2 · Rebalance: the actual moves, per goal */}
-      <section className="gt-analysis-section scroll-mt-24" id="rebalanceSection" ref={rebalanceSectionRef} aria-label="Rebalance">
-        {(() => {
-          const suggestionCount = rebalance.filter((r) => r.action === 'equity-to-safe' || r.action === 'safe-to-equity').length
-          return (
-            <>
-              <div className="gt-sec-head">
-                <h3 style={{ fontSize: 19 }}>Rebalance</h3>
-                <span className="gt-pill gold">{suggestionCount} suggestion{suggestionCount === 1 ? '' : 's'}</span>
-              </div>
-              <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-                The actual moves by goal — glide and rebalance advice in one place.
-              </p>
-              <div className="gt-rows">
-                {rebalance.map((r) => {
-                  const a = rebalanceAction(r)
-                  const onTarget = r.action === 'on-track' || r.action === 'due-soon'
-                  const noHoldings = r.action === 'no-holdings'
-                  const toDebt = r.action === 'equity-to-safe'
-                  return (
-                    <div key={r.goal.id} className="gt-row">
-                      <span className={`ic ${onTarget ? 'gt-ic-green' : noHoldings ? 'gt-ic-grey' : toDebt ? 'gt-ic-amber' : 'gt-ic-blue'}`} aria-hidden="true">
-                        {onTarget ? (
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="m4.5 12.5 5 5 10-11" />
-                          </svg>
-                        ) : (
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M12 4v16m-6 0h12M6 7l-3 6a3.5 3.5 0 0 0 6 0L6 7Zm12 0-3 6a3.5 3.5 0 0 0 6 0l-3-6ZM6 7h12" />
-                          </svg>
-                        )}
-                      </span>
-                      <span className="main">
-                        <b>{r.goal.name}</b>
-                        <span>
-                          {r.action === 'due-soon'
-                            ? 'Due soon — keep in safe'
-                            : onTarget
-                              ? 'On target — allocation within band'
-                              : noHoldings
-                                ? 'No holdings linked'
-                                : a.label}
-                          {!noHoldings && (
-                            <span style={{ display: 'block' }}>
-                              Current equity {Math.round(r.currentEquityPct)}% · Target {r.targetEquityPct}% · {r.monthsLeft} months left
-                            </span>
-                          )}
-                        </span>
-                      </span>
-                      {onTarget ? (
-                        <span className="gt-pill green">Keep</span>
-                      ) : noHoldings ? (
-                        <span className="gt-pill grey">Unfunded</span>
-                      ) : (
-                        <span className="amt">
-                          <b>{inr(r.moveAmount)}</b>
-                          <span>{toDebt ? 'to safe' : 'to equity'}</span>
-                        </span>
-                      )}
-                    </div>
-                  )
-                })}
-              </div>
-            </>
-          )
-        })()}
-      </section>
-
-      {/* 3 · Risk: performance once, plus volatility & drawdown */}
+{/* 3 · Risk: performance once, plus volatility & drawdown */}
       <section className="gt-analysis-section scroll-mt-24" id="riskSection" ref={riskSectionRef} aria-label="Risk">
         <div className="gt-sec-head">
           <h3 style={{ fontSize: 19 }}>Risk</h3>
@@ -1045,6 +995,201 @@ export default function AnalysisTab({
         <p className="gt-sub" style={{ margin: '2px 0 0' }}>
           How bumpy the ride is — volatility and worst drawdown per fund, not just returns.
         </p>
+
+        <div className="gt-sub-head">Investments &amp; withdrawals</div>
+        <div className="gt-seg">
+          {([
+            ['both', 'Both'],
+            ['in', 'Invested'],
+            ['out', 'Withdrawn'],
+          ] as const).map(([mode, label]) => (
+            <button
+              key={mode}
+              type="button"
+              className={cashflowMode === mode ? 'on' : ''}
+              onClick={() => setCashflowMode(mode)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="gt-chips" style={{ marginTop: 12 }}>
+          {(['3M', '6M', '1Y', '3Y', '5Y', 'All'] as const).map((r) => (
+            <button
+              key={r}
+              type="button"
+              className={cashflowRange === r ? 'on' : ''}
+              style={{ padding: '6px 12px', fontSize: 12 }}
+              onClick={() => {
+                setCashflowRange(r)
+                setHoveredFlowMonth(null)
+              }}
+            >
+              {r}
+            </button>
+          ))}
+        </div>
+        <div className="gt-chart">
+          {(() => {
+            type BarItem = { key: string; label: string; fullLabel: string; invested: number; withdrawn: number }
+            const byMonth = new Map<string, BarItem>()
+            const byYear = new Map<string, BarItem>()
+            for (const h of holdings) {
+              for (const t of h.transactions ?? []) {
+                const ym = t.date.slice(0, 7)
+                if (!/^\d{4}-\d{2}$/.test(ym)) continue
+                const dt = new Date(`${ym}-01T00:00:00`)
+                const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' })
+                const fullLabel = dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                const prevM = byMonth.get(ym) ?? { key: ym, label: shortMon, fullLabel, invested: 0, withdrawn: 0 }
+                if (t.amount > 0) prevM.invested += t.amount
+                else if (t.amount < 0) prevM.withdrawn += Math.abs(t.amount)
+                byMonth.set(ym, prevM)
+                const yr = ym.slice(0, 4)
+                const prevY = byYear.get(yr) ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 }
+                if (t.amount > 0) prevY.invested += t.amount
+                else if (t.amount < 0) prevY.withdrawn += Math.abs(t.amount)
+                byYear.set(yr, prevY)
+              }
+            }
+            const sortedMonths = [...byMonth.keys()].sort()
+            let barsList: BarItem[] = []
+            if (sortedMonths.length > 0) {
+              const lastYm = sortedMonths[sortedMonths.length - 1]
+              const [endY, endM] = lastYm.split('-').map(Number)
+              let startM = endM - 11
+              let startY = endY
+              if (cashflowRange === '3M') startM = endM - 2
+              else if (cashflowRange === '6M') startM = endM - 5
+              else if (cashflowRange === '1Y') startM = endM - 11
+              while (startM <= 0) {
+                startM += 12
+                startY -= 1
+              }
+              if (cashflowRange === '3Y' || cashflowRange === '5Y') {
+                const nYrs = cashflowRange === '3Y' ? 3 : 5
+                for (let y = endY - nYrs + 1; y <= endY; y++) {
+                  const yr = String(y)
+                  const existing = byYear.get(yr)
+                  barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
+                }
+              } else if (cashflowRange === 'All') {
+                const firstY = Number(sortedMonths[0].slice(0, 4))
+                for (let y = firstY; y <= endY; y++) {
+                  const yr = String(y)
+                  const existing = byYear.get(yr)
+                  barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
+                }
+              } else {
+                const count = cashflowRange === '3M' ? 3 : cashflowRange === '6M' ? 6 : 12
+                for (let k = 0; k < count; k++) {
+                  let mm = startM + k
+                  let yy = startY
+                  while (mm > 12) {
+                    mm -= 12
+                    yy += 1
+                  }
+                  const ym = `${yy}-${String(mm).padStart(2, '0')}`
+                  const existing = byMonth.get(ym)
+                  const dt = new Date(`${ym}-01T00:00:00`)
+                  const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' })
+                  const fullLabel = dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
+                  barsList.push({
+                    key: ym,
+                    label: count > 6 ? shortMon.slice(0, 1) : shortMon,
+                    fullLabel,
+                    invested: existing?.invested ?? 0,
+                    withdrawn: existing?.withdrawn ?? 0,
+                  })
+                }
+              }
+            }
+            const max = Math.max(1, ...barsList.flatMap((m) => [m.invested, m.withdrawn]))
+            const totalInv = barsList.reduce((s, m) => s + m.invested, 0)
+            const totalOut = barsList.reduce((s, m) => s + m.withdrawn, 0)
+            const net = totalInv - totalOut
+            const activeItem = hoveredFlowMonth ? barsList.find((m) => m.key === hoveredFlowMonth) ?? null : null
+            const dense = barsList.length > 6
+            const barWidth = dense ? (cashflowMode === 'both' ? 7 : 10) : 12
+            return (
+              <>
+                {activeItem && (
+                  <p className="mb-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
+                    {activeItem.fullLabel}:{' '}
+                    <span style={{ color: 'var(--primary)' }}>+{inr(activeItem.invested)}</span>
+                    {activeItem.withdrawn > 0 && (
+                      <>
+                        {' · '}
+                        <span style={{ color: 'var(--red)' }}>−{inr(activeItem.withdrawn)}</span>
+                      </>
+                    )}
+                  </p>
+                )}
+                <div style={{ display: 'flex', alignItems: 'flex-end', gap: dense ? 4 : 10, height: 120 }}>
+                  {barsList.map((m) => (
+                    <button
+                      key={m.key}
+                      type="button"
+                      onClick={() => setHoveredFlowMonth((cur) => (cur === m.key ? null : m.key))}
+                      onMouseEnter={() => setHoveredFlowMonth(m.key)}
+                      style={{
+                        flex: 1,
+                        minWidth: 0,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: 6,
+                        height: '100%',
+                        justifyContent: 'flex-end',
+                        padding: 0,
+                        minHeight: 0,
+                      }}
+                      aria-label={`${m.fullLabel}: invested ${inr(m.invested)}, withdrawn ${inr(m.withdrawn)}`}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: dense ? 2 : 3, height: 92 }}>
+                        {cashflowMode !== 'out' && (
+                          <i
+                            style={{
+                              display: 'block',
+                              width: barWidth,
+                              borderRadius: 6,
+                              background: 'var(--primary)',
+                              opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
+                              height: Math.max(m.invested > 0 ? 4 : 0, Math.round((m.invested / max) * 92)),
+                            }}
+                          />
+                        )}
+                        {cashflowMode !== 'in' && (
+                          <i
+                            style={{
+                              display: 'block',
+                              width: barWidth,
+                              borderRadius: 6,
+                              background: 'var(--red)',
+                              opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
+                              height: Math.max(m.withdrawn > 0 ? 4 : 0, Math.round((m.withdrawn / max) * 92)),
+                            }}
+                          />
+                        )}
+                      </div>
+                      <span style={{ fontSize: 10.5, color: 'var(--muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
+                        {m.label}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <div className="gt-legend">
+                  <span><i style={{ background: 'var(--primary)' }} />Invested {inrShort(totalInv)}</span>
+                  <span><i style={{ background: 'var(--red)' }} />Withdrawn {inrShort(totalOut)}</span>
+                  <span style={{ marginLeft: 'auto' }}>Net {net >= 0 ? '+' : '−'}{inr(Math.abs(net))}</span>
+                </div>
+                <p className="gt-sub" style={{ marginTop: 6 }}>
+                  {barsList[0]?.fullLabel}–{barsList[barsList.length - 1]?.fullLabel} · includes all recorded holding transactions (mutual funds + other assets).
+                </p>
+              </>
+            )
+          })()}
+        </div>
 
         <div className="flex items-center justify-between gap-2" style={{ marginTop: 14 }}>
           <div className="gt-hero-label" style={{ marginBottom: 0 }}>Portfolio vs Nifty 50</div>
@@ -1243,95 +1388,37 @@ export default function AnalysisTab({
                 <p className="gt-sub" style={{ marginTop: 8 }}>No linked MF schemes with NAV history yet.</p>
               ) : (
                 <>
-                  <div className="gt-table-scroll" tabIndex={0} aria-label="Per-fund risk table, scroll sideways for all columns">
-                    <table className="gt-data-table">
-                      <thead>
-                        <tr>
-                          <th scope="col">Fund</th>
-                          <th scope="col">Volatility</th>
-                          <th scope="col">Worst drawdown</th>
-                          <th scope="col">1Y cumulative</th>
-                          <th scope="col">3Y cumulative</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {riskRows.map(({ h, r }) => {
-                          const dd = r?.maxDrawdownPct
-                          const cleanName = h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')
-                          return (
-                            <tr key={h.id}>
-                              <td>{cleanName}</td>
-                              <td>{r?.volatilityPct != null ? `${r.volatilityPct.toFixed(1)}%` : '—'}</td>
-                              <td className={dd != null && dd <= -0.05 ? 'loss' : ''}>
-                                {dd != null ? (Math.abs(dd) < 0.05 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`) : '—'}
-                              </td>
-                              <td>{r?.return1y != null ? `${r.return1y.toFixed(1)}%` : '—'}</td>
-                              <td>{r?.return3y != null ? `${r.return3y.toFixed(1)}%` : '—'}</td>
-                            </tr>
-                          )
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                  <p className="gt-sub" style={{ margin: '8px 0 0' }}>
-                    1Y and 3Y are cumulative returns over the whole period — computed from each scheme’s AMFI NAV history.
+                  <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+                    Sorted by volatility, highest first. Worst drawdown = biggest fall from a peak. 1Y and 3Y are cumulative returns over the whole period — not per year.
                   </p>
-                </>
-              )}
-
-              {ddRows.length > 0 && (
-                <>
-                  <div className="gt-sub-head">Worst drawdown by fund</div>
-                  <div className="gt-chart-wrap" style={{ marginTop: 10 }}>
-                    {(() => {
-                      const sortedDd = ddRows
-                        .slice()
-                        .sort((a, b) => Math.abs(b.r?.maxDrawdownPct ?? 0) - Math.abs(a.r?.maxDrawdownPct ?? 0))
-                      const activeDdIdx = hoveredDrawdownId
-                        ? sortedDd.findIndex((x) => x.h.id === hoveredDrawdownId)
-                        : -1
-                      const activeDd = activeDdIdx >= 0 ? sortedDd[activeDdIdx] : null
-                      return (
-                        <>
-                          {sortedDd.map(({ h, r }) => {
-                            const dd = r?.maxDrawdownPct ?? 0
-                            const zeroDd = Math.abs(dd) < 0.05
-                            const w = Math.round((Math.abs(dd) / maxDdAbs) * 100)
-                            const cleanName = h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')
-                            return (
-                              <div
-                                key={h.id}
-                                className="gt-dd-row"
-                                tabIndex={0}
-                                role="button"
-                                onClick={() => setHoveredDrawdownId((cur) => (cur === h.id ? null : h.id))}
-                                onMouseEnter={() => setHoveredDrawdownId(h.id)}
-                                onMouseLeave={() => setHoveredDrawdownId(null)}
-                                aria-label={`${cleanName} worst drawdown ${zeroDd ? '0.0%' : `minus ${Math.abs(dd).toFixed(1)}%`}`}
-                              >
-                                <span className="gt-dd-label">{cleanName.replace(' Fund', '')}</span>
-                                <span className="gt-dd-track"><i style={{ width: `${w}%` }} /></span>
-                                <span className={`gt-dd-val${!zeroDd && dd < 0 ? ' loss' : ''}`}>
-                                  {zeroDd ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
-                                </span>
-                              </div>
-                            )
-                          })}
-                          {activeDd && (
-                            <div
-                              className="gt-chart-tip show"
-                              role="status"
-                              style={{
-                                left: '50%',
-                                top: `${Math.round(((activeDdIdx + 0.5) / sortedDd.length) * 100)}%`,
-                              }}
-                            >
-                              {`${activeDd.h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}\nWorst drawdown: ${Math.abs(activeDd.r?.maxDrawdownPct ?? 0) < 0.05 ? '0.0%' : `−${Math.abs(activeDd.r?.maxDrawdownPct ?? 0).toFixed(1)}%`}${activeDd.r?.volatilityPct != null ? `\nVolatility: ${activeDd.r.volatilityPct.toFixed(1)}%` : ''}`}
-                            </div>
-                          )}
-                        </>
-                      )
-                    })()}
+                  <div className="gt-rows" style={{ marginTop: 8 }}>
+                    {riskRows
+                      .slice()
+                      .sort((a, b) => (b.r?.volatilityPct ?? -1) - (a.r?.volatilityPct ?? -1))
+                      .map(({ h, r }) => {
+                        const dd = r?.maxDrawdownPct
+                        const cleanName = h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')
+                        const w = dd != null ? Math.round((Math.abs(dd) / maxDdAbs) * 100) : 0
+                        return (
+                          <div key={h.id} className="gt-row" style={{ alignItems: 'flex-start' }}>
+                            <span className="main">
+                              <b>{cleanName}</b>
+                              <span>
+                                Volatility {r?.volatilityPct != null ? `${r.volatilityPct.toFixed(1)}%` : '—'} · 1Y return {r?.return1y != null ? `${r.return1y.toFixed(1)}%` : '—'} · 3Y return {r?.return3y != null ? `${r.return3y.toFixed(1)}%` : '—'} (cumulative)
+                              </span>
+                              <span style={{ display: 'block', height: 6, borderRadius: 99, background: 'var(--highlight)', marginTop: 8, overflow: 'hidden' }}>
+                                <i style={{ display: 'block', height: '100%', width: `${w}%`, background: 'var(--red)', borderRadius: 99 }} />
+                              </span>
+                            </span>
+                            <span className="amt">
+                              <span className="gt-amt-label">Worst drawdown</span>
+                              <b style={{ color: dd != null && dd <= -0.05 ? 'var(--red)' : 'var(--text)' }}>
+                                {dd != null ? (Math.abs(dd) < 0.05 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`) : '—'}
+                              </b>
+                            </span>
+                          </div>
+                        )
+                      })}
                   </div>
                 </>
               )}
@@ -1377,203 +1464,76 @@ export default function AnalysisTab({
           )
         })()}
 
-        <div className="gt-sub-head">Investments &amp; withdrawals</div>
-        <div className="gt-seg">
-          {([
-            ['both', 'Both'],
-            ['in', 'Invested'],
-            ['out', 'Withdrawn'],
-          ] as const).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              className={cashflowMode === mode ? 'on' : ''}
-              onClick={() => setCashflowMode(mode)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="gt-chips" style={{ marginTop: 12 }}>
-          {(['3M', '6M', '1Y', '3Y', '5Y', 'All'] as const).map((r) => (
-            <button
-              key={r}
-              type="button"
-              className={cashflowRange === r ? 'on' : ''}
-              style={{ padding: '6px 12px', fontSize: 12 }}
-              onClick={() => {
-                setCashflowRange(r)
-                setHoveredFlowMonth(null)
-              }}
-            >
-              {r}
-            </button>
-          ))}
-        </div>
-        <div className="gt-chart">
-          {(() => {
-            type BarItem = { key: string; label: string; fullLabel: string; invested: number; withdrawn: number }
-            const byMonth = new Map<string, BarItem>()
-            const byYear = new Map<string, BarItem>()
-            for (const h of holdings) {
-              for (const t of h.transactions ?? []) {
-                const ym = t.date.slice(0, 7)
-                if (!/^\d{4}-\d{2}$/.test(ym)) continue
-                const dt = new Date(`${ym}-01T00:00:00`)
-                const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' })
-                const fullLabel = dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-                const prevM = byMonth.get(ym) ?? { key: ym, label: shortMon, fullLabel, invested: 0, withdrawn: 0 }
-                if (t.amount > 0) prevM.invested += t.amount
-                else if (t.amount < 0) prevM.withdrawn += Math.abs(t.amount)
-                byMonth.set(ym, prevM)
-                const yr = ym.slice(0, 4)
-                const prevY = byYear.get(yr) ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 }
-                if (t.amount > 0) prevY.invested += t.amount
-                else if (t.amount < 0) prevY.withdrawn += Math.abs(t.amount)
-                byYear.set(yr, prevY)
-              }
-            }
-            const sortedMonths = [...byMonth.keys()].sort()
-            let barsList: BarItem[] = []
-            if (sortedMonths.length > 0) {
-              const lastYm = sortedMonths[sortedMonths.length - 1]
-              const [endY, endM] = lastYm.split('-').map(Number)
-              let startM = endM - 11
-              let startY = endY
-              if (cashflowRange === '3M') startM = endM - 2
-              else if (cashflowRange === '6M') startM = endM - 5
-              else if (cashflowRange === '1Y') startM = endM - 11
-              while (startM <= 0) {
-                startM += 12
-                startY -= 1
-              }
-              if (cashflowRange === '3Y' || cashflowRange === '5Y') {
-                const nYrs = cashflowRange === '3Y' ? 3 : 5
-                for (let y = endY - nYrs + 1; y <= endY; y++) {
-                  const yr = String(y)
-                  const existing = byYear.get(yr)
-                  barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
-                }
-              } else if (cashflowRange === 'All') {
-                const firstY = Number(sortedMonths[0].slice(0, 4))
-                for (let y = firstY; y <= endY; y++) {
-                  const yr = String(y)
-                  const existing = byYear.get(yr)
-                  barsList.push(existing ?? { key: yr, label: yr, fullLabel: yr, invested: 0, withdrawn: 0 })
-                }
-              } else {
-                const count = cashflowRange === '3M' ? 3 : cashflowRange === '6M' ? 6 : 12
-                for (let k = 0; k < count; k++) {
-                  let mm = startM + k
-                  let yy = startY
-                  while (mm > 12) {
-                    mm -= 12
-                    yy += 1
-                  }
-                  const ym = `${yy}-${String(mm).padStart(2, '0')}`
-                  const existing = byMonth.get(ym)
-                  const dt = new Date(`${ym}-01T00:00:00`)
-                  const shortMon = dt.toLocaleDateString('en-IN', { month: 'short' })
-                  const fullLabel = dt.toLocaleDateString('en-IN', { month: 'short', year: '2-digit' })
-                  barsList.push({
-                    key: ym,
-                    label: count > 6 ? shortMon.slice(0, 1) : shortMon,
-                    fullLabel,
-                    invested: existing?.invested ?? 0,
-                    withdrawn: existing?.withdrawn ?? 0,
-                  })
-                }
-              }
-            }
-            const max = Math.max(1, ...barsList.flatMap((m) => [m.invested, m.withdrawn]))
-            const totalInv = barsList.reduce((s, m) => s + m.invested, 0)
-            const totalOut = barsList.reduce((s, m) => s + m.withdrawn, 0)
-            const net = totalInv - totalOut
-            const activeItem = hoveredFlowMonth ? barsList.find((m) => m.key === hoveredFlowMonth) ?? null : null
-            const dense = barsList.length > 6
-            const barWidth = dense ? (cashflowMode === 'both' ? 7 : 10) : 12
-            return (
-              <>
-                {activeItem && (
-                  <p className="mb-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
-                    {activeItem.fullLabel}:{' '}
-                    <span style={{ color: 'var(--primary)' }}>+{inr(activeItem.invested)}</span>
-                    {activeItem.withdrawn > 0 && (
-                      <>
-                        {' · '}
-                        <span style={{ color: 'var(--red)' }}>−{inr(activeItem.withdrawn)}</span>
-                      </>
-                    )}
-                  </p>
-                )}
-                <div style={{ display: 'flex', alignItems: 'flex-end', gap: dense ? 4 : 10, height: 120 }}>
-                  {barsList.map((m) => (
-                    <button
-                      key={m.key}
-                      type="button"
-                      onClick={() => setHoveredFlowMonth((cur) => (cur === m.key ? null : m.key))}
-                      onMouseEnter={() => setHoveredFlowMonth(m.key)}
-                      style={{
-                        flex: 1,
-                        minWidth: 0,
-                        display: 'flex',
-                        flexDirection: 'column',
-                        alignItems: 'center',
-                        gap: 6,
-                        height: '100%',
-                        justifyContent: 'flex-end',
-                        padding: 0,
-                        minHeight: 0,
-                      }}
-                      aria-label={`${m.fullLabel}: invested ${inr(m.invested)}, withdrawn ${inr(m.withdrawn)}`}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: dense ? 2 : 3, height: 92 }}>
-                        {cashflowMode !== 'out' && (
-                          <i
-                            style={{
-                              display: 'block',
-                              width: barWidth,
-                              borderRadius: 6,
-                              background: 'var(--primary)',
-                              opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
-                              height: Math.max(m.invested > 0 ? 4 : 0, Math.round((m.invested / max) * 92)),
-                            }}
-                          />
-                        )}
-                        {cashflowMode !== 'in' && (
-                          <i
-                            style={{
-                              display: 'block',
-                              width: barWidth,
-                              borderRadius: 6,
-                              background: 'var(--red)',
-                              opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
-                              height: Math.max(m.withdrawn > 0 ? 4 : 0, Math.round((m.withdrawn / max) * 92)),
-                            }}
-                          />
-                        )}
-                      </div>
-                      <span style={{ fontSize: 10.5, color: 'var(--muted)', fontWeight: 600, whiteSpace: 'nowrap' }}>
-                        {m.label}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-                <div className="gt-legend">
-                  <span><i style={{ background: 'var(--primary)' }} />Invested {inrShort(totalInv)}</span>
-                  <span><i style={{ background: 'var(--red)' }} />Withdrawn {inrShort(totalOut)}</span>
-                  <span style={{ marginLeft: 'auto' }}>Net {net >= 0 ? '+' : '−'}{inr(Math.abs(net))}</span>
-                </div>
-                <p className="gt-sub" style={{ marginTop: 6 }}>
-                  {barsList[0]?.fullLabel}–{barsList[barsList.length - 1]?.fullLabel} · includes all recorded holding transactions (mutual funds + other assets).
-                </p>
-              </>
-            )
-          })()}
-        </div>
       </section>
 
-      {/* 4 · Tax lots: lot-level FIFO detail & harvest */}
+      {/* 2 · Rebalance: the actual moves, per goal */}
+      <section className="gt-analysis-section scroll-mt-24" id="rebalanceSection" ref={rebalanceSectionRef} aria-label="Rebalance">
+        {(() => {
+          const suggestionCount = rebalance.filter((r) => r.action === 'equity-to-safe' || r.action === 'safe-to-equity').length
+          return (
+            <>
+              <div className="gt-sec-head">
+                <h3 style={{ fontSize: 19 }}>Rebalance</h3>
+                <span className="gt-pill gold">{suggestionCount} suggestion{suggestionCount === 1 ? '' : 's'}</span>
+              </div>
+              <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+                The actual moves by goal — glide and rebalance advice in one place.
+              </p>
+              <div className="gt-rows">
+                {rebalance.map((r) => {
+                  const a = rebalanceAction(r)
+                  const onTarget = r.action === 'on-track' || r.action === 'due-soon'
+                  const noHoldings = r.action === 'no-holdings'
+                  const toDebt = r.action === 'equity-to-safe'
+                  return (
+                    <div key={r.goal.id} className="gt-row">
+                      <span className={`ic ${onTarget ? 'gt-ic-green' : noHoldings ? 'gt-ic-grey' : toDebt ? 'gt-ic-amber' : 'gt-ic-blue'}`} aria-hidden="true">
+                        {onTarget ? (
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="m4.5 12.5 5 5 10-11" />
+                          </svg>
+                        ) : (
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 4v16m-6 0h12M6 7l-3 6a3.5 3.5 0 0 0 6 0L6 7Zm12 0-3 6a3.5 3.5 0 0 0 6 0l-3-6ZM6 7h12" />
+                          </svg>
+                        )}
+                      </span>
+                      <span className="main">
+                        <b>{r.goal.name}</b>
+                        <span>
+                          {r.action === 'due-soon'
+                            ? 'Due soon — keep in safe'
+                            : onTarget
+                              ? 'On target — allocation within band'
+                              : noHoldings
+                                ? 'No holdings linked'
+                                : a.label}
+                          {!noHoldings && (
+                            <span style={{ display: 'block' }}>
+                              Current equity {Math.round(r.currentEquityPct)}% · Target {r.targetEquityPct}% · {r.monthsLeft} months left
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                      {onTarget ? (
+                        <span className="gt-pill green">Keep</span>
+                      ) : noHoldings ? (
+                        <span className="gt-pill grey">Unfunded</span>
+                      ) : (
+                        <span className="amt">
+                          <b>{inr(r.moveAmount)}</b>
+                          <span>{toDebt ? 'to safe' : 'to equity'}</span>
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )
+        })()}
+      </section>
+{/* 4 · Tax lots: lot-level FIFO detail & harvest */}
       <section className="gt-analysis-section scroll-mt-24" id="taxSection" ref={taxSectionRef} aria-label="Tax lots">
         <div className="gt-sec-head">
           <h3 style={{ fontSize: 19 }}>Tax lots</h3>
@@ -1619,41 +1579,32 @@ export default function AnalysisTab({
         {anyTxns && (
           <>
             <div className="gt-sub-head">FIFO lots by holding</div>
-            <div className="gt-table-scroll" tabIndex={0} aria-label="FIFO lots table, scroll sideways for all columns">
-              <table className="gt-data-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Fund</th>
-                    <th scope="col">Lots</th>
-                    <th scope="col">Units</th>
-                    <th scope="col">LTCG</th>
-                    <th scope="col">STCG</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {gains
-                    .filter((x) => x.g.hasTransactions)
-                    .map(({ holding, g }) => {
-                      const lotsCount = buildLots(holding.transactions ?? []).length
-                      const isDebt = taxTypeOf(holding) === 'debt'
-                      return (
-                        <tr key={holding.id}>
-                          <td>
-                            {holding.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}
-                          </td>
-                          <td>{lotsCount}</td>
-                          <td>{holding.units != null ? holding.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>
-                          <td className={!isDebt && g.ltcg < 0 ? 'loss' : ''}>
-                            {isDebt ? '—' : g.ltcg < 0 ? `−${inr(Math.abs(g.ltcg))}` : inr(g.ltcg)}
-                          </td>
-                          <td className={!isDebt && g.stcg < 0 ? 'loss' : ''}>
-                            {isDebt ? '—' : g.stcg < 0 ? `−${inr(Math.abs(g.stcg))}` : inr(g.stcg)}
-                          </td>
-                        </tr>
-                      )
-                    })}
-                </tbody>
-              </table>
+            <p className="gt-sub" style={{ margin: '2px 0 0' }}>
+              Oldest lots sell first. LTCG = gain on units held over 1 year, STCG = under 1 year.
+            </p>
+            <div className="gt-rows" style={{ marginTop: 8 }}>
+              {gains
+                .filter((x) => x.g.hasTransactions)
+                .map(({ holding, g }) => {
+                  const lotsCount = buildLots(holding.transactions ?? []).length
+                  const isDebt = taxTypeOf(holding) === 'debt'
+                  const fmt = (v: number) => (isDebt ? '—' : v < 0 ? `−${inr(Math.abs(v))}` : inr(v))
+                  return (
+                    <div key={holding.id} className="gt-row" style={{ alignItems: 'flex-start' }}>
+                      <span className="main">
+                        <b>{holding.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
+                        <span>
+                          {lotsCount} lots · {holding.units != null ? holding.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'} units
+                        </span>
+                        <span>LTCG {fmt(g.ltcg)} · STCG {fmt(g.stcg)}</span>
+                      </span>
+                      <span className="amt">
+                        <span className="gt-amt-label">LTCG</span>
+                        <b style={{ color: !isDebt && g.ltcg < 0 ? 'var(--red)' : 'var(--text)' }}>{fmt(g.ltcg)}</b>
+                      </span>
+                    </div>
+                  )
+                })}
             </div>
             <p className="gt-sub" style={{ margin: '8px 0 0' }}>
               Mutual-funds-only: {(() => {
