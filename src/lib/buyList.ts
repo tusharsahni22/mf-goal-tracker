@@ -114,3 +114,86 @@ export function splitWindfall(
     })),
   }
 }
+
+function addDaysIso(iso: string, delta: number): string {
+  const d = new Date(`${iso}T00:00:00`)
+  d.setDate(d.getDate() + delta)
+  return localDateString(d)
+}
+
+function daysBetween(aIso: string, bIso: string): number {
+  const a = new Date(`${aIso}T00:00:00`).getTime()
+  const b = new Date(`${bIso}T00:00:00`).getTime()
+  return Math.round((b - a) / 86_400_000)
+}
+
+/**
+ * Shift a SIP date forward to Monday if it falls on Saturday or Sunday
+ * (Indian mutual fund markets are closed on weekends).
+ */
+export function nextMarketDayIso(iso: string): string {
+  const d = new Date(`${iso}T00:00:00`)
+  const dow = d.getDay()
+  if (dow === 6) return addDaysIso(iso, 2)
+  if (dow === 0) return addDaysIso(iso, 1)
+  return iso
+}
+
+/**
+ * Check the CAS statement (transactions on matching holdings) to see if a
+ * Payday buy-list row was already bought this month or within the last 30 days,
+ * accounting for Saturday/Sunday market holidays on SIP dates.
+ */
+export function isBuyListRowBoughtFromStatement(
+  row: BuyListRow,
+  holdings: Holding[],
+  sips: SipEntry[],
+  asOf = localDateString(),
+): { bought: boolean; matchedDate: string | null; weekendShifted: boolean } {
+  const monthKey = asOf.slice(0, 7)
+  const matchingHoldings = holdings.filter(
+    (h) =>
+      !h.hidden &&
+      ((row.schemeCode != null && h.schemeCode === row.schemeCode) ||
+        h.name.toLowerCase().includes(row.fund.toLowerCase())),
+  )
+  if (matchingHoldings.length === 0) {
+    return { bought: false, matchedDate: null, weekendShifted: false }
+  }
+
+  const matchedSip = sips.find(
+    (s) =>
+      s.id === row.id ||
+      matchingHoldings.some((h) => h.id === s.holdingId) ||
+      s.name.toLowerCase().includes(row.fund.toLowerCase()),
+  )
+  let weekendShifted = false
+  let shiftedExpected: string | null = null
+  if (matchedSip && matchedSip.dayOfMonth > 0) {
+    const [y, m] = monthKey.split('-').map(Number)
+    const lastDay = new Date(y, m, 0).getDate()
+    const rawIso = `${monthKey}-${String(Math.min(matchedSip.dayOfMonth, lastDay)).padStart(2, '0')}`
+    shiftedExpected = nextMarketDayIso(rawIso)
+    weekendShifted = shiftedExpected !== rawIso
+  }
+
+  let bestDate: string | null = null
+  for (const h of matchingHoldings) {
+    for (const t of h.transactions ?? []) {
+      if (t.amount <= 0) continue
+      const ageDays = daysBetween(t.date, asOf)
+      const inCurrentMonth = t.date.slice(0, 7) === monthKey
+      const inLast30Days = ageDays >= 0 && ageDays <= 30
+      const nearShiftedSip = shiftedExpected != null && Math.abs(daysBetween(shiftedExpected, t.date)) <= 5
+      if (inCurrentMonth || inLast30Days || nearShiftedSip) {
+        if (!bestDate || t.date > bestDate) bestDate = t.date
+      }
+    }
+  }
+
+  return {
+    bought: bestDate !== null,
+    matchedDate: bestDate,
+    weekendShifted,
+  }
+}

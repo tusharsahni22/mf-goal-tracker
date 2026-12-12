@@ -1480,6 +1480,7 @@ export default function App() {
         {tab === 'holdings' && (
           <HoldingsTab
             holdings={state.holdings}
+            nominees={state.nominees}
             showZeroValue={showZeroValue}
             onToggleZeroValue={() => setShowZeroValue((v) => !v)}
             goals={state.goals}

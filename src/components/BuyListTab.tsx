@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import {
   DEFAULT_WINDFALL_SPLITS,
+  isBuyListRowBoughtFromStatement,
   monthlyBuyList,
   splitWindfall,
   type BuyListRow,
@@ -64,8 +65,13 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
     }
   }
 
-  const doneCount = plan.rows.filter((r) => doneMap[r.id]).length
-  const doneAmt = plan.rows.reduce((s, r) => s + (doneMap[r.id] ? r.amount : 0), 0)
+  const doneCount = plan.rows.filter(
+    (r) => doneMap[r.id] || isBuyListRowBoughtFromStatement(r, holdings, sips).bought,
+  ).length
+  const doneAmt = plan.rows.reduce(
+    (s, r) => s + (doneMap[r.id] || isBuyListRowBoughtFromStatement(r, holdings, sips).bought ? r.amount : 0),
+    0,
+  )
   const wf = useMemo(() => splitWindfall(windfall, splits), [windfall, splits])
 
   const saveSplits = (next: WindfallSplitItem[]) => {
@@ -100,7 +106,8 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
       ) : (
         <div className="gt-rows">
           {plan.rows.map((r) => {
-            const isDone = Boolean(doneMap[r.id])
+            const stmt = isBuyListRowBoughtFromStatement(r, holdings, sips)
+            const isDone = Boolean(doneMap[r.id]) || stmt.bought
             const resolved = !r.isManualRd
               ? getInvestLink(r.schemeCode, r.fund, preferredBroker)
               : null

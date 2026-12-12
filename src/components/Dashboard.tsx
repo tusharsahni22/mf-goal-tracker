@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
 import type { Allocations, Goal, GoalEvent, Holding } from '../lib/types'
@@ -7,7 +8,7 @@ import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
 import { completeCashflowsForXirr } from '../lib/xirr'
 import { analyzeRefreshReminder, extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
-import { monthlyBuyList } from '../lib/buyList'
+import { isBuyListRowBoughtFromStatement, monthlyBuyList } from '../lib/buyList'
 import { harvestOpportunity } from '../lib/harvest'
 import { computeSafeToSpend } from '../lib/safeToSpend'
 import { detectMissedSips, getExcludedSipIds } from '../lib/sipMissed'
@@ -381,6 +382,14 @@ export default function Dashboard({
   const gain = current - knownInvested
   const gainPct = knownInvested > 0 ? (gain / knownInvested) * 100 : 0
   const isEmpty = holdings.length === 0
+  const [buyDoneRev, setBuyDoneRev] = useState(0)
+  const [investHandoff, setInvestHandoff] = useState<{
+    fund: string
+    broker: string
+    via?: 'bank'
+    rowId?: string
+    doneKey?: string
+  } | null>(null)
   const folioCount = useMemo(() => {
     const set = new Set<string>()
     for (const h of holdings) {
@@ -2056,6 +2065,20 @@ export default function Dashboard({
             const excluded = getExcludedSipIds()
             const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
             const plan = monthlyBuyList(holdings, sips)
+            const doneKey = `mf-goal-tracker-buylist-${plan.monthKey}`
+            let doneMap: Record<string, boolean> = {}
+            void buyDoneRev
+            try {
+              const raw = localStorage.getItem(doneKey)
+              if (raw) doneMap = JSON.parse(raw) as Record<string, boolean>
+            } catch {
+              doneMap = {}
+            }
+            const doneAmt = plan.rows.reduce((s, r) => {
+              const stmt = isBuyListRowBoughtFromStatement(r, holdings, sips)
+              return s + (doneMap[r.id] || stmt.bought ? r.amount : 0)
+            }, 0)
+            const pctDone = plan.total > 0 ? Math.min(100, (doneAmt / plan.total) * 100) : 0
             return (
               <div>
                 <div className="gt-sec-head">
@@ -2064,94 +2087,70 @@ export default function Dashboard({
                     Open list
                   </button>
                 </div>
-                <div className="gt-rows">
-                  <button type="button" onClick={onOpenBuyList} className="gt-row">
-                    <span className="ic gt-ic-gold" aria-hidden>
-                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
-                      </svg>
-                    </span>
-                    <span className="main">
-                      <b>{plan.monthLabel} plan</b>
-                      <span>{plan.rows.length} items · {plan.isPrePlan ? 'Active SIPs' : 'March 2027 plan'}</span>
-                    </span>
-                    <span className="amt">
-                      <b>{inr(plan.total)}</b>
-                      <span>Open list</span>
-                    </span>
-                    <span className="chev" aria-hidden>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m9 5 7 7-7 7" />
-                      </svg>
-                    </span>
-                  </button>
+                <p className="gt-sub" style={{ margin: 0 }}>
+                  {plan.monthLabel} plan · Left to invest {inr(Math.max(0, plan.total - doneAmt))} of {inr(plan.total)} this month
+                </p>
+                <div className="gt-rows gt-payday-rows">
+                  {plan.rows.map((row) => {
+                    const stmt = isBuyListRowBoughtFromStatement(row, holdings, sips)
+                    const done = !!doneMap[row.id] || stmt.bought
+                    const matched = holdings.find(
+                      (h) =>
+                        (row.schemeCode != null && h.schemeCode === row.schemeCode) ||
+                        h.name.toLowerCase().includes(row.fund.toLowerCase()),
+                    )
+                    const rowBroker = brokerDisplayName(matched?.broker) ?? ''
+                    const cleanGoalTag = row.goalTag.replace(/\s*·\s*Folio\s*…[^\s·]+/i, '')
+                    return (
+                      <div key={row.id} className="gt-row">
+                        <span className={`ic ${done ? 'gt-ic-green' : 'gt-ic-gold'}`} aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d={done ? 'm4.5 12.5 5 5 10-11' : 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5'} />
+                          </svg>
+                        </span>
+                        <span className="main">
+                          <b>{row.fund}</b>
+                          <span>
+                            {rowBroker && <><span className="gt-broker-pill">{rowBroker}</span>{' '}</>}
+                            {cleanGoalTag}
+                            {stmt.bought && stmt.matchedDate ? ` · CAS ${fmtDate(stmt.matchedDate)}` : ''}
+                            {!stmt.bought && stmt.weekendShifted ? ' · next working day (weekend off)' : ''}
+                          </span>
+                        </span>
+                        <span className="amt">
+                          <span className="gt-amt-label">This month</span>
+                          <b>{inr(row.amount)}</b>
+                        </span>
+                        <button
+                          type="button"
+                          className={`gt-btn small ${done ? 'done' : ''}`}
+                          aria-label={`Invest in ${row.fund}`}
+                          onClick={() => {
+                            haptics.tap()
+                            setInvestHandoff({
+                              fund: row.fund,
+                              broker: rowBroker,
+                              via: row.isManualRd ? 'bank' : undefined,
+                              rowId: row.id,
+                              doneKey,
+                            })
+                          }}
+                        >
+                          {done ? 'Bought' : 'Invest'}
+                        </button>
+                      </div>
+                    )
+                  })}
                 </div>
                 <div className="gt-progress">
-                  <i className="green" style={{ width: '0%' }} />
+                  <i className="green" style={{ width: `${pctDone}%` }} />
                 </div>
                 <p className="gt-sub" style={{ marginTop: 8 }}>
-                  Tap Open list to mark each buy as invested this month.
+                  {inr(doneAmt)} invested from this list so far.
                 </p>
               </div>
             )
           })()}
-
-          {/* Your goals */}
-          {goals.length > 0 && (
-            <div>
-              <div className="gt-sec-head">
-                <h3>Your goals</h3>
-                <button type="button" className="link" onClick={onGoGoals}>
-                  All goals
-                </button>
-              </div>
-              <div className="gt-rows">
-                {stats.slice(0, 4).map((s) => {
-                  const name = s.goal.name
-                  const gIcon = /emerg/i.test(name)
-                    ? { tone: 'green', path: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' }
-                    : /retire|pension/i.test(name)
-                      ? { tone: 'blue', path: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2' }
-                      : /marriage|wedding|sister/i.test(name)
-                        ? { tone: 'gold', path: 'M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 8 3.8c0 5.7-8 10.7-8 10.7Z' }
-                        : { tone: goalOnTrack(s) ? 'green' : 'gold', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z' }
-                  return (
-                  <button
-                    key={s.goal.id}
-                    type="button"
-                    className="gt-row"
-                    onClick={() => {
-                      onSelectGoal(s.goal.id)
-                      onGoGoals?.()
-                    }}
-                  >
-                    <span className={`ic gt-ic-${gIcon.tone}`} aria-hidden>
-                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d={gIcon.path} />
-                      </svg>
-                    </span>
-                    <span className="main">
-                      <b>{s.goal.name}</b>
-                      <span>{fmtDate(s.goal.targetDate)} · target {inrShort(s.goal.targetAmount)}</span>
-                      <span className="gt-progress" style={{ display: 'block' }}>
-                        <i style={{ width: `${Math.min(100, s.progressPct)}%` }} />
-                      </span>
-                    </span>
-                    <span className="amt">
-                      <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(s.current)}</b>
-                      <span>Current value · {pct(s.progressPct, 0)} funded</span>
-                    </span>
-                    <span className="chev" aria-hidden>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m9 5 7 7-7 7" />
-                      </svg>
-                    </span>
-                  </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
 
           {/* Top holdings */}
           {holdings.length > 0 && (
@@ -2207,6 +2206,77 @@ export default function Dashboard({
           </button>
         </>
       )}
+
+      {investHandoff &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Opening ${investHandoff.broker || (investHandoff.via === 'bank' ? 'your bank' : 'your broker')}`}
+          >
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setInvestHandoff(null)
+              }}
+            />
+            <div
+              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              style={{
+                background: 'var(--surface)',
+                borderTop: '1px solid var(--border)',
+                borderRadius: '32px 32px 0 0',
+                maxHeight: '65vh',
+                paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                color: 'var(--text)',
+              }}
+            >
+              <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
+              <h3 style={{ margin: '0 0 6px', fontSize: 19, fontWeight: 800 }}>
+                Opening {investHandoff.broker || (investHandoff.via === 'bank' ? 'your bank' : 'your broker')} — {investHandoff.fund}
+              </h3>
+              <p className="gt-sub" style={{ margin: 0 }}>
+                Type the amount in {investHandoff.broker ? `the ${investHandoff.broker} app` : investHandoff.via === 'bank' ? 'your bank app' : 'your broker app'} and pay there — this app never touches your money or login.
+              </p>
+              <button
+                type="button"
+                className="gt-btn"
+                onClick={() => {
+                  haptics.tap()
+                  setInvestHandoff(null)
+                }}
+              >
+                Done
+              </button>
+              {investHandoff.rowId && investHandoff.doneKey && (
+                <button
+                  type="button"
+                  className="gt-btn ghost"
+                  style={{ marginTop: 10 }}
+                  onClick={() => {
+                    haptics.success()
+                    try {
+                      const raw = localStorage.getItem(investHandoff.doneKey!)
+                      const prev = raw ? (JSON.parse(raw) as Record<string, boolean>) : {}
+                      prev[investHandoff.rowId!] = true
+                      localStorage.setItem(investHandoff.doneKey!, JSON.stringify(prev))
+                    } catch {
+                      // ignore
+                    }
+                    setBuyDoneRev((v) => v + 1)
+                    setInvestHandoff(null)
+                  }}
+                >
+                  I bought it
+                </button>
+              )}
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   )
 }

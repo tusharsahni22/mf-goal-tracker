@@ -8,6 +8,7 @@ import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
+import { getNominees, normalizeFolioKey } from '../lib/nominees'
 import { combineSameHoldings, countDuplicateGroups, normalizeFundKey } from '../lib/holdingsMerge'
 import { rateStale, resolveInterestRates, updateRateEntry } from '../lib/rates'
 import { ppfMaturityFromOpened, projectEpfValue, projectPpfValue } from './InterestRatesTab'
@@ -184,8 +185,10 @@ export default function HoldingsTab({
   onOpenRates,
   fdTdsPref,
   onUpdateFdTdsPref,
+  nominees: nomineesProp,
 }: {
   holdings: Holding[]
+  nominees?: Record<string, string>
   goals: Goal[]
   allocations: Allocations
   /** Current buckets — snapshotted with the combine so undo restores the slices. */
@@ -237,6 +240,7 @@ export default function HoldingsTab({
   const [mfNav, setMfNav] = useState('')
   const [mfBroker, setMfBroker] = useState('')
   const [folioPickerTarget, setFolioPickerTarget] = useState<{ name: string; rows: Holding[] } | null>(null)
+  const [investHandoff, setInvestHandoff] = useState<{ fund: string; broker: string } | null>(null)
   const addBoxRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
     if (showAdd) {
@@ -826,10 +830,31 @@ export default function HoldingsTab({
                   <span style={{ color: gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
                     Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))} ({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})
                   </span>
+                  {dc && (
+                    <>
+                      {' · '}
+                      <span style={{ color: dc.amount >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
+                        Today {dc.amount >= 0 ? '+' : '−'}{inr(Math.abs(dc.amount))}
+                      </span>
+                    </>
+                  )}
                   {formatHoldingXirr(xirr, h)}
                 </>
               )}
             </p>
+            {!pending && h.currentValue > 0 && (
+              <button
+                type="button"
+                className="gt-btn"
+                onClick={() => {
+                  haptics.primary()
+                  setInvestHandoff({ fund: shortName(h.name), broker: via ?? '' })
+                }}
+                aria-label={`Invest in ${shortName(h.name)}${via ? ` on ${via}` : ''}`}
+              >
+                Invest{via ? ` on ${via}` : ''}
+              </button>
+            )}
             <div className="gt-kpi-pair">
               <div className="gt-kpi">
                 <span>NAV</span>
@@ -846,13 +871,20 @@ export default function HoldingsTab({
                 <b style={{ fontSize: 16 }}>{primaryGoal}</b>
                 <small>{assignedPct > 0 ? `${Math.round(assignedPct)}% of this holding` : 'In Unassigned'}</small>
               </div>
-              <div className="gt-kpi">
-                <span>Today</span>
-                <b style={{ fontSize: 16, color: dc ? (dc.amount >= 0 ? 'var(--green)' : 'var(--red)') : undefined }}>
-                  {dc ? `${dc.amount >= 0 ? '+' : '−'}${inr(Math.abs(dc.amount))}` : '—'}
-                </b>
-                <small>{dc ? `${dc.pct >= 0 ? '+' : ''}${pct(dc.pct, 2)}` : '1-day change'}</small>
-              </div>
+              {(() => {
+                const nomMap = nomineesProp ?? getNominees()
+                const folioKey = normalizeFolioKey(h.folio ?? undefined)
+                const nomName = folioKey
+                  ? (nomMap[folioKey] ?? nomMap[folioKey.replace(/\/0+$/, '')])?.trim() || null
+                  : null
+                return (
+                  <div className="gt-kpi">
+                    <span>Nominee</span>
+                    <b style={{ fontSize: 16 }}>{nomName ?? 'Missing'}</b>
+                    <small>{nomName ? 'On record' : 'Add one on the AMC site'}</small>
+                  </div>
+                )
+              })()}
             </div>
 
             {(h.transactions ?? []).length > 0 && <HoldingChart holding={h} />}
@@ -3899,6 +3931,55 @@ export default function HoldingsTab({
           document.body,
         )
       })()}
+
+      {investHandoff &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Opening ${investHandoff.broker || 'your broker'}`}
+          >
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setInvestHandoff(null)
+              }}
+            />
+            <div
+              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              style={{
+                background: 'var(--surface)',
+                borderTop: '1px solid var(--border)',
+                borderRadius: '32px 32px 0 0',
+                maxHeight: '65vh',
+                paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                color: 'var(--text)',
+              }}
+            >
+              <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
+              <h3 style={{ margin: '0 0 6px', fontSize: 19, fontWeight: 800 }}>
+                Opening {investHandoff.broker || 'your broker'} — {investHandoff.fund}
+              </h3>
+              <p className="gt-sub" style={{ margin: 0 }}>
+                Type the amount in {investHandoff.broker ? `the ${investHandoff.broker} app` : 'your broker app'} and pay there — this app never touches your money or login.
+              </p>
+              <button
+                type="button"
+                className="gt-btn"
+                onClick={() => {
+                  haptics.tap()
+                  setInvestHandoff(null)
+                }}
+              >
+                Done
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {folioPickerTarget &&
         createPortal(
