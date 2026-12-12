@@ -3092,10 +3092,17 @@ nav.bottom-nav,
 .gt-analysis-nav {
   display: flex;
   gap: 8px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
   margin-top: 4px;
 }
+.gt-analysis-nav::-webkit-scrollbar {
+  display: none;
+}
 .gt-analysis-nav button {
+  flex: 0 0 auto;
+  white-space: nowrap;
   border: 1px solid var(--border);
   background: var(--row);
   color: var(--text2);
