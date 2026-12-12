@@ -1926,6 +1926,10 @@ export default function HoldingsTab({
                         </svg>
                         Broker tag
                       </button>
+<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuHoldingId(null); const src = holdings.find((x) => x.id === h.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? '') }); setEditingHoldingId(src.id) } }}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
+                        Edit
+                      </button>
                       <button
                         type="button"
                         role="menuitem"
@@ -2174,6 +2178,10 @@ export default function HoldingsTab({
                   </button>
                   {openMenuEntryId === e.id && (
                     <div className="gt-goal-menu" role="menu" aria-label={`${e.name} actions`}>
+<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuEntryId(null); const src = holdings.find((x) => x.id === e.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? '') }); setEditingHoldingId(src.id) } }}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
+                        Edit
+                      </button>
                       <button
                         type="button"
                         role="menuitem"
@@ -2868,6 +2876,25 @@ export default function HoldingsTab({
         )
       })()}
 
+      {editingHoldingId && (
+        <div className="sheet-backdrop" onClick={() => setEditingHoldingId(null)}>
+          <div className="sheet" role="dialog" aria-label="Edit holding" onClick={(ev) => ev.stopPropagation()}>
+            <div className="sheet-head"><h3>Edit holding</h3></div>
+            <div className="sheet-body">
+              <label>Name<input value={editDraft.name} onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })} /></label>
+              <label>Invested / principal (₹)<input inputMode="decimal" value={editDraft.invested} onChange={(e) => setEditDraft({ ...editDraft, invested: e.target.value })} /></label>
+              <label>Current value (₹)<input inputMode="decimal" value={editDraft.currentValue} onChange={(e) => setEditDraft({ ...editDraft, currentValue: e.target.value })} /></label>
+              <label>Units / shares (optional)<input inputMode="decimal" value={editDraft.units} onChange={(e) => setEditDraft({ ...editDraft, units: e.target.value })} /></label>
+              <button type="button" className="gt-primary-btn" onClick={() => {
+                const inv = Number(editDraft.invested); const cur = Number(editDraft.currentValue); const un = Number(editDraft.units)
+                onUpdateHoldings(holdings.map((x) => x.id === editingHoldingId ? { ...x, name: editDraft.name.trim() || x.name, invested: Number.isFinite(inv) && inv > 0 ? inv : x.invested, currentValue: Number.isFinite(cur) && cur > 0 ? cur : x.currentValue, units: Number.isFinite(un) && un > 0 ? un : x.units } : x))
+                setEditingHoldingId(null)
+              }}>Save changes</button>
+              <button type="button" className="gt-ghost-btn" onClick={() => setEditingHoldingId(null)}>Cancel</button>
+            </div>
+          </div>
+        </div>
+      )}
       {confirmRemoveId && (
         <ConfirmSheet
           open
