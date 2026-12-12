@@ -933,29 +933,10 @@ export default function GoalsTab({
             className="gt-row gt-goal-row"
             style={{ borderTop: 0 }}
           >
-            <span className={`gt-goal-ring ${iconMeta.tone}`}>
-              <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
-                <circle cx="24" cy="24" r={ringRadius} fill="none" stroke="var(--highlight)" strokeWidth="5" />
-                {p > 0 && (
-                  <circle
-                    cx="24"
-                    cy="24"
-                    r={ringRadius}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="5"
-                    strokeLinecap="round"
-                    strokeDasharray={ringCirc.toFixed(1)}
-                    strokeDashoffset={ringOffset.toFixed(1)}
-                  />
-                )}
+            <span className={`gt-goal-tile ${iconMeta.tone}`} aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d={iconMeta.path} />
               </svg>
-              <span className="gr-c">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d={iconMeta.path} />
-                </svg>
-                <b>{p}%</b>
-              </span>
             </span>
             <span className="main">
               <b>{g.name}</b>

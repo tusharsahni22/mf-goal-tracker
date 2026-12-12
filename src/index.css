@@ -3730,3 +3730,10 @@ nav.bottom-nav,
 .gt-goal-row .g-meta{white-space:normal !important;overflow:visible !important;text-overflow:clip !important;line-height:1.45}
 .gt-goal-item .gt-kebab-wrap{position:absolute;top:10px;right:10px}
 .gt-goal-row .main{padding-right:44px}
+
+/* Goal card pixel-match prototype: big icon tile, one progress line */
+.gt-goal-tile{width:46px;height:46px;border-radius:16px;background:rgba(212,175,55,.14);display:grid;place-items:center;flex:0 0 auto;color:var(--primary)}
+.gt-goal-tile svg{width:24px;height:24px}
+.gt-goal-tile.green{color:var(--green);background:rgba(52,199,123,.14)}
+.gt-goal-tile.red{color:var(--red);background:rgba(255,107,107,.14)}
+.gt-goal-tile.blue{color:#7db4ff;background:rgba(125,180,255,.14)}
