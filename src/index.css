@@ -3718,3 +3718,9 @@ nav.bottom-nav,
 .gt-goal-row .g-card-body .gt-progress { margin-top: 10px; }
 .gt-goal-row .g-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 8px; color: var(--muted); font-size: 11.5px; font-weight: 600; }
 .gt-pill.green { color: var(--green); } .gt-pill.red { color: var(--red); }
+
+/* Conflict fixes 13 Dec: opaque sticky chrome, chip scroll hint */
+.gt-app-head{background:var(--surface) !important}
+.bottom-nav{background:var(--surface) !important}
+.gt-chip-row,.gt-filters{mask-image:linear-gradient(to right,#000 92%,transparent);-webkit-mask-image:linear-gradient(to right,#000 92%,transparent)}
+.gt-goal-card .gt-goal-meta{white-space:normal;overflow:visible;text-overflow:clip}

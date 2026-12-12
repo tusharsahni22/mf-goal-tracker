@@ -1944,9 +1944,9 @@ export default function Dashboard({
                     </span>
                     <span className="amt">
                       <b style={{ color: safe.isOverCommitted ? 'var(--red)' : 'var(--text)' }}>
-                        {safe.isConfigured ? inr(safe.safe) : 'Set up'}
+                        {safe.isConfigured ? inr(safe.safe) : '—'}
                       </b>
-                      {takeHome != null && <span>of {inr(takeHome)}</span>}
+                      {safe.isConfigured && takeHome != null && <span>of {inr(takeHome)}</span>}
                     </span>
                     <span className="chev" aria-hidden>
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -1986,7 +1986,7 @@ export default function Dashboard({
                   </button>
                 )}
                 <div className="gt-rows">
-                  {summary.items.slice(0, 3).map((item) => {
+                  {[...summary.items].sort((a,b)=> (a.expectedDate < localDateString() ? 1:0) - (b.expectedDate < localDateString() ? 1:0) || a.expectedDate.localeCompare(b.expectedDate)).slice(0, 3).map((item) => {
                     const isMissed = item.status === 'missed'
                     const isDone = item.status === 'done'
                     return (

@@ -1492,7 +1492,7 @@ export default function AnalysisTab({
                                 : a.label}
                           {!noHoldings && (
                             <span style={{ display: 'block' }}>
-                              Current equity {Math.round(r.currentEquityPct)}% · Target {r.targetEquityPct}% · {r.monthsLeft} months left
+                              Current equity {Math.round(r.currentEquityPct)}% · {r.action === 'due-soon' ? 'No move — due soon' : `Target ${r.targetEquityPct}%`} · {r.monthsLeft} months left
                             </span>
                           )}
                         </span>
