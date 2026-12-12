@@ -1685,7 +1685,9 @@ nav.bottom-nav,
 }
 .gt-row .amt {
   text-align: right;
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: 48%;
+  min-width: 0;
 }
 .gt-row .amt b {
   font-size: 14.5px;

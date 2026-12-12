@@ -910,7 +910,7 @@ export default function AnalysisTab({
                 <>
                   <div className="gt-sub-head">Unassigned</div>
                   <div className="gt-rows">
-                    <button type="button" className="gt-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setShowUnassignedDetail((v) => !v)} aria-expanded={showUnassignedDetail}>
+                    <button type="button" className="gt-row" style={{ width: '100%', textAlign: 'left' }} onClick={() => setShowUnassignedDetail(true)}>
                       <span className="ic gt-ic-grey" aria-hidden="true">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                           <path d="M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01" />
@@ -939,23 +939,6 @@ export default function AnalysisTab({
                         <span>{unassignedCount} {unassignedCount === 1 ? 'holding' : 'holdings'} · tap to see which</span>
                       </span>
                     </button>
-                    {showUnassignedDetail && holdings
-                      .filter((h) => (bucketTotals[h.id] ?? 0) < 100)
-                      .map((h) => ({ h, un: Math.round(h.currentValue * (100 - (bucketTotals[h.id] ?? 0)) / 100) }))
-                      .filter((x) => x.un > 0)
-                      .sort((a, b) => b.un - a.un)
-                      .map(({ h, un }) => (
-                        <div key={h.id} className="gt-row">
-                          <span className="main">
-                            <b>{h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
-                            <span>{(!h.assetType || h.assetType === 'mf') ? 'Mutual fund' : 'Other asset'} · of {inr(h.currentValue)} current value</span>
-                          </span>
-                          <span className="amt">
-                            <span className="gt-amt-label">Unassigned</span>
-                            <b>{inr(un)}</b>
-                          </span>
-                        </div>
-                      ))}
                   </div>
                 </>
               )}
@@ -1618,6 +1601,39 @@ export default function AnalysisTab({
           </>
         )}
       </section>
+
+      {showUnassignedDetail && createPortal(
+        <div className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Unassigned holdings">
+          <div className="fixed inset-0" style={{ background: 'rgba(4, 8, 18, 0.55)' }} onClick={() => setShowUnassignedDetail(false)} aria-hidden />
+          <div className="gt-sheet-panel relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border" style={{ background: 'var(--surface)', borderColor: 'var(--border)', maxHeight: '85dvh', overflowY: 'auto' }}>
+            <h3 style={{ fontSize: 19, margin: '8px 0 0' }}>Unassigned</h3>
+            <p className="gt-sub" style={{ margin: '4px 0 0' }}>
+              The part of each fund or asset not sliced into a bucket/goal. Assign it from Analysis → Buckets.
+            </p>
+            <div className="gt-rows" style={{ marginTop: 10 }}>
+              {holdings
+                .filter((h) => (bucketTotals[h.id] ?? 0) < 100)
+                .map((h) => ({ h, un: Math.round(h.currentValue * (100 - (bucketTotals[h.id] ?? 0)) / 100) }))
+                .filter((x) => x.un > 0)
+                .sort((a, b) => b.un - a.un)
+                .map(({ h, un }) => (
+                  <div key={h.id} className="gt-row">
+                    <span className="main">
+                      <b>{h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
+                      <span>{(!h.assetType || h.assetType === 'mf') ? 'Mutual fund' : 'Other asset'} · of {inr(h.currentValue)} current value</span>
+                    </span>
+                    <span className="amt">
+                      <span className="gt-amt-label">Unassigned</span>
+                      <b>{inr(un)}</b>
+                    </span>
+                  </div>
+                ))}
+            </div>
+            <button type="button" className="gt-btn" style={{ marginTop: 14 }} onClick={() => setShowUnassignedDetail(false)}>Close</button>
+          </div>
+        </div>,
+        document.body,
+      )}
 
       {/* Prototype: Bucket Detail bottom sheet */}
       {detailBucketId && (() => {
