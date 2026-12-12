@@ -1,23 +1,24 @@
 import { useMemo, useState } from 'react'
-import { harvestOpportunity, simulateHarvest } from '../lib/harvest'
-import { inr, pct } from '../lib/format'
+import { harvestOpportunity } from '../lib/harvest'
+import { EQUITY_LTCG_RATE } from '../lib/tax'
+import { inr } from '../lib/format'
 import type { Holding } from '../lib/types'
 
 interface TaxHarvestSectionProps {
   holdings: Holding[]
 }
 
+/**
+ * Tax-harvest plan, redesigned 13 Dec 2026 (prototype approved by Tushar):
+ * exemption first with used/planned bar, every equity fund with long-term
+ * gain listed and toggleable, remaining exemption after the plan as a
+ * headline number. No slider — a fund is either in (all its long-term
+ * units, gain from CAS lot history FIFO) or out.
+ */
 export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) {
   const summary = useMemo(() => harvestOpportunity(holdings), [holdings])
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const activeCandidate =
-    summary.candidates.find((c) => c.holdingId === selectedId) ?? summary.bestCandidate
-  // Default to the full suggested amount: all long-term units when their gain
-  // fits inside the remaining exemption. (Was an arbitrary ₹40,000 cap, which
-  // made the slider land at a different, unexplained position per fund.)
-  const [redeemAmount, setRedeemAmount] = useState<number>(
-    () => activeCandidate?.suggestedAmount ?? 0,
-  )
+  // null = every candidate included (the default plan).
+  const [excluded, setExcluded] = useState<Set<string> | null>(null)
   const [reminded, setReminded] = useState<boolean>(() => {
     try {
       return localStorage.getItem('mf-goal-tracker-harvest-reminder') === '2027-03-01'
@@ -26,19 +27,23 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
     }
   })
 
-  const maxSlider = Math.max(
-    5000,
-    Math.min(
-      summary.exemptionRemaining,
-      Math.ceil((activeCandidate?.currentValue ?? 50000) / 5000) * 5000,
-    ),
-  )
-  const clampedAmount = Math.min(Math.max(0, redeemAmount), Math.round(activeCandidate?.currentValue ?? maxSlider))
-  const sim = activeCandidate
-    ? simulateHarvest(activeCandidate, clampedAmount, summary.exemptionRemaining)
-    : null
+  const selected = summary.candidates.filter((c) => !excluded?.has(c.holdingId))
+  const gainBooked = selected.reduce((s, c) => s + c.unrealisedLtcg, 0)
+  const exemptGain = Math.min(gainBooked, summary.exemptionRemaining)
+  const taxDue = Math.max(0, gainBooked - exemptGain) * EQUITY_LTCG_RATE
+  const futureTaxSaved = exemptGain * EQUITY_LTCG_RATE
+  const remainAfter = Math.max(0, summary.exemptionRemaining - exemptGain)
+  const usedPct = summary.exemptionLimit > 0 ? (summary.exemptionUsed / summary.exemptionLimit) * 100 : 0
+  const planPct = summary.exemptionLimit > 0 ? (exemptGain / summary.exemptionLimit) * 100 : 0
 
-  const usedPct = summary.exemptionLimit > 0 ? Math.min(100, (summary.exemptionUsed / summary.exemptionLimit) * 100) : 0
+  const toggle = (id: string) => {
+    setExcluded((prev) => {
+      const next = new Set(prev ?? [])
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
 
   const toggleReminder = () => {
     const next = !reminded
@@ -61,12 +66,22 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
         <div className="mt-1 text-3xl font-extrabold tracking-tight" style={{ color: 'var(--text)' }}>
           {inr(summary.exemptionRemaining)}
         </div>
-        <div className="gt-progress">
-          <i style={{ width: `${usedPct}%` }} />
-        </div>
-        <p className="gt-sub mt-2">
-          {inr(summary.exemptionUsed)} of {inr(summary.exemptionLimit)} used so far. Whatever is left on 31 March lapses.
+        <p className="gt-sub mt-1">
+          {summary.exemptionUsed > 0
+            ? `${inr(summary.exemptionUsed)} already booked this year. `
+            : 'Nothing booked yet this year. '}
+          After this plan: <b style={{ color: 'var(--text)' }}>{inr(remainAfter)} left</b>. Whatever is left on
+          31 March lapses.
         </p>
+        <div className="gt-progress" style={{ display: 'flex', overflow: 'hidden' }}>
+          <i style={{ width: `${usedPct}%`, background: 'var(--gold, #f5c542)' }} />
+          <i style={{ width: `${planPct}%`, background: '#2fbf71' }} />
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+          <span>Already used {inr(summary.exemptionUsed)}</span>
+          <span>This plan {inr(exemptGain)}</span>
+          <span>Limit {inr(summary.exemptionLimit)}</span>
+        </div>
       </div>
 
       {summary.exemptionRemaining <= 0 ? (
@@ -74,7 +89,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
           <b>Exemption fully used this FY</b>
           <p>You have already used the full ₹1,25,000 LTCG exemption for this financial year.</p>
         </div>
-      ) : !summary.hasWorthwhileHarvest || !activeCandidate || !sim ? (
+      ) : !summary.hasWorthwhileHarvest ? (
         <div className="gt-banner gold">
           <b>No harvest worth doing right now</b>
           <p>
@@ -85,79 +100,81 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
         </div>
       ) : (
         <>
-          <div className="gt-rows">
-            <div className="gt-row">
-              <span className="ic gt-ic-gold" aria-hidden>%</span>
-              <span className="main">
-                <b>
-                  Best candidate: {activeCandidate.name}
-                </b>
-                <span>
-                  Long-term lots only · unrealised LTCG {inr(activeCandidate.unrealisedLtcg)} ({pct(activeCandidate.gainPct, 1)} of value)
-                </span>
-              </span>
-            </div>
-          </div>
-
-          {summary.candidates.length > 1 && (
-            <div className="gt-chips" style={{ marginTop: 8 }}>
-              {summary.candidates.slice(0, 4).map((c) => (
-                <button
-                  key={c.holdingId}
-                  type="button"
-                  className={c.holdingId === activeCandidate.holdingId ? 'on' : ''}
-                  onClick={() => {
-                    setSelectedId(c.holdingId)
-                    setRedeemAmount(c.suggestedAmount)
-                  }}
-                >
-                  {c.name.split(' - ')[0].split(' Fund')[0]} · {inr(c.unrealisedLtcg)}
-                </button>
-              ))}
-            </div>
-          )}
-
           <div>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="gt-hero-label" style={{ marginBottom: 0 }}>Long-term units to redeem &amp; rebuy</span>
-              <strong className="text-xl font-extrabold" style={{ color: 'var(--text)' }}>{inr(clampedAmount)}</strong>
-            </div>
-            <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-              ≈ {activeCandidate.price > 0 ? (clampedAmount / activeCandidate.price).toFixed(3) : '0'} of{' '}
-              {activeCandidate.ltcgUnits.toFixed(3)} long-term units · slider max {inr(activeCandidate.currentValue)} = all
-              long-term units in this fund
+            <h3 style={{ fontSize: 17, fontWeight: 800, color: 'var(--text)' }}>Which funds are included?</h3>
+            <p className="gt-sub" style={{ marginTop: 2 }}>
+              All {summary.candidates.length} of your equity funds with long-term gains, from your CAS lot
+              history. Tap to include or exclude. Debt, gold, FD and short-term lots are never included — the
+              exemption is equity LTCG only.
             </p>
-            <input
-              type="range"
-              min={0}
-              max={Math.max(0, Math.round(activeCandidate.currentValue))}
-              step={1000}
-              value={clampedAmount}
-              onChange={(e) => setRedeemAmount(Number(e.target.value))}
-              aria-label="Long-term units to redeem and rebuy, in rupees"
-            />
-            <div className="flex justify-between" style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
-              <span>₹0</span>
-              <span>{inr(activeCandidate.currentValue)} (all long-term units)</span>
+            <div className="gt-rows" style={{ marginTop: 8 }}>
+              {summary.candidates.map((c) => {
+                const on = !excluded?.has(c.holdingId)
+                return (
+                  <button
+                    key={c.holdingId}
+                    type="button"
+                    className="gt-row"
+                    onClick={() => toggle(c.holdingId)}
+                    aria-pressed={on}
+                    style={{ width: '100%', textAlign: 'left', opacity: on ? 1 : 0.45, cursor: 'pointer' }}
+                  >
+                    <span
+                      aria-hidden
+                      style={{
+                        width: 26, height: 26, borderRadius: '50%', flex: 'none',
+                        display: 'grid', placeItems: 'center', fontWeight: 900, fontSize: 14,
+                        border: `2px solid ${on ? 'var(--gold, #f5c542)' : 'var(--border)'}`,
+                        background: on ? 'var(--gold, #f5c542)' : 'transparent',
+                        color: on ? '#231a02' : 'transparent',
+                      }}
+                    >
+                      ✓
+                    </span>
+                    <span className="main">
+                      <b>{c.name.split(' - ')[0]}</b>
+                      <span>
+                        {c.ltcgUnits.toFixed(3)} long-term units · {inr(c.currentValue)} to redeem &amp; rebuy
+                      </span>
+                    </span>
+                    <span className="amt">
+                      <b>{inr(c.unrealisedLtcg)}</b>
+                      <span>gain</span>
+                    </span>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
-          <div className={`gt-banner ${sim.exceedsExemption ? 'amber' : 'green'}`}>
-            <b>
-              Books {inr(sim.gainBooked)} of gain · {sim.exceedsExemption ? `tax ≈ ${inr(sim.taxDue)} above exemption` : 'tax ₹0'}
-            </b>
-            <p>
-              Uses {inr(sim.exemptGain)} of your {inr(summary.exemptionRemaining)} exemption left. Saves about{' '}
-              {inr(sim.futureTaxSaved)} of future LTCG tax. Rebuy the same fund the next day — your goal allocation does
-              not change.
+          <div className="gt-banner green">
+            <b>Harvest plan — {selected.length} of {summary.candidates.length} funds</b>
+            <div style={{ marginTop: 8 }}>
+              <div className="flex justify-between" style={{ padding: '4px 0' }}>
+                <span>Gain booked (tax-free)</span><b>{inr(gainBooked)}</b>
+              </div>
+              <div className="flex justify-between" style={{ padding: '4px 0' }}>
+                <span>Tax to pay</span><b>{inr(taxDue)}</b>
+              </div>
+              <div className="flex justify-between" style={{ padding: '4px 0' }}>
+                <span>Future tax saved (12.5%)</span><b>{inr(futureTaxSaved)}</b>
+              </div>
+              <div
+                className="flex justify-between"
+                style={{ padding: '10px 0 2px', marginTop: 6, borderTop: '1px solid var(--border)', fontSize: 16 }}
+              >
+                <span>Exemption left after this</span>
+                <b>{inr(remainAfter)} of {inr(summary.exemptionLimit)}</b>
+              </div>
+            </div>
+            <p style={{ marginTop: 8 }}>
+              Redeem the long-term units of the selected funds, rebuy the same funds next day. Allocation
+              unchanged; cost price resets higher. Only for money you won't need for at least a year — rebuy
+              units restart the 1-year clock and may carry exit load.
             </p>
           </div>
 
-          <button
-            type="button"
-            className={`gt-btn ${reminded ? 'done' : 'ghost'}`}
-            onClick={toggleReminder}
-          >
+          <button type="button" className={`gt-btn ${reminded ? 'done' : 'ghost'}`} onClick={toggleReminder}>
             {reminded ? 'Reminder set for 1 Mar ✓ (in-app)' : 'Remind me in March'}
           </button>
         </>
@@ -165,7 +182,8 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
 
       {summary.excludedNoHistoryCount > 0 && (
         <p className="gt-sub">
-          {summary.excludedNoHistoryCount} holding{summary.excludedNoHistoryCount === 1 ? '' : 's'} excluded — no lot history.
+          {summary.excludedNoHistoryCount} holding{summary.excludedNoHistoryCount === 1 ? '' : 's'} excluded — no
+          CAS lot history, so long-term gain can't be verified.
         </p>
       )}
     </div>

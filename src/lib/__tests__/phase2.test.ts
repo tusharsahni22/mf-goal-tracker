@@ -144,4 +144,28 @@ describe('Phase 2: planCashOut, planBreakGlass, harvestOpportunity', () => {
     expect(sim.taxDue).toBe(0)
     expect(Math.round(sim.gainBooked)).toBeGreaterThan(5800)
   })
+
+  it('nets long-term loss lots and excludes gold (CAS FIFO truth)', () => {
+    const mixed: Holding = {
+      id: 'mixed', name: 'Parag Parikh Flexi Cap Fund - Direct Plan - Growth', folio: '1/0',
+      invested: 20000, currentValue: 21000, units: 210, nav: 100, snapshotDate: '2026-12-09', source: 'cas',
+      transactions: [
+        { date: '2024-01-01', amount: 8000, units: 100, nav: 80 },   // +₹2,000 LT gain
+        { date: '2024-06-01', amount: 12000, units: 110, nav: 109.09 }, // −₹1,000 LT loss
+        { date: '2026-11-01', amount: 0, units: 0, nav: 100 },
+      ],
+    }
+    const gold: Holding = {
+      id: 'gold', name: 'SBI Gold Fund - Direct Plan - Growth', folio: '2/0',
+      invested: 10000, currentValue: 15000, units: 100, nav: 150, snapshotDate: '2026-12-09', source: 'cas',
+      transactions: [{ date: '2024-01-01', amount: 10000, units: 100, nav: 100 }],
+    }
+    const summary = harvestOpportunity([mixed, gold], { asOf: '2026-12-09' })
+    expect(summary.candidates).toHaveLength(1)
+    expect(summary.candidates[0].holdingId).toBe('mixed')
+    // Net of the loss lot, all 210 long-term units, ₹21,000 to redeem.
+    expect(Math.round(summary.candidates[0].unrealisedLtcg)).toBe(1000)
+    expect(summary.candidates[0].ltcgUnits).toBe(210)
+    expect(Math.round(summary.candidates[0].currentValue)).toBe(21000)
+  })
 })

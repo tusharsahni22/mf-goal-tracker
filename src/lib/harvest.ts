@@ -84,8 +84,9 @@ export function harvestOpportunity(
   for (const h of holdings) {
     if (h.valuePending || Math.round(h.currentValue) <= 0) continue
     const type = taxTypeOf(h)
-    // Debt gains never use the ₹1.25L equity LTCG exemption
-    if (type === 'debt') continue
+    // Only equity funds use the ₹1.25L equity LTCG exemption — debt, gold and
+    // international funds are taxed under different rules and never included.
+    if (type !== 'equity') continue
     if ((h.transactions ?? []).length === 0 || h.units == null || h.units <= 0) {
       excludedNoHistoryCount++
       continue
@@ -99,12 +100,11 @@ export function harvestOpportunity(
 
     for (const lot of lots) {
       if (isLongTerm(type, lot.date, asOf)) {
-        const gain = lot.units * (price - lot.costPerUnit)
-        if (gain > 0) {
-          unrealisedLtcg += gain
-          ltcgValue += lot.units * price
-          ltcgUnits += lot.units
-        }
+        // All long-term lots count, including loss lots: redeeming the
+        // long-term units sells them FIFO, so the booked gain is the net.
+        unrealisedLtcg += lot.units * (price - lot.costPerUnit)
+        ltcgValue += lot.units * price
+        ltcgUnits += lot.units
       }
     }
 
