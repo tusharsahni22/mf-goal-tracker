@@ -30,7 +30,7 @@
   --elev: #16294A;
   --overlay: #1D3358;
   --highlight: #192840;
-  --toggle-on: #1D3358;
+  --toggle-on: #2563eb;
   --seg-on: #1D3358;
   --text: #F2EFE6;
   --text2: #9AA7BD;
@@ -2781,6 +2781,7 @@ nav.bottom-nav,
 }
 .gt-toggle.on {
   background: var(--toggle-on);
+  border-color: var(--toggle-on);
 }
 .gt-toggle.on::after {
   left: 25px;

@@ -3922,7 +3922,7 @@ export default function HoldingsTab({
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
                 borderRadius: '32px 32px 0 0',
-                maxHeight: '88vh',
+                maxHeight: '65vh',
                 paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
                 color: 'var(--text)',
               }}
@@ -3943,7 +3943,7 @@ export default function HoldingsTab({
                     <button
                       key={row.id}
                       type="button"
-                      className="gt-row-btn"
+                      className="gt-row"
                       onClick={() => {
                         haptics.tap()
                         setFolioPickerTarget(null)
@@ -3951,9 +3951,17 @@ export default function HoldingsTab({
                         document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
                       }}
                     >
+                      <span className="ic gt-ic-gold" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
+                        </svg>
+                      </span>
                       <span className="main">
                         <b>{goalLabel}</b>
-                        <span>{rowBroker ? `${rowBroker} · ` : ''}Invested {inr(row.invested)}</span>
+                        <span>
+                          {rowBroker && <><span className="gt-broker-pill">{rowBroker}</span>{' '}</>}
+                          Mutual Fund · {goalLabel} · Invested {inr(row.invested)}
+                        </span>
                       </span>
                       <span className="amt">
                         <span className="gt-amt-label">Current value</span>

@@ -137,7 +137,13 @@ export default function App() {
   const [chipSheetOpen, setChipSheetOpen] = useState(false)
   const [kpiSheet, setKpiSheet] = useState<'xirr' | 'invested' | null>(null)
   const [notifOpen, setNotifOpen] = useState(false)
-  const [notifRead, setNotifRead] = useState(false)
+  const [notifSeenSig, setNotifSeenSig] = useState<string>(() => {
+    try {
+      return localStorage.getItem('mf_notif_seen_sig') || ''
+    } catch {
+      return ''
+    }
+  })
   const [refreshing, setRefreshing] = useState(false)
   const [notice, setNotice] = useState('')
   const [undoable, setUndoable] = useState(false)
@@ -1214,7 +1220,14 @@ export default function App() {
             className="gt-icon-btn"
             onClick={() => {
               haptics.tap()
-              setNotifRead(true)
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null)
+              const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
+              setNotifSeenSig(sig)
+              try {
+                localStorage.setItem('mf_notif_seen_sig', sig)
+              } catch {
+                // ignore storage errors
+              }
               setNotifOpen(true)
             }}
             aria-label="Notifications"
@@ -1223,11 +1236,13 @@ export default function App() {
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0" />
             </svg>
-            {!notifRead && buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null).length > 0 && (
-              <span className="badge">
-                {buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null).length}
-              </span>
-            )}
+            {(() => {
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null)
+              const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
+              return items.length > 0 && notifSeenSig !== sig ? (
+                <span className="badge">{items.length}</span>
+              ) : null
+            })()}
           </button>
           {user ? (
             <div ref={userMenuRef} className="relative shrink-0">
