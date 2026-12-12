@@ -181,7 +181,7 @@ export default function DayChangeSheet({
                   }}
                 >
                   <span className="main">
-                    <b className="truncate">{shortName(f.holding.name)}</b>
+                    <b>{shortName(f.holding.name).replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
                     <span>
                       {inr(f.holding.currentValue)} · NAV {inrPrecise(f.holding.nav ?? 0)}
                       {f.holding.navDate ? ` (${fmtDate(f.holding.navDate)})` : ''}

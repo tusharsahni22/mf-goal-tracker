@@ -622,7 +622,7 @@ export default function GoalsTab({
           <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.()}>
             <span>Glide path</span>
             <b>{s.monthsLeft <= 12 ? 'Safe (liquid / debt)' : 'Equity-heavy'}</b>
-            <small>{s.monthsLeft <= 12 ? 'Under 12 months out — keep in safe funds' : `Target equity ${equityTarget}%`}</small>
+            <small>{s.monthsLeft <= 12 ? 'Safe = liquid/debt share · under 12 months out' : `Target equity ${equityTarget}% · Safe = liquid/debt share`}</small>
           </button>
         </div>
 
@@ -720,7 +720,7 @@ export default function GoalsTab({
           <div className="gt-mc-card">
             <b style={{ fontSize: 17, lineHeight: 1.4, display: 'block' }}>{mc.plainWords}</b>
             <p className="gt-sub" style={{ marginTop: 6 }}>
-              Simulated market paths at the current SIP, against the {inr(g.targetAmount)} target.
+              Simulated market paths at the current SIP ({sip > 0 ? `${inr(sip)}/mo` : '₹0/mo'}), against the {inr(g.targetAmount)} target.
             </p>
             <svg viewBox="0 0 340 150" role="img" aria-label={`Monte Carlo fan chart for ${g.name}`}>
               <line x1="12" y1="34" x2="328" y2="34" stroke="var(--muted)" strokeWidth="1.6" strokeDasharray="5 5" />
@@ -827,7 +827,7 @@ export default function GoalsTab({
                     </span>
                     <span className="main">
                       <b>{b.name}</b>
-                      <span>Folio owner · {v.count} mutual fund{v.count === 1 ? '' : 's'} linked to {g.name}</span>
+                      <span>Bucket · folio owner {b.name} · {v.count} mutual fund{v.count === 1 ? '' : 's'} linked to {g.name}</span>
                     </span>
                     <span className="amt">
                       <b>{inr(v.current)}</b>
@@ -892,11 +892,18 @@ export default function GoalsTab({
     return { tone: 'gold', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z' }
   }
 
-  // One goal row: prototype hairline .gt-row with circular .ic SVG, progress bar, expandable detail.
+  // One goal row: progress ring (icon + % inside) at left, name + meta in middle,
+  // current value at right, and compact SIP line underneath; ⋮ is the row's only control.
   const renderGoalRow = (s: GoalStats) => {
     const g = s.goal
     const open = expandedGoalId === g.id
     const iconMeta = goalIconMeta(g.name)
+    const p = Math.min(100, Math.round(s.progressPct))
+    const ringRadius = 21
+    const ringCirc = 2 * Math.PI * ringRadius
+    const ringOffset = ringCirc * (1 - p / 100)
+    const metaLine = `${s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap ${inrShort(s.gap)}`
+    const sipLine = `${g.monthlySip != null && g.monthlySip > 0 ? `SIP ${inr(g.monthlySip)}/mo · needed ` : 'no SIP set · needed '}${inr(s.sipAt10)}/mo (10% p.a.)`
     return (
       <div key={g.id} className="gt-goal-item">
         <div className="gt-goal-row-wrap">
@@ -904,29 +911,43 @@ export default function GoalsTab({
             type="button"
             onClick={() => toggleGoal(g.id)}
             aria-expanded={open}
-            className="gt-row"
+            aria-label={`${g.name}, ${p}% funded, current value ${inr(s.current)} of ${inrShort(g.targetAmount)} target`}
+            className="gt-row gt-goal-row"
             style={{ borderTop: 0 }}
           >
-            <span className={`ic gt-ic-${iconMeta.tone}`} aria-hidden>
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d={iconMeta.path} />
+            <span className={`gt-goal-ring ${iconMeta.tone}`}>
+              <svg width="48" height="48" viewBox="0 0 48 48" aria-hidden="true">
+                <circle cx="24" cy="24" r={ringRadius} fill="none" stroke="var(--highlight)" strokeWidth="5" />
+                {p > 0 && (
+                  <circle
+                    cx="24"
+                    cy="24"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCirc.toFixed(1)}
+                    strokeDashoffset={ringOffset.toFixed(1)}
+                  />
+                )}
               </svg>
+              <span className="gr-c">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d={iconMeta.path} />
+                </svg>
+                <b>{p}%</b>
+              </span>
             </span>
             <span className="main">
               <b>{g.name}</b>
-              <span>
-                {s.monthsLeft > 0 ? `${s.monthsLeft}m left` : fmtDate(g.targetDate)} · gap {inrShort(s.gap)} (target − current value)
-                {g.monthlySip != null && g.monthlySip > 0 ? ` · SIP ${inr(g.monthlySip)}/mo` : ' · no SIP set'}
-                {s.sipAt10 > 0 ? ` · SIP needed ${inr(s.sipAt10)}/mo (10%)` : ''}
-              </span>
-              <span className="gt-progress" style={{ display: 'block' }}>
-                <i style={{ width: `${Math.min(100, s.progressPct)}%` }} />
-              </span>
+              <span className="g-meta">{metaLine}</span>
             </span>
             <span className="amt">
               <b>{inr(s.current)}</b>
-              <span>Current value · {pct(s.progressPct, 0)} of {inrShort(g.targetAmount)}</span>
+              <span>{p}% of {inrShort(g.targetAmount)}</span>
             </span>
+            <span className="g-sip">{sipLine}</span>
           </button>
           <div className="gt-kebab-wrap">
             <button
@@ -1254,21 +1275,23 @@ export default function GoalsTab({
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={() => {
-          haptics.primary()
-          addGoal()
-        }}
-        className="gt-btn"
-      >
-        + Add goal
-      </button>
-      {onManageBuckets && (
-        <button type="button" onClick={() => onManageBuckets()} className="gt-btn ghost" style={{ marginTop: 10 }}>
-          Move money between goals
+      <div className="gt-goal-foot">
+        <button
+          type="button"
+          onClick={() => {
+            haptics.primary()
+            addGoal()
+          }}
+          className="gt-btn"
+        >
+          + Add goal
         </button>
-      )}
+        {onManageBuckets && (
+          <button type="button" onClick={() => onManageBuckets()} className="gt-btn ghost" style={{ marginTop: 10 }}>
+            Move money between goals
+          </button>
+        )}
+      </div>
 
       <Explain label="What is a glide path?">
         A glide path is the plan to slowly move a goal&rsquo;s money from equity funds (which grow fast but

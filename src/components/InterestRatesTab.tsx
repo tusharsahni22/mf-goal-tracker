@@ -196,7 +196,7 @@ export default function InterestRatesTab({
         </div>
 
         <button type="button" className="gt-btn" onClick={() => handleSave(key)}>
-          Save {title.toLowerCase()}
+          Save {key.toUpperCase()} rate
         </button>
       </div>
     )

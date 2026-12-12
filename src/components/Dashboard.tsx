@@ -395,13 +395,15 @@ export default function Dashboard({
 
   const assetBreakdown = useMemo(() => {
     let mf = 0
+    let mfInvested = 0
     let other = 0
     const byType: Record<string, number> = {}
     for (const h of holdings) {
-      if (h.valuePending) continue
+      if (h.hidden || h.valuePending) continue
       const t = h.assetType ?? 'mf'
       if (t === 'mf') {
         mf += h.currentValue
+        mfInvested += h.invested
       } else {
         other += h.currentValue
         byType[t] = (byType[t] ?? 0) + h.currentValue
@@ -423,7 +425,8 @@ export default function Dashboard({
       .filter(([, v]) => v > 0)
       .sort((a, b) => b[1] - a[1])
       .map(([k, v]) => ({ label: labels[k] ?? k.toUpperCase(), value: v }))
-    return { mf, other, parts }
+    const mfGainPct = mfInvested > 0 ? ((mf - mfInvested) / mfInvested) * 100 : 0
+    return { mf, mfInvested, mfGainPct, other, parts }
   }, [holdings])
 
   const codes = useMemo(
@@ -1767,7 +1770,10 @@ export default function Dashboard({
             <p className="gt-sub" style={{ marginTop: 6 }}>
               Invested <span>{hideHome ? '₹*****' : inr(kpi.invested)}</span> · Gain{' '}
               <span style={{ color: kpi.gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                {hideHome ? '₹****' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)} on invested)
+                {hideHome ? '₹****' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)} on {assetBreakdown.other > 0 ? 'all invested' : 'invested'}
+                {!hideHome && assetBreakdown.other > 0 && assetBreakdown.mfInvested > 0
+                  ? `; MF ${assetBreakdown.mfGainPct >= 0 ? '+' : ''}${pct(assetBreakdown.mfGainPct, 1)}`
+                  : ''})
               </span>{' '}
               · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'} (real, all holdings)
             </p>
@@ -1963,7 +1969,7 @@ export default function Dashboard({
                           ? safe.isOverCommitted
                             ? `${inr(safe.over)} over committed`
                             : 'After SIPs, rent & card bills'
-                          : 'Tap to enter rent + card bills'}
+                          : 'Set your rent + card bills to see what\'s safe to spend'}
                       </span>
                     </span>
                     <span className="amt">

@@ -93,7 +93,7 @@ function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
       return { label: 'Keep', tone: 'mint' }
     case 'equity-to-safe':
       return {
-        label: `Move ${inr(r.moveAmount)} — safe`,
+        label: `Move ${inr(r.moveAmount)} — safe (liquid / debt)`,
         tone: 'amber',
       }
     case 'safe-to-equity':
@@ -476,8 +476,9 @@ export default function AnalysisTab({
   const totalCurrent = holdings.reduce((s, h) => s + h.currentValue, 0)
   const unassignedPct = totalCurrent > 0 ? (unassigned.current / totalCurrent) * 100 : 0
 
-  // --- Capital gains (FIFO) ---
-  const gains = holdings.map((h) => ({ holding: h, g: fifoGains(h) }))
+  // --- Capital gains (FIFO, mutual funds only) ---
+  const mfOnlyForTax = holdings.filter((h) => !h.hidden && (h.assetType ?? 'mf') === 'mf')
+  const gains = mfOnlyForTax.map((h) => ({ holding: h, g: fifoGains(h) }))
   const anyTxns = gains.some((x) => x.g.hasTransactions)
   const totalLtcg = gains.reduce((s, x) => s + x.g.ltcg, 0)
   const totalStcg = gains.reduce((s, x) => s + x.g.stcg, 0)
@@ -696,7 +697,12 @@ export default function AnalysisTab({
                   const h = holdings.find((x) => x.id === m.holdingId)
                   if (!h) return null
                   const amt = Math.round((h.currentValue * m.percent) / 100)
-                  const shortH = h.name.split(' — ')[0].split('-')[0].trim()
+                  const shortH = h.name
+                    .split(' — ')[0]
+                    .split('-')[0]
+                    .trim()
+                    .replace(/^quant\b/i, 'Quant')
+                    .replace(/Nifty50Index/g, 'Nifty 50 Index')
                   return `${shortH} ${inr(amt)}`
                 })
                 .filter(Boolean)
@@ -776,10 +782,11 @@ export default function AnalysisTab({
                             </span>
                             <span className="main">
                               <b>{b.name}</b>
-                              <span>→ {goalName}</span>
+                              <span>Bucket · folio owner {b.name} → {goalName}</span>
                               {holdsSummary && <span>{holdsSummary}</span>}
                             </span>
                             <span className="amt">
+                              <span className="gt-amt-label">Current value</span>
                               <b>{inr(total)}</b>
                               <span>{members.length} {members.length === 1 ? 'holding' : 'holdings'}</span>
                             </span>
@@ -991,7 +998,7 @@ export default function AnalysisTab({
                       </span>
                       <span className="main">
                         <b>{r.goal.name}</b>
-                        <span>{onTarget ? `On target — ${driftText(r)}` : noHoldings ? 'No holdings linked' : a.label}</span>
+                        <span>{onTarget ? 'On target — allocation within band' : noHoldings ? 'No holdings linked' : a.label}</span>
                       </span>
                       {onTarget ? (
                         <span className="gt-pill green">Keep</span>
@@ -1271,12 +1278,13 @@ export default function AnalysisTab({
                       <tbody>
                         {riskRows.map(({ h, r }) => {
                           const dd = r?.maxDrawdownPct
+                          const cleanName = h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')
                           return (
                             <tr key={h.id}>
-                              <td>{h.name.split(' — ')[0]}</td>
+                              <td>{cleanName}</td>
                               <td>{r?.volatilityPct != null ? `${r.volatilityPct.toFixed(1)}%` : '—'}</td>
-                              <td className={dd != null && dd < 0 ? 'loss' : ''}>
-                                {dd != null ? (dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`) : '—'}
+                              <td className={dd != null && dd <= -0.05 ? 'loss' : ''}>
+                                {dd != null ? (Math.abs(dd) < 0.05 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`) : '—'}
                               </td>
                               <td>{r?.return1y != null ? `${r.return1y.toFixed(1)}%` : '—'}</td>
                               <td>{r?.return3y != null ? `${r.return3y.toFixed(1)}%` : '—'}</td>
@@ -1308,7 +1316,9 @@ export default function AnalysisTab({
                         <>
                           {sortedDd.map(({ h, r }) => {
                             const dd = r?.maxDrawdownPct ?? 0
+                            const zeroDd = Math.abs(dd) < 0.05
                             const w = Math.round((Math.abs(dd) / maxDdAbs) * 100)
+                            const cleanName = h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')
                             return (
                               <div
                                 key={h.id}
@@ -1318,12 +1328,12 @@ export default function AnalysisTab({
                                 onClick={() => setHoveredDrawdownId((cur) => (cur === h.id ? null : h.id))}
                                 onMouseEnter={() => setHoveredDrawdownId(h.id)}
                                 onMouseLeave={() => setHoveredDrawdownId(null)}
-                                aria-label={`${h.name.split(' — ')[0]} worst drawdown ${dd === 0 ? '0.0%' : `minus ${Math.abs(dd).toFixed(1)}%`}`}
+                                aria-label={`${cleanName} worst drawdown ${zeroDd ? '0.0%' : `minus ${Math.abs(dd).toFixed(1)}%`}`}
                               >
-                                <span className="gt-dd-label">{h.name.split(' — ')[0].replace(' Fund', '')}</span>
+                                <span className="gt-dd-label">{cleanName.replace(' Fund', '')}</span>
                                 <span className="gt-dd-track"><i style={{ width: `${w}%` }} /></span>
-                                <span className={`gt-dd-val${dd < 0 ? ' loss' : ''}`}>
-                                  {dd === 0 ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
+                                <span className={`gt-dd-val${!zeroDd && dd < 0 ? ' loss' : ''}`}>
+                                  {zeroDd ? '0.0%' : `−${Math.abs(dd).toFixed(1)}%`}
                                 </span>
                               </div>
                             )
@@ -1337,7 +1347,7 @@ export default function AnalysisTab({
                                 top: `${Math.round(((activeDdIdx + 0.5) / sortedDd.length) * 100)}%`,
                               }}
                             >
-                              {`${activeDd.h.name.split(' — ')[0]}\nWorst drawdown: ${(activeDd.r?.maxDrawdownPct ?? 0) === 0 ? '0.0%' : `−${Math.abs(activeDd.r?.maxDrawdownPct ?? 0).toFixed(1)}%`}${activeDd.r?.volatilityPct != null ? `\nVolatility: ${activeDd.r.volatilityPct.toFixed(1)}%` : ''}`}
+                              {`${activeDd.h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}\nWorst drawdown: ${Math.abs(activeDd.r?.maxDrawdownPct ?? 0) < 0.05 ? '0.0%' : `−${Math.abs(activeDd.r?.maxDrawdownPct ?? 0).toFixed(1)}%`}${activeDd.r?.volatilityPct != null ? `\nVolatility: ${activeDd.r.volatilityPct.toFixed(1)}%` : ''}`}
                             </div>
                           )}
                         </>
@@ -1356,7 +1366,7 @@ export default function AnalysisTab({
                       return (
                         <div key={h.id} className="gt-row">
                           <span className="main">
-                            <b>{h.name.split(' — ')[0]}</b>
+                            <b>{h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
                             <span>{inr(h.currentValue)} · Mutual fund</span>
                           </span>
                           <span className="amt">
@@ -1371,7 +1381,7 @@ export default function AnalysisTab({
                       )
                     })}
                     <div className="gt-row">
-                      <span className="main"><b>Mutual funds today</b></span>
+                      <span className="main"><b>Mutual funds today (FD/Gold do not move daily)</b></span>
                       <span className="amt">
                         <b className={todaySum >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
                           {todaySum >= 0 ? '+' : '−'}{inr(Math.abs(todaySum))}
@@ -1575,6 +1585,9 @@ export default function AnalysisTab({
                   <span><i style={{ background: 'var(--red)' }} />Withdrawn {inrShort(totalOut)}</span>
                   <span style={{ marginLeft: 'auto' }}>Net {net >= 0 ? '+' : '−'}{inr(Math.abs(net))}</span>
                 </div>
+                <p className="gt-sub" style={{ marginTop: 6 }}>
+                  {barsList[0]?.fullLabel}–{barsList[barsList.length - 1]?.fullLabel} · includes all recorded holding transactions (mutual funds + other assets).
+                </p>
               </>
             )
           })()}
@@ -1588,7 +1601,7 @@ export default function AnalysisTab({
           <span className="gt-pill gold">Before 31 Mar</span>
         </div>
         <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-          Lot-level FIFO detail (mutual funds only) — which gains are long-term, and how much exemption is still free.
+          Lot-level FIFO detail (mutual funds only — the LTCG exemption does not apply to FD/Gold) — which gains are long-term, and how much exemption is still free.
         </p>
         <div className="gt-rows" style={{ marginTop: 8 }}>
           <div className="gt-row">
@@ -1647,7 +1660,7 @@ export default function AnalysisTab({
                       return (
                         <tr key={holding.id}>
                           <td>
-                            {holding.name.split(' — ')[0]}
+                            {holding.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}
                           </td>
                           <td>{lotsCount}</td>
                           <td>{holding.units != null ? holding.units.toLocaleString('en-IN', { maximumFractionDigits: 3 }) : '—'}</td>

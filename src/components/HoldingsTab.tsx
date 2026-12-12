@@ -53,8 +53,8 @@ function xirrTooNew(h: Holding): boolean {
 }
 
 function formatHoldingXirr(xirr: number | null, h: Holding): string {
-  if (xirrTooNew(h)) return ' · XIRR — (shows after 7 days)'
-  if (xirr != null && Number.isFinite(xirr)) return ` · XIRR ${pct(xirr * 100, 1)}`
+  if (xirrTooNew(h)) return ' · XIRR — (shows after 7 days) · this holding · real'
+  if (xirr != null && Number.isFinite(xirr)) return ` · XIRR ${pct(xirr * 100, 1)} p.a. · this holding · real`
   return ''
 }
 
@@ -233,6 +233,18 @@ export default function HoldingsTab({
   const [units, setUnits] = useState('')
   const [invested, setInvested] = useState('')
   const [mfFirstInvested, setMfFirstInvested] = useState(() => localDateString())
+  const [mfFolio, setMfFolio] = useState('')
+  const [mfNav, setMfNav] = useState('')
+  const [mfBroker, setMfBroker] = useState('')
+  const [folioPickerTarget, setFolioPickerTarget] = useState<{ name: string; rows: Holding[] } | null>(null)
+  const addBoxRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    if (showAdd) {
+      window.setTimeout(() => {
+        addBoxRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      }, 60)
+    }
+  }, [showAdd])
   const [linkingId, setLinkingId] = useState<string | null>(null)
   const [linkQuery, setLinkQuery] = useState('')
   const [linkResults, setLinkResults] = useState<SchemeSearchResult[]>([])
@@ -604,26 +616,29 @@ export default function HoldingsTab({
   const submitAdd = () => {
     if (!picked) return
     const u = parseFloat(units)
-    const inv = parseFloat(invested)
+    const navNum = parseFloat(mfNav)
+    const hasNav = Number.isFinite(navNum) && navNum > 0
+    const invRaw = parseFloat(invested)
+    const inv = Number.isFinite(invRaw) && invRaw >= 0 ? invRaw : hasNav ? u * navNum : NaN
     if (!Number.isFinite(u) || u <= 0 || !Number.isFinite(inv) || inv < 0) return
     const id = uid('h')
-    // Current value is NOT the invested amount — it is unknown until the NAV
-    // arrives. The app marks it pending and fetches the NAV right away (see
-    // App.handleAddHolding); the card shows "pending NAV" until then.
+    const firstDate = mfFirstInvested || localDateString()
     onAddHolding(
       {
         id,
         name: picked.schemeName,
         schemeCode: picked.schemeCode,
+        folio: mfFolio.trim() || undefined,
+        broker: mfBroker.trim() || undefined,
         units: u,
         invested: inv,
-        currentValue: inv,
-        valuePending: true,
+        currentValue: hasNav ? u * navNum : inv,
+        valuePending: !hasNav,
         snapshotDate: localDateString(),
-        purchaseDate: mfFirstInvested || localDateString(),
+        purchaseDate: firstDate,
         source: 'manual',
-        nav: null,
-        navDate: null,
+        nav: hasNav ? navNum : null,
+        navDate: hasNav ? firstDate : null,
       },
       goals.some((g) => g.id === assignGoal) ? assignGoal : null,
     )
@@ -631,6 +646,9 @@ export default function HoldingsTab({
     setPicked(null)
     setUnits('')
     setInvested('')
+    setMfFolio('')
+    setMfNav('')
+    setMfBroker('')
     setMfFirstInvested(localDateString())
     setResults([])
     setQuery('')
@@ -1138,10 +1156,10 @@ export default function HoldingsTab({
               <b>Show ₹0 holdings</b>
               <span>
                 {zeroValueCount === 0
-                  ? 'No fully redeemed folios'
+                  ? 'No fully redeemed holdings'
                   : showZeroValue
-                    ? `${zeroValueCount} zero-value folio${zeroValueCount === 1 ? '' : 's'} shown`
-                    : `${zeroValueCount} fully redeemed folio${zeroValueCount === 1 ? '' : 's'} hidden`}
+                    ? `${zeroValueCount} zero-value holding${zeroValueCount === 1 ? '' : 's'} shown`
+                    : `${zeroValueCount} fully redeemed holding${zeroValueCount === 1 ? '' : 's'} hidden`}
               </span>
             </span>
             <button
@@ -1212,7 +1230,7 @@ export default function HoldingsTab({
       )}
 
       {showAdd && (
-        <div className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] p-5 shadow-sm">
+        <div ref={addBoxRef} className="rounded-2xl border border-[var(--border)] bg-[var(--card-bg)] p-5 shadow-sm">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-semibold text-[var(--text)]">Add a holding or non-MF asset</h3>
@@ -1582,7 +1600,17 @@ export default function HoldingsTab({
             </div>
           )}
           {picked && (
-            <div className="mt-4 grid gap-3 sm:grid-cols-4">
+            <div className="mt-4 grid gap-3 sm:grid-cols-3">
+              <label className="text-xs font-medium text-[var(--muted)]">
+                Folio (optional)
+                <input
+                  type="text"
+                  value={mfFolio}
+                  onChange={(e) => setMfFolio(e.target.value)}
+                  placeholder="e.g. 12345678 / 90"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                />
+              </label>
               <label className="text-xs font-medium text-[var(--muted)]">
                 Units
                 <input
@@ -1594,11 +1622,23 @@ export default function HoldingsTab({
                 />
               </label>
               <label className="text-xs font-medium text-[var(--muted)]">
+                NAV (₹, optional)
+                <input
+                  type="number"
+                  step="any"
+                  value={mfNav}
+                  onChange={(e) => setMfNav(e.target.value)}
+                  placeholder="Auto-fetched if blank"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                />
+              </label>
+              <label className="text-xs font-medium text-[var(--muted)]">
                 Invested (₹)
                 <input
                   type="number"
                   value={invested}
                   onChange={(e) => setInvested(e.target.value)}
+                  placeholder={units && mfNav && Number(units) > 0 && Number(mfNav) > 0 ? String(Math.round(Number(units) * Number(mfNav))) : ''}
                   className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                 />
               </label>
@@ -1612,16 +1652,31 @@ export default function HoldingsTab({
                   className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                 />
               </label>
-              <div className="flex items-end">
+              <label className="text-xs font-medium text-[var(--muted)]">
+                Broker tag (optional)
+                <input
+                  type="text"
+                  value={mfBroker}
+                  onChange={(e) => setMfBroker(e.target.value)}
+                  placeholder="e.g. Groww, INDmoney, Coin"
+                  className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
+                />
+              </label>
+              {Number(units) > 0 && Number(mfNav) > 0 && (
+                <p className="text-xs font-semibold text-[var(--text)] sm:col-span-3">
+                  Live preview: {Number(units).toLocaleString('en-IN')} units × ₹{Number(mfNav).toLocaleString('en-IN')} = {inr(Number(units) * Number(mfNav))}
+                </p>
+              )}
+              <div className="flex items-end sm:col-span-3">
                 <button
                   onClick={submitAdd}
-                  disabled={!units || !invested}
+                  disabled={!units || (!invested && !(Number(units) > 0 && Number(mfNav) > 0))}
                   className="w-full rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                 >
                   Add holding
                 </button>
               </div>
-              <p className="text-xs text-[var(--muted)] sm:col-span-4">
+              <p className="text-xs text-[var(--muted)] sm:col-span-3">
                 XIRR shows after 7 days — a holding younger than that shows XIRR —.
               </p>
             </div>
@@ -1700,37 +1755,31 @@ export default function HoldingsTab({
           const pending = h.valuePending === true
           const gain = pending ? 0 : h.currentValue - h.invested
           const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
-          const dc = pending ? null : dayChangeForHolding(h)
-          const effectiveTxns =
-            h.transactions && h.transactions.length > 0
-              ? h.transactions
-              : h.purchaseDate && h.invested > 0
-                ? [{ date: h.purchaseDate, amount: h.invested }]
-                : []
-          const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
           const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
           const isCombinedRow = combineView && sourceIds.length > 1
-          const slices = buckets.flatMap((b) =>
-            b.members.filter((m) => sourceIds.includes(m.holdingId)).map((m) => ({ bucket: b, percent: m.percent })),
-          )
           const via = brokerDisplayName(h.broker)
           const fullSchemeName = h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index').trim()
-          const primaryGoalLabel = slices.length > 0
-            ? slices.map((s) => goals.find((g) => g.id === s.bucket.goalId)?.name ?? s.bucket.name).filter((v, i, a) => a.indexOf(v) === i).join(', ')
-            : 'Unassigned'
-          const rowExpanded = expandedId === h.id
           return (
             <div key={h.id} id={`holding-card-${h.id}`} className="gt-goal-item">
               <div className="gt-fund-row-wrap">
                 <button
                   type="button"
                   className="gt-row-btn"
-                  aria-expanded={rowExpanded}
-                  aria-label={`${fullSchemeName} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}. Tap to ${rowExpanded ? 'hide' : 'show'} details.`}
+                  aria-label={`${fullSchemeName} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}. Tap for details.`}
                   onClick={() => {
                     haptics.tap()
                     setOpenMenuHoldingId(null)
-                    setExpandedId((cur) => (cur === h.id ? null : h.id))
+                    if (isCombinedRow) {
+                      const rows = sourceIds
+                        .map((id) => holdings.find((x) => x.id === id))
+                        .filter((x): x is Holding => Boolean(x))
+                      if (rows.length > 1) {
+                        setFolioPickerTarget({ name: fullSchemeName, rows })
+                        return
+                      }
+                    }
+                    setOpenFundId(h.id)
+                    document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
                   }}
                 >
                   <span className={`ic ${pending ? 'gt-ic-amber' : 'gt-ic-gold'}`} aria-hidden="true">
@@ -1771,7 +1820,7 @@ export default function HoldingsTab({
                       const rect = e.currentTarget.getBoundingClientRect()
                       const scroller = document.getElementById('gt-app-body')
                       const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
-                      setHoldingMenuUp(rect.bottom + 180 > bottomLimit)
+                      setHoldingMenuUp(rect.bottom + 240 > bottomLimit)
                       setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
                     }}
                   >
@@ -1798,6 +1847,22 @@ export default function HoldingsTab({
                         </svg>
                         View details
                       </button>
+                      {onManageBuckets && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            haptics.tap()
+                            setOpenMenuHoldingId(null)
+                            onManageBuckets()
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" />
+                          </svg>
+                          Transfer to goal
+                        </button>
+                      )}
                       {onPreviewTax && (h.transactions ?? []).length > 0 && (
                         <button
                           type="button"
@@ -1866,76 +1931,6 @@ export default function HoldingsTab({
                   )}
                 </div>
               </div>
-              {rowExpanded && (
-                <div className="gt-fund-expand">
-                  <div className="gt-fund-expand-lines">
-                    <span className="gt-fund-expand-line type">
-                      {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'} · {primaryGoalLabel}
-                      {isCombinedRow ? ` (${sourceIds.length} folios combined)` : ''}
-                    </span>
-                    <span className="gt-fund-expand-line">
-                      {pending
-                        ? 'XIRR — pending NAV'
-                        : `XIRR ${xirr != null ? `${(xirr * 100).toFixed(1)}% p.a.` : '— (shows after 7 days)'} · this holding · real (after inflation)`}
-                    </span>
-                    {!pending && dc && (
-                      <span className="gt-fund-expand-line">
-                        <span className="fund-today">Today {dc.amount >= 0 ? '+' : '−'}{inr(Math.abs(dc.amount))}</span>
-                      </span>
-                    )}
-                    <span className="gt-fund-expand-line">Invested {inr(h.invested)}</span>
-                  </div>
-                  <div className="gt-fund-expand-actions">
-                    <button
-                      type="button"
-                      className="gt-mini-btn fund-view-details"
-                      onClick={() => {
-                        haptics.tap()
-                        setOpenFundId(h.id)
-                        document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
-                      }}
-                    >
-                      View details
-                    </button>
-                    {onManageBuckets && (
-                      <button
-                        type="button"
-                        className="gt-mini-btn"
-                        onClick={() => {
-                          haptics.tap()
-                          onManageBuckets()
-                        }}
-                      >
-                        Transfer to goal
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      className="gt-mini-btn"
-                      onClick={() => {
-                        haptics.tap()
-                        onUpdateHoldings(
-                          holdings.map((x) => (sourceIds.includes(x.id) ? { ...x, hidden: !x.hidden } : x)),
-                        )
-                      }}
-                    >
-                      Hide
-                    </button>
-                    {!isCombinedRow && (
-                      <button
-                        type="button"
-                        className="gt-mini-btn danger"
-                        onClick={() => {
-                          haptics.tap()
-                          setConfirmRemoveId(h.id)
-                        }}
-                      >
-                        Remove
-                      </button>
-                    )}
-                  </div>
-                </div>
-              )}
             </div>
           )
         })}
@@ -2219,9 +2214,13 @@ export default function HoldingsTab({
             </div>
             <div className="gt-hero-num" style={{ marginTop: 0 }}>{inr(asset.balance)}</div>
             <p className="gt-sub" style={{ marginTop: 8 }}>
-              {asset.items.length > 0 || assetTxns.length > 0
-                ? `Total invested ${inr(asset.invested)} · ${kpi2Label.toLowerCase()} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
-                : 'No transactions yet — add an entry or transaction below.'}
+              {asset.id === 'fd'
+                ? `Principal ${inr(asset.invested)} · Current value ${inr(asset.balance)}`
+                : asset.id === 'gold'
+                  ? `Current value ${inr(asset.balance)} · Amount paid ${inr(asset.invested)} · Gain ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
+                  : asset.items.length > 0 || assetTxns.length > 0
+                    ? `Total invested ${inr(asset.invested)} · ${kpi2Label.toLowerCase()} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
+                    : 'No transactions yet — add an entry or transaction below.'}
             </p>
             <div className="gt-kpi-pair">
               <div className="gt-kpi">
@@ -2593,7 +2592,7 @@ export default function HoldingsTab({
                     <div className="gt-row">
                       <span className="main">
                         <b>Interest (est., before TDS)</b>
-                        <span>{anyPayout ? 'Payout FD interest is paid out during the tenure, not at maturity' : 'Principal + interest at maturity'}</span>
+                        <span>{anyPayout ? 'Payout FD interest is paid out during the tenure, not at maturity' : 'Interest at maturity (before TDS)'}</span>
                       </span>
                       <span className="amt"><b>{inr(totalInterest)}</b></span>
                     </div>
@@ -3900,6 +3899,85 @@ export default function HoldingsTab({
           document.body,
         )
       })()}
+
+      {folioPickerTarget &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Choose ${folioPickerTarget.name} holding`}
+          >
+            <div
+              className="fixed inset-0"
+              style={{ background: 'rgba(4, 8, 18, 0.55)' }}
+              onClick={() => {
+                haptics.tap()
+                setFolioPickerTarget(null)
+              }}
+            />
+            <div
+              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              style={{
+                background: 'var(--surface)',
+                borderTop: '1px solid var(--border)',
+                borderRadius: '32px 32px 0 0',
+                maxHeight: '88vh',
+                paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                color: 'var(--text)',
+              }}
+            >
+              <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
+              <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 700 }}>Choose holding</h3>
+              <p className="gt-sub" style={{ margin: '0 0 14px' }}>{folioPickerTarget.name}</p>
+              <div className="gt-rows">
+                {folioPickerTarget.rows.map((row) => {
+                  const rowSlices = buckets.flatMap((b) =>
+                    b.members.filter((m) => m.holdingId === row.id).map((m) => ({ bucket: b, percent: m.percent })),
+                  )
+                  const goalLabel = rowSlices.length > 0
+                    ? rowSlices.map((s) => goals.find((g) => g.id === s.bucket.goalId)?.name ?? s.bucket.name).filter((v, i, a) => a.indexOf(v) === i).join(', ')
+                    : 'Unassigned'
+                  const rowBroker = brokerDisplayName(row.broker)
+                  return (
+                    <button
+                      key={row.id}
+                      type="button"
+                      className="gt-row-btn"
+                      onClick={() => {
+                        haptics.tap()
+                        setFolioPickerTarget(null)
+                        setOpenFundId(row.id)
+                        document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                      }}
+                    >
+                      <span className="main">
+                        <b>{goalLabel}</b>
+                        <span>{rowBroker ? `${rowBroker} · ` : ''}Invested {inr(row.invested)}</span>
+                      </span>
+                      <span className="amt">
+                        <span className="gt-amt-label">Current value</span>
+                        <b>{inr(row.currentValue)}</b>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+              <button
+                type="button"
+                className="gt-btn ghost"
+                style={{ marginTop: 14, width: '100%' }}
+                onClick={() => {
+                  haptics.tap()
+                  setFolioPickerTarget(null)
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>,
+          document.body,
+        )}
 
       {brokerTagTarget &&
         createPortal(

@@ -34,11 +34,11 @@ export interface NavPoint {
  * retried — a 4xx (e.g. wrong scheme code) fails fast, no point retrying.
  * Each attempt also gets a 30s timeout so a hung request can't stall a refresh.
  */
-async function fetchJson(url: string, attempts = 3): Promise<unknown> {
+async function fetchJson(url: string, attempts = 3, timeoutMs = 30_000): Promise<unknown> {
   let lastError: unknown = null
   for (let attempt = 1; attempt <= attempts; attempt++) {
     const ctrl = new AbortController()
-    const timer = window.setTimeout(() => ctrl.abort(), 30_000)
+    const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
     try {
       const res = await fetch(url, { signal: ctrl.signal })
       if (!res.ok) {
@@ -244,12 +244,22 @@ export async function fetchNavHistory(schemeCode: number): Promise<NavPoint[]> {
   return rows
 }
 
+const schemeSearchCache = new Map<string, SchemeSearchResult[]>()
+
 export async function searchSchemes(query: string): Promise<SchemeSearchResult[]> {
+  const key = query.trim().toLowerCase()
+  if (!key) return []
+  const cached = schemeSearchCache.get(key)
+  if (cached) return cached
   const json = (await fetchJson(
     `https://api.mfapi.in/mf/search?q=${encodeURIComponent(query)}`,
+    1,
+    7_000,
   )) as { schemeCode: number; schemeName: string }[]
   if (!Array.isArray(json)) return []
-  return json.slice(0, 12).map((s) => ({ schemeCode: s.schemeCode, schemeName: s.schemeName }))
+  const results = json.slice(0, 12).map((s) => ({ schemeCode: s.schemeCode, schemeName: s.schemeName }))
+  schemeSearchCache.set(key, results)
+  return results
 }
 
 /**

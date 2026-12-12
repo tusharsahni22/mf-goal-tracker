@@ -59,12 +59,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
           {mode === 'growth' ? (
-            <>
-              Growth &amp; Profit/Loss —{' '}
-              <strong style={{ color: gain >= 0 ? 'var(--success)' : 'var(--error)' }}>
-                {gain >= 0 ? '+' : ''}{inr(gain)} ({pct(gainPct, 1)})
-              </strong>
-            </>
+            <>Growth &amp; Profit/Loss</>
           ) : (
             <>
               NAV, last 12 months
