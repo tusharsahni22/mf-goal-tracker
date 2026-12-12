@@ -1343,7 +1343,7 @@ nav.bottom-nav,
   gap: 6px;
   flex: 0 0 auto;
   border: 1px solid var(--border);
-  background: var(--primary-soft);
+  background: var(--highlight);
   color: var(--primary);
   border-radius: 999px !important;
   padding: 9px 14px;
@@ -2078,7 +2078,7 @@ nav.bottom-nav,
 }
 .gt-ppf-preview {
   margin-top: 16px;
-  background: var(--primary-soft);
+  background: var(--highlight);
   border-radius: 20px !important;
   padding: 13px 16px;
   font-size: 13.5px;
@@ -2419,7 +2419,7 @@ nav.bottom-nav,
   margin: 0 auto 20px;
   display: grid;
   place-items: center;
-  background: var(--primary-soft);
+  background: var(--highlight);
   color: var(--primary);
 }
 .gt-big-slide .orb svg {
@@ -2458,7 +2458,7 @@ nav.bottom-nav,
   display: flex;
   align-items: center;
   gap: 12px;
-  background: var(--primary-soft);
+  background: var(--highlight);
   border-radius: 24px !important;
   padding: 14px 16px;
   margin-top: 16px;
@@ -2510,7 +2510,7 @@ nav.bottom-nav,
 .gt-redeem-all {
   flex: 0 0 auto;
   border: 1px solid var(--border);
-  background: var(--primary-soft);
+  background: var(--highlight);
   color: var(--primary);
   border-radius: 999px !important;
   padding: 0 18px;

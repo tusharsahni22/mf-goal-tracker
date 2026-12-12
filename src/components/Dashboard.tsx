@@ -1794,16 +1794,14 @@ export default function Dashboard({
                     ? `NAV updated · ${new Date(lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
                     : 'Refresh NAV'}
               </button>
+              <span className="gt-pill gt-pill-gold" style={{ alignSelf: 'center' }}>
+                {st.days > 0 ? `Check-in streak · Day ${st.days}` : 'Check-in streak · Day 1'}
+              </span>
               {selectedStat && (
                 <button type="button" className="on" onClick={() => onSelectGoal(null)}>
                   {selectedStat.goal.name} ×
                 </button>
               )}
-            </div>
-            <div style={{ marginTop: 12 }}>
-              <span className="gt-pill gt-pill-gold">
-                {st.days > 0 ? `Check-in streak · Day ${st.days}` : 'Check-in streak · Day 1'}
-              </span>
             </div>
           </div>
 
@@ -1834,43 +1832,6 @@ export default function Dashboard({
               <b>{onTrackCount} of {goals.length}</b>
               <small>On track = projected to reach its target at the current SIP</small>
             </button>
-          </div>
-
-          {/* Check-in streak (prototype .streak-card + .week-strip) */}
-          <div>
-            <div className="gt-sec-head">
-              <h3>Check-in streak</h3>
-              <span className="gt-pill gt-pill-gold">Day {Math.max(1, st.days)}</span>
-            </div>
-            <div className="gt-streak-card">
-              <b style={{ fontSize: 15 }}>
-                {st.days > 0 ? `${st.days} day${st.days === 1 ? '' : 's'} in a row` : 'Start your streak today'}
-              </b>
-              <p className="gt-sub" style={{ marginTop: 5 }}>
-                Days you opened the app and refreshed your NAV. Stored only on this device.
-              </p>
-              <div className="gt-week-strip">
-                {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((d, i) => {
-                  const todayIdx = (new Date().getDay() + 6) % 7
-                  const streakLen = Math.max(1, Math.min(7, st.days || 1))
-                  const done = i <= todayIdx && i > todayIdx - streakLen
-                  return (
-                    <span key={i} className="day">
-                      <span className={`dot ${done ? 'done' : ''}`}>
-                        {done ? (
-                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                            <path d="m4.5 12.5 5 5 10-11" />
-                          </svg>
-                        ) : (
-                          d
-                        )}
-                      </span>
-                      <span className="dl">{['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i]}</span>
-                    </span>
-                  )
-                })}
-              </div>
-            </div>
           </div>
 
           {/* Needs attention feed */}
