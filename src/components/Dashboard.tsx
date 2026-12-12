@@ -1989,6 +1989,13 @@ export default function Dashboard({
                   {[...summary.items].sort((a,b)=> (a.expectedDate < localDateString() ? 1:0) - (b.expectedDate < localDateString() ? 1:0) || a.expectedDate.localeCompare(b.expectedDate)).slice(0, 3).map((item) => {
                     const isMissed = item.status === 'missed'
                     const isDone = item.status === 'done'
+                    // Next 30 days: a SIP already done this month rolls to next month
+                    const dueDate = (() => {
+                      if (!isDone) return item.expectedDate
+                      const d = new Date(item.expectedDate + 'T00:00:00')
+                      d.setMonth(d.getMonth() + 1)
+                      return d.toISOString().slice(0, 10)
+                    })()
                     return (
                       <button key={item.sip.id} type="button" className="gt-row" onClick={onOpenSips}>
                         <span className={`ic ${isMissed ? 'gt-ic-amber' : isDone ? 'gt-ic-green' : 'gt-ic-blue'}`} aria-hidden>
@@ -1998,13 +2005,13 @@ export default function Dashboard({
                         </span>
                         <span className="main">
                           <b className="truncate">{item.sip.name}</b>
-                          <span>Due {fmtDate(item.expectedDate)}</span>
+                          <span>Due {fmtDate(dueDate)}</span>
                         </span>
                         <span className="amt">
                           <b>{inr(item.sip.amount)}</b>
                           <span>
                             <span className={`gt-pill ${isMissed ? 'gt-pill-amber' : isDone ? 'gt-pill-green' : 'gt-pill-grey'}`}>
-                              {isMissed ? 'Missed' : isDone ? 'Done' : 'Monthly'}
+                              {isMissed ? 'Missed' : isDone ? 'Upcoming' : 'Monthly'}
                             </span>
                           </span>
                         </span>
