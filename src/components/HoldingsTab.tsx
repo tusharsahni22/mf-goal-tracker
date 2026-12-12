@@ -2877,8 +2877,8 @@ export default function HoldingsTab({
       })()}
 
       {editingHoldingId && (
-        <div className="sheet-backdrop" onClick={() => setEditingHoldingId(null)}>
-          <div className="sheet" role="dialog" aria-label="Edit holding" onClick={(ev) => ev.stopPropagation()}>
+        <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Edit holding"><button className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60" aria-label="Cancel" onClick={() => setEditingHoldingId(null)} />
+          <div className="absolute inset-x-4 bottom-24 mx-auto max-w-md rounded-3xl border p-5 shadow-xl" style={{ background: 'var(--surface)', borderColor: 'var(--border)', color: 'var(--text)' }}>
             <div className="sheet-head"><h3>Edit holding</h3></div>
             <div className="sheet-body">
               <label>Name<input value={editDraft.name} onChange={(e) => setEditDraft({ ...editDraft, name: e.target.value })} /></label>
