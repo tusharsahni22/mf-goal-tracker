@@ -39,7 +39,7 @@
   --row: #192840;
   --primary: #D4AF37;
   --primary-hover: #C9A227;
-  --primary-soft: rgba(212,175,55,.14);
+  --primary-soft: #192840;
   --primary-glow: rgba(212,175,55,0.28);
   --primary-light: #E7C65C;
   --on-primary: #0B1526;
@@ -112,7 +112,7 @@
   --row: #f3e4e2;
   --primary: #d52b1e;
   --primary-hover: #b82418;
-  --primary-soft: rgba(213,43,30,.09);
+  --primary-soft: #f3e4e2;
   --primary-glow: #d52b1e38;
   --primary-light: #e24436;
   --on-primary: #ffffff;

@@ -186,7 +186,7 @@ export default function GoalCharts({
                   <span style={{ color: 'var(--text-primary)' }}>{finishDateISO(baseFinishMonths) ? fmtDate(finishDateISO(baseFinishMonths) as string) : '—'} ({baseFinishMonths} months)</span>
                 </p>
                 <div className="mt-1 h-2.5 overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-                  <div className="animate-bar h-full rounded-full" style={{ width: '100%', background: '#9ca3af' }} />
+                  <div className="animate-bar h-full rounded-full" style={{ width: '100%', background: 'var(--highlight)' }} />
                 </div>
               </div>
               {/* Comparison row only when extra SIP is actually added — at
