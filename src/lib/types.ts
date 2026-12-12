@@ -104,7 +104,8 @@ export interface Goal {
   /**
    * Safe goal — its money must never move into equity (Emergency, Gold
    * Reserve). Rebalance targets 0% equity for safe goals; a drift only ever
-   * moves equity back to safe. Set explicitly, never name-matched.
+   * moves equity back to safe. Set via the Safe toggle; Emergency / Gold
+   * Reserve goals are also treated as safe by name (see isSafeGoal).
    */
   safe?: boolean
 }

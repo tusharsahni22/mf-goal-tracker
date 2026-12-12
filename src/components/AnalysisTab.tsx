@@ -5,7 +5,7 @@ import { classifyHolding, dayChangeForHolding, fifoGains, rebalanceRecommendatio
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
-import { computeGoalStats } from '../lib/goals'
+import { computeGoalStats, isSafeGoal } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
 import { buildLots, holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
 import { fetchSchemeExitLoad, type ExitLoadRule } from '../lib/exitLoad'
@@ -91,6 +91,8 @@ function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
       return { label: '—', tone: 'grey' }
     case 'on-track':
       return { label: 'Keep', tone: 'mint' }
+    case 'due-soon':
+      return { label: 'Due soon — keep in safe', tone: 'mint' }
     case 'equity-to-safe':
       return {
         label: `Move ${inr(r.moveAmount)} — safe (liquid / debt)`,
@@ -107,6 +109,7 @@ function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
 function driftText(r: { action: RebalanceAction; drift: number }): string {
   if (r.action === 'no-holdings') return 'No holdings'
   if (r.action === 'on-track') return 'On target'
+  if (r.action === 'due-soon') return 'Due soon — keep in safe'
   return r.drift > 0
     ? `Equity +${pct(Math.abs(r.drift), 0)} over`
     : `Equity −${pct(Math.abs(r.drift), 0)} under`
@@ -453,7 +456,7 @@ export default function AnalysisTab({
       currentEquityPct,
       monthsLeft: s.monthsLeft,
       current: s.current,
-      safe: s.goal.safe,
+      safe: isSafeGoal(s.goal),
     })
     return { ...s, ...rec }
   })
@@ -967,7 +970,7 @@ export default function AnalysisTab({
       {/* 2 · Rebalance: the actual moves, per goal */}
       <section className="gt-analysis-section scroll-mt-24" id="rebalanceSection" ref={rebalanceSectionRef} aria-label="Rebalance">
         {(() => {
-          const suggestionCount = rebalance.filter((r) => r.action !== 'on-track' && r.action !== 'no-holdings').length
+          const suggestionCount = rebalance.filter((r) => r.action === 'equity-to-safe' || r.action === 'safe-to-equity').length
           return (
             <>
               <div className="gt-sec-head">
@@ -980,7 +983,7 @@ export default function AnalysisTab({
               <div className="gt-rows">
                 {rebalance.map((r) => {
                   const a = rebalanceAction(r)
-                  const onTarget = r.action === 'on-track'
+                  const onTarget = r.action === 'on-track' || r.action === 'due-soon'
                   const noHoldings = r.action === 'no-holdings'
                   const toDebt = r.action === 'equity-to-safe'
                   return (
@@ -998,7 +1001,17 @@ export default function AnalysisTab({
                       </span>
                       <span className="main">
                         <b>{r.goal.name}</b>
-                        <span>{onTarget ? 'On target — allocation within band' : noHoldings ? 'No holdings linked' : a.label}</span>
+                        <span>
+                          {r.action === 'due-soon'
+                            ? 'Due soon — keep in safe'
+                            : onTarget
+                              ? 'On target — allocation within band'
+                              : noHoldings
+                                ? 'No holdings linked'
+                                : a.label}
+                          {!noHoldings &&
+                            ` · Current equity ${Math.round(r.currentEquityPct)}% · Target ${r.targetEquityPct}% · ${r.monthsLeft} months left`}
+                        </span>
                       </span>
                       {onTarget ? (
                         <span className="gt-pill green">Keep</span>

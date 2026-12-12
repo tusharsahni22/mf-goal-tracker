@@ -94,7 +94,7 @@ export function glideEquityPct(monthsLeft: number): number {
   return 80
 }
 
-export type RebalanceAction = 'no-holdings' | 'on-track' | 'equity-to-safe' | 'safe-to-equity'
+export type RebalanceAction = 'no-holdings' | 'on-track' | 'due-soon' | 'equity-to-safe' | 'safe-to-equity'
 
 export interface RebalanceRecommendation {
   /** Effective target equity % — 0 for safe goals, else the glide path. */
@@ -128,9 +128,12 @@ export function rebalanceRecommendation(opts: {
     return { targetEquityPct, currentEquityPct: opts.currentEquityPct, drift, moveAmount: 0, action: 'on-track' }
   }
   const action: RebalanceAction = drift > 0 ? 'equity-to-safe' : 'safe-to-equity'
-  // Never recommend moving money into equity when a goal is under 12 months away.
-  if (action === 'safe-to-equity' && opts.monthsLeft < 12) {
-    return { targetEquityPct, currentEquityPct: opts.currentEquityPct, drift, moveAmount: 0, action: 'on-track' }
+  // Never recommend moving money into equity when a goal is 12 months or less
+  // away (matches the goal-detail "Safe · under 12 months out" label). This is
+  // reported as 'due-soon', not 'on-track': the allocation may be far from the
+  // glide target, it is simply too late to add equity risk.
+  if (action === 'safe-to-equity' && opts.monthsLeft <= 12) {
+    return { targetEquityPct, currentEquityPct: opts.currentEquityPct, drift, moveAmount: 0, action: 'due-soon' }
   }
   return {
     targetEquityPct,

@@ -9,7 +9,7 @@ import { metalCurrentValue } from './lib/assets'
 import { completeCashflowsForXirr, xirr } from './lib/xirr'
 import { classifyHolding, dayChangeForHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
-import { computeGoalStats } from './lib/goals'
+import { computeGoalStats, withSafeGoalDefaults } from './lib/goals'
 import {
   addHoldingToGoalBucket,
   allocationsFromBuckets,
@@ -471,6 +471,7 @@ export default function App() {
             }
             setState({
               ...cloud,
+              goals: withSafeGoalDefaults(cloud.goals ?? []),
               buckets: hydratedBuckets,
               allocations: syncedAllocations,
               nominees: mergedNominees,
@@ -529,6 +530,7 @@ export default function App() {
             }
             setState({
               ...cloud,
+              goals: withSafeGoalDefaults(cloud.goals ?? []),
               buckets: hydratedBuckets,
               allocations: syncedAllocations,
               nominees: mergedNominees,
@@ -1621,7 +1623,7 @@ export default function App() {
                 hydratedBuckets.length > 0
                   ? allocationsFromBuckets(hydratedBuckets, s.holdings ?? [], s.goals ?? [])
                   : (s.allocations ?? {})
-              update({ ...s, buckets: hydratedBuckets, allocations: syncedAllocations })
+              update({ ...s, goals: withSafeGoalDefaults(s.goals ?? []), buckets: hydratedBuckets, allocations: syncedAllocations })
               showNotice(
                 `Backup restored — ${s.holdings.length} holdings, ${s.goals.length} goals, ${hydratedBuckets.length} buckets.`,
               )

@@ -14,6 +14,25 @@ export function goalOnTrack(s: GoalStats): boolean {
   return Number.isFinite(months) && months <= s.monthsLeft
 }
 
+/** Goal names that must always stay in liquid/safe funds. Emergency money and
+ *  a gold reserve are never equity money, whatever the glide path says. */
+export function isSafeGoalName(name: string): boolean {
+  return /\bemergency\b/i.test(name) || /gold reserve/i.test(name)
+}
+
+/** Effective safe flag: explicit toggle, or a safe-by-name goal whose flag was
+ *  never set (new goals defaulted to not-safe, so an "Emergency fund" created
+ *  in the UI was told to move money into equity — Dec 2026 bug). */
+export function isSafeGoal(goal: Goal): boolean {
+  return goal.safe === true || isSafeGoalName(goal.name)
+}
+
+/** Migration: persist safe=true on safe-by-name goals so the flag is explicit
+ *  in saved/cloud data from now on. Idempotent. */
+export function withSafeGoalDefaults(goals: Goal[]): Goal[] {
+  return goals.map((g) => (g.safe !== true && isSafeGoalName(g.name) ? { ...g, safe: true } : g))
+}
+
 const MONTH_RE = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+20(\d\d)\b/
 /** "Mar '27" from a goal note like "…from Mar 2027…", else null. */
 export function startsFromNote(note?: string | null): string | null {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PrototypeLineChart } from './charts'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats } from '../lib/goals'
+import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, isSafeGoal, isSafeGoalName, type GoalStats } from '../lib/goals'
 import GoalCharts from './GoalCharts'
 import CashOutPlanSection from './CashOutPlanSection'
 import Explain from './Explain'
@@ -621,8 +621,8 @@ export default function GoalsTab({
           </button>
           <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.()}>
             <span>Glide path</span>
-            <b>{s.monthsLeft <= 12 ? 'Safe (liquid / debt)' : 'Equity-heavy'}</b>
-            <small>{s.monthsLeft <= 12 ? 'Safe = liquid/debt share · under 12 months out' : `Target equity ${equityTarget}% · Safe = liquid/debt share`}</small>
+            <b>{isSafeGoal(g) || s.monthsLeft <= 12 ? 'Safe (liquid / debt)' : 'Equity-heavy'}</b>
+            <small>{isSafeGoal(g) ? 'Safe goal · target equity 0% · Safe = liquid/debt share' : s.monthsLeft <= 12 ? 'Safe = liquid/debt share · under 12 months out' : `Target equity ${equityTarget}% · Safe = liquid/debt share`}</small>
           </button>
         </div>
 
@@ -1057,7 +1057,11 @@ export default function GoalsTab({
                 id="gfName"
                 placeholder="e.g. Home down payment"
                 value={draft.name}
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
+                onChange={(e) => {
+                  const name = e.target.value
+                  // Emergency / Gold Reserve goals default to Safe on creation.
+                  setDraft({ ...draft, name, safe: creating && isSafeGoalName(name) ? true : draft.safe })
+                }}
                 autoComplete="off"
               />
             </div>

@@ -4,7 +4,7 @@ import {
   riskFromNavHistory,
   survivalPctLabel,
 } from '../analysis'
-import { goalOnTrack, goalStatusPill, startsFromNote, type GoalStats } from '../goals'
+import { goalOnTrack, goalStatusPill, isSafeGoal, startsFromNote, withSafeGoalDefaults, type GoalStats } from '../goals'
 
 function stat(over: Partial<GoalStats> & { goal: GoalStats['goal'] }): GoalStats {
   return {
@@ -101,6 +101,34 @@ describe('redesign — rebalance safe-goal rule', () => {
   it('drift under 5pts is on track (no churn on small moves)', () => {
     const r = rebalanceRecommendation({ currentEquityPct: 52, monthsLeft: 24, current: 100000 })
     expect(r.action).toBe('on-track')
+  })
+
+  it('goal due within 12 months is due-soon, never safe-to-equity (Sister Marriage case)', () => {
+    for (const monthsLeft of [0, 3, 12]) {
+      const r = rebalanceRecommendation({ currentEquityPct: 0, monthsLeft, current: 499108 })
+      expect(r.action).toBe('due-soon')
+      expect(r.moveAmount).toBe(0)
+    }
+    // 13 months is outside the guard and may move to equity.
+    const r = rebalanceRecommendation({ currentEquityPct: 0, monthsLeft: 13, current: 100000 })
+    expect(r.action).toBe('safe-to-equity')
+  })
+
+  it('Emergency / Gold Reserve goals are safe by name even when the flag was never set', () => {
+    const emergency = { id: 'e', name: 'Emergency fund', targetAmount: 1000000, targetDate: '2027-12-31', safe: false }
+    const gold = { id: 'g', name: 'Gold Reserve', targetAmount: 500000, targetDate: '2036-11-30' }
+    const marriage = { id: 'm', name: 'Marriage', targetAmount: 1500000, targetDate: '2030-03-31', safe: false }
+    expect(isSafeGoal(emergency)).toBe(true)
+    expect(isSafeGoal(gold)).toBe(true)
+    expect(isSafeGoal(marriage)).toBe(false)
+    const migrated = withSafeGoalDefaults([emergency, gold, marriage])
+    expect(migrated[0].safe).toBe(true)
+    expect(migrated[1].safe).toBe(true)
+    expect(migrated[2].safe).toBe(false)
+    // The migrated Emergency goal can never be told to move into equity.
+    const r = rebalanceRecommendation({ currentEquityPct: 0, monthsLeft: 13, current: 10105, safe: isSafeGoal(migrated[0]) })
+    expect(r.action).toBe('on-track')
+    expect(r.targetEquityPct).toBe(0)
   })
 })
 

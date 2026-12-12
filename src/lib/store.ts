@@ -1,6 +1,7 @@
 import type { AppState } from './types'
 import { emptyState } from './seed'
 import { bucketsFromAllocations, migrateBucketShapes } from './buckets'
+import { withSafeGoalDefaults } from './goals'
 
 // v2 storage key — v1 stored the 29 Nov 2026 seed as the default, which v2
 // removes. A fresh v2 install starts EMPTY; old v1 data is not carried over.
@@ -30,6 +31,7 @@ export function loadState(): AppState {
     if (!Array.isArray(parsed.navFailedFunds)) parsed.navFailedFunds = []
     if (!Array.isArray(parsed.goalEvents)) parsed.goalEvents = []
     if (!Array.isArray(parsed.checkIns)) parsed.checkIns = []
+    parsed.goals = withSafeGoalDefaults(parsed.goals)
     return parsed
   } catch {
     return emptyState()
@@ -66,6 +68,7 @@ export function importJson(text: string): AppState {
   if (!Array.isArray(parsed.navFailedFunds)) parsed.navFailedFunds = []
   if (!Array.isArray(parsed.goalEvents)) parsed.goalEvents = []
   if (!Array.isArray(parsed.checkIns)) parsed.checkIns = []
+  parsed.goals = withSafeGoalDefaults(parsed.goals)
   return parsed
 }
 
