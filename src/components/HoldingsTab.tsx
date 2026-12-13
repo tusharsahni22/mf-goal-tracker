@@ -11,6 +11,12 @@ import { brokerDisplayName } from '../lib/broker'
 import { getNominees, normalizeFolioKey } from '../lib/nominees'
 import { combineSameHoldings, countDuplicateGroups, normalizeFundKey } from '../lib/holdingsMerge'
 import { combinedLinkShares } from '../lib/linkShares'
+import {
+  detailActionForHoldingRow,
+  resolveFundDetail,
+  singleFundDetail,
+  type FundDetailSelection,
+} from '../lib/holdingDetail'
 import { rateStale, resolveInterestRates, updateRateEntry } from '../lib/rates'
 import { ppfMaturityFromOpened, projectEpfValue, projectPpfValue } from './InterestRatesTab'
 import {
@@ -437,7 +443,7 @@ export default function HoldingsTab({
   }, [displayHoldings, sourceIdsByPrimaryId, buckets, holdings, listSearch, listType, listLink, listSort])
 
   const [activeAssetIdx, setActiveAssetIdx] = useState(0)
-  const [openFundId, setOpenFundId] = useState<string | null>(null)
+  const [openFund, setOpenFund] = useState<FundDetailSelection | null>(null)
   const [openAssetScreenId, setOpenAssetScreenId] = useState<AssetType | null>(null)
   const [showHiddenMf, setShowHiddenMf] = useState(false)
   const [showHiddenAssetEntries, setShowHiddenAssetEntries] = useState(false)
@@ -567,7 +573,7 @@ export default function HoldingsTab({
   // Scroll to top when entering or leaving Fund Detail / Asset Account screens.
   const prevSubScreenRef = useRef<string | null>(null)
   useEffect(() => {
-    const cur = openAssetScreenId ? `asset:${openAssetScreenId}` : openFundId ? `fund:${openFundId}` : null
+    const cur = openAssetScreenId ? `asset:${openAssetScreenId}` : openFund ? `fund:${openFund.holdingId}:${openFund.combined ? 'combined' : 'single'}` : null
     if (prevSubScreenRef.current === cur) return
     prevSubScreenRef.current = cur
     const raf = window.requestAnimationFrame(() => {
@@ -576,18 +582,18 @@ export default function HoldingsTab({
       window.scrollTo(0, 0)
     })
     return () => window.cancelAnimationFrame(raf)
-  }, [openFundId, openAssetScreenId])
+  }, [openFund, openAssetScreenId])
 
   // Redirected from Today's change popup: open the dedicated Fund Detail or Asset Account view.
   useEffect(() => {
     if (!focusHoldingId) return
     const target = holdings.find((x) => x.id === focusHoldingId)
     if (target && (target.assetType ?? 'mf') !== 'mf') {
-      setOpenFundId(null)
+      setOpenFund(null)
       setOpenAssetScreenId(target.assetType!)
     } else {
       setOpenAssetScreenId(null)
-      setOpenFundId(focusHoldingId)
+      setOpenFund(singleFundDetail(focusHoldingId))
     }
     onFocusConsumed?.()
   }, [focusHoldingId, holdings, onFocusConsumed])
@@ -764,12 +770,13 @@ export default function HoldingsTab({
 
   return (
     <div className="space-y-6">
-      {openFundId && !openAssetScreenId ? (() => {
-        const h = displayHoldings.find((x) => x.id === openFundId) ?? holdings.find((x) => x.id === openFundId)
-        if (!h) {
-          setOpenFundId(null)
+      {openFund && !openAssetScreenId ? (() => {
+        const resolved = resolveFundDetail(openFund, holdings, displayHoldings, sourceIdsByPrimaryId)
+        if (!resolved) {
+          setOpenFund(null)
           return null
         }
+        const h = resolved.holding
         const pending = h.valuePending === true
         const gain = pending ? 0 : h.currentValue - h.invested
         const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
@@ -781,10 +788,7 @@ export default function HoldingsTab({
               ? [{ date: h.purchaseDate, amount: h.invested }]
               : []
         const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
-        const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
-        const sourceHoldings = sourceIds
-          .map((id) => holdings.find((x) => x.id === id))
-          .filter((x): x is Holding => Boolean(x))
+        const sourceHoldings = resolved.sourceHoldings
         // Member percents are per-folio, so combined shares are value-weighted
         // (two folios at 100% to one goal = 100% of the combined holding).
         const { shares: linkShares, assignedPct } = combinedLinkShares(
@@ -810,7 +814,7 @@ export default function HoldingsTab({
               className="gt-ppf-back"
               onClick={() => {
                 haptics.tap()
-                setOpenFundId(null)
+                setOpenFund(null)
               }}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -985,7 +989,7 @@ export default function HoldingsTab({
                   className="gt-mini-btn"
                   onClick={() => {
                     haptics.tap()
-                    setOpenFundId(null)
+                    setOpenFund(null)
                     onManageBuckets()
                   }}
                 >
@@ -1815,8 +1819,9 @@ export default function HoldingsTab({
                   onClick={() => {
                     haptics.tap()
                     setOpenMenuHoldingId(null)
-                    if (isCombinedRow) {
-                      const rows = sourceIds
+                    const action = detailActionForHoldingRow(h.id, sourceIds, combineView)
+                    if (action.kind === 'picker') {
+                      const rows = action.sourceIds
                         .map((id) => holdings.find((x) => x.id === id))
                         .filter((x): x is Holding => Boolean(x))
                       if (rows.length > 1) {
@@ -1824,7 +1829,7 @@ export default function HoldingsTab({
                         return
                       }
                     }
-                    setOpenFundId(h.id)
+                    setOpenFund(singleFundDetail(h.id))
                     document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
                   }}
                 >
@@ -1884,7 +1889,17 @@ export default function HoldingsTab({
                         onClick={() => {
                           haptics.tap()
                           setOpenMenuHoldingId(null)
-                          setOpenFundId(h.id)
+                          const action = detailActionForHoldingRow(h.id, sourceIds, combineView)
+                          if (action.kind === 'picker') {
+                            const rows = action.sourceIds
+                              .map((id) => holdings.find((x) => x.id === id))
+                              .filter((x): x is Holding => Boolean(x))
+                            if (rows.length > 1) {
+                              setFolioPickerTarget({ name: fullSchemeName, rows })
+                              return
+                            }
+                          }
+                          setOpenFund(singleFundDetail(h.id))
                           document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
                         }}
                       >
@@ -4089,7 +4104,7 @@ export default function HoldingsTab({
                       onClick={() => {
                         haptics.tap()
                         setFolioPickerTarget(null)
-                        setOpenFundId(row.id)
+                        setOpenFund(singleFundDetail(row.id))
                         document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
                       }}
                     >
