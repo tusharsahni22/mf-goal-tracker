@@ -3,54 +3,48 @@ import { planCashOut } from '../lib/cashout'
 import SlabSelector from './SlabSelector'
 import { fmtDate, inr, monthsUntil } from '../lib/format'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
+import { holdingPickerSub } from '../lib/pickerLabels'
 
 interface CashOutPlanSectionProps {
   goal: Goal
+  goals: Goal[]
   holdings: Holding[]
   allocations: Allocations
   buckets: Bucket[]
+  slabRate: number
+  onUpdateSlabRate: (r: number) => void
+  cashOutDone: Record<string, Record<string, boolean>>
+  onUpdateCashOutDone: (next: Record<string, Record<string, boolean>>) => void
   onLinkFunds?: () => void
 }
 
 export default function CashOutPlanSection({
   goal,
+  goals,
   holdings,
   allocations,
   buckets,
+  slabRate,
+  onUpdateSlabRate,
+  cashOutDone,
+  onUpdateCashOutDone,
   onLinkFunds,
 }: CashOutPlanSectionProps) {
   const [splitAcrossFy, setSplitAcrossFy] = useState(false)
-  const [slabRate, setSlabRate] = useState(0.3)
   const [copied, setCopied] = useState(false)
-  const storageKey = `mf-goal-tracker-cashout-${goal.id}`
-  const [doneSteps, setDoneSteps] = useState<Record<string, boolean>>(() => {
-    try {
-      const raw = localStorage.getItem(storageKey)
-      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {}
-    } catch {
-      return {}
-    }
-  })
-
+  // Step ticks live in AppState (fault 46): synced, backed up, cleared
+  // on sign-out/restore with everything else.
+  const doneSteps = cashOutDone[goal.id] ?? {}
   const toggleStep = (holdingId: string) => {
-    setDoneSteps((prev) => {
-      const next = { ...prev, [holdingId]: !prev[holdingId] }
-      try {
-        localStorage.setItem(storageKey, JSON.stringify(next))
-      } catch {
-        // ignore
-      }
-      return next
+    onUpdateCashOutDone({
+      ...cashOutDone,
+      [goal.id]: { ...doneSteps, [holdingId]: !doneSteps[holdingId] },
     })
   }
-
   const resetSteps = () => {
-    setDoneSteps({})
-    try {
-      localStorage.removeItem(storageKey)
-    } catch {
-      // ignore
-    }
+    const next = { ...cashOutDone }
+    delete next[goal.id]
+    onUpdateCashOutDone(next)
   }
 
   const plan = useMemo(
@@ -146,7 +140,7 @@ export default function CashOutPlanSection({
         </button>
       </div>
 
-      <SlabSelector slabRate={slabRate} onChange={setSlabRate} />
+      <SlabSelector slabRate={slabRate} onChange={onUpdateSlabRate} />
 
       <div className={`gt-banner ${plan.totalTax <= 0 ? 'green' : 'gold'}`}>
         <b>
@@ -177,6 +171,10 @@ export default function CashOutPlanSection({
                   {st.name}
                 </b>
                 <span>
+                  {(() => {
+                    const h = holdings.find((x) => x.id === st.holdingId)
+                    return h ? `${holdingPickerSub(h, buckets, goals)} · ` : ''
+                  })()}
                   Gain {inr(st.gain)} · {st.settlesIn}
                 </span>
                 <span>

@@ -2,30 +2,8 @@ import { localDateString } from './format'
 import { isStpDescription, nextInstalmentDate, totalMonthlySip } from './sips'
 import type { Holding, SipEntry } from './types'
 
-const EXCLUDED_KEY = 'mf-goal-tracker-excluded-sips'
-
-export function getExcludedSipIds(): string[] {
-  try {
-    const raw = localStorage.getItem(EXCLUDED_KEY)
-    const parsed = raw ? (JSON.parse(raw) as unknown) : []
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
-  } catch {
-    return []
-  }
-}
-
-export function setSipExcluded(holdingId: string, excluded: boolean): string[] {
-  const cur = new Set(getExcludedSipIds())
-  if (excluded) cur.add(holdingId)
-  else cur.delete(holdingId)
-  const next = [...cur]
-  try {
-    localStorage.setItem(EXCLUDED_KEY, JSON.stringify(next))
-  } catch {
-    // ignore
-  }
-  return next
-}
+// Excluded-SIP ids live in AppState.excludedSipIds (faults 42/48) —
+// callers pass them in; there is no localStorage side key any more.
 
 export type SipMatchStatus = 'done' | 'missed' | 'due-today' | 'upcoming' | 'unknown'
 
@@ -69,7 +47,7 @@ export function detectMissedSips(
   opts?: { asOf?: string; excludedHoldingIds?: string[] },
 ): MissedSipSummary {
   const asOf = opts?.asOf ?? localDateString()
-  const excluded = new Set(opts?.excludedHoldingIds ?? getExcludedSipIds())
+  const excluded = new Set(opts?.excludedHoldingIds ?? [])
 
   let latestCasDate: string | null = null
   for (const h of holdings) {

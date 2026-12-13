@@ -42,6 +42,7 @@ import { Collapsible } from './Accordion'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
 import { resolveBucketFocus, type BucketFocus } from '../lib/bucketFocus'
+import { goalSelectLabel, holdingPickerLabel, holdingPickerSub } from '../lib/pickerLabels'
 
 const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmark proxy)
 
@@ -149,6 +150,7 @@ function shortFundName(name: string): string {
 }
 
 export default function AnalysisTab({
+  isActive = true,
   holdings,
   goals,
   allocations,
@@ -161,10 +163,13 @@ export default function AnalysisTab({
   onTaxFocusConsumed,
   focusRedeemNonce,
   onRedeemFocusConsumed,
+  slabRate,
+  onUpdateSlabRate,
   returnLabel,
   onReturnToSource,
   onImportCas,
 }: {
+  isActive?: boolean
   holdings: Holding[]
   goals: Goal[]
   allocations: Allocations
@@ -178,12 +183,20 @@ export default function AnalysisTab({
   onTaxFocusConsumed?: () => void
   focusRedeemNonce?: number
   onRedeemFocusConsumed?: () => void
+  /** Shared tax-slab assumption from planner settings (fault 42). */
+  slabRate: number
+  onUpdateSlabRate: (r: number) => void
   /** "Back to <goal/holding>" for the scoped-editor banner. */
   returnLabel?: string
   onReturnToSource?: () => void
   /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
   onImportCas?: () => void
 }) {
+  // Keep-alive tabs (fault 47): portaled sheets hide while their tab is
+  // inactive instead of floating over the tab the user moved to; the
+  // draft/sheet state itself survives for the return.
+  const portalIfActive = (...args: Parameters<typeof createPortal>) =>
+    isActive ? createPortal(...args) : null
   const [histories, setHistories] = useState<Record<number, NavPoint[]>>({})
   const [nifty, setNifty] = useState<NavPoint[] | null>(null)
   const [loading, setLoading] = useState(false)
@@ -371,7 +384,6 @@ export default function AnalysisTab({
   const [redeemId, setRedeemId] = useState<string | null>(null)
   const [redeemMode, setRedeemMode] = useState<'amount' | 'units'>('amount')
   const [redeemInput, setRedeemInput] = useState('50000')
-  const [slabRate, setSlabRate] = useState(0.3)
   const [vsRange, setVsRange] = useState<'6M' | '1Y' | 'All'>('1Y')
   const [analysisRange, setAnalysisRange] = useState<'1M' | '6M' | '1Y' | 'All'>('1Y')
   const [cashflowMode, setCashflowMode] = useState<'both' | 'in' | 'out'>('both')
@@ -1796,7 +1808,7 @@ export default function AnalysisTab({
         )}
       </section>
 
-      {showUnassignedDetail && createPortal(
+      {showUnassignedDetail && portalIfActive(
         <div className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label="Unassigned holdings">
           <div className="fixed inset-0" style={{ background: 'rgba(4, 8, 18, 0.55)' }} onClick={() => setShowUnassignedDetail(false)} aria-hidden />
           <div className="gt-sheet-panel relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border" style={{ background: 'var(--surface)', borderColor: 'var(--border)', maxHeight: '85dvh', overflowY: 'auto' }}>
@@ -1836,7 +1848,7 @@ export default function AnalysisTab({
         const g = goals.find((x) => x.id === b.goalId)
         const total = bucketValue(b, holdings).current
         const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
-        return createPortal(
+        return portalIfActive(
           <div
             className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
             role="dialog"
@@ -2024,7 +2036,7 @@ export default function AnalysisTab({
                 ? 'Give the bucket a name to finish.'
                 : 'Ready to save.'
 
-        return createPortal(
+        return portalIfActive(
           <div
             className="fixed inset-x-0 z-[100] flex items-end justify-center sm:items-center"
             style={
@@ -2095,7 +2107,7 @@ export default function AnalysisTab({
                   <option value="">Unlinked (no goal)</option>
                   {goals.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {goalEmoji(g)} {g.name}
+                      {goalEmoji(g)} {goalSelectLabel(g, goals)}
                     </option>
                   ))}
                 </select>
@@ -2113,7 +2125,7 @@ export default function AnalysisTab({
                     >
                       {availableHoldings.map((h) => (
                         <option key={h.id} value={h.id}>
-                          {h.name} · {inr(h.currentValue)}
+                          {holdingPickerLabel(h, buckets, goals)}
                         </option>
                       ))}
                     </select>
@@ -2163,7 +2175,7 @@ export default function AnalysisTab({
                             {isScopeHolding && <span className="gt-pill gold" style={{ marginLeft: 8 }}>This holding</span>}
                           </b>
                           <span>
-                            {inr(inBucketAmt)} in this bucket
+                            {holdingPickerSub(h, buckets, goals)} · {inr(inBucketAmt)} in this bucket
                             {maxAllowed < 100 ? ` · max ${maxAllowed}% free` : ''}
                           </span>
                         </span>
@@ -2277,7 +2289,7 @@ export default function AnalysisTab({
             : `≈ ${fmtU(Math.min(parsedNum, maxVal) / navPrice)} units at NAV ₹${navPrice.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
           : ''
 
-        return createPortal(
+        return portalIfActive(
         <div
           className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
           role="dialog"
@@ -2313,7 +2325,7 @@ export default function AnalysisTab({
             <p className="gt-sub mt-1">
               Oldest units are sold first (FIFO). Pick a fund, then an amount or units, to see the tax before you redeem.
             </p>
-            <SlabSelector slabRate={slabRate} onChange={setSlabRate} />
+            <SlabSelector slabRate={slabRate} onChange={onUpdateSlabRate} />
             <div className="gt-field">
               <label htmlFor="redeemFundSel">Fund</label>
               <select

@@ -11,6 +11,7 @@ interface GoalPayload {
   monthlySip?: number
   note?: string
   isRetirement?: boolean
+  isEmergency?: boolean
   safe?: boolean
   icon?: string | null
 }
@@ -28,6 +29,7 @@ function sanitizeGoal(raw: unknown): GoalPayload | null {
     monthlySip: typeof g.monthlySip === 'number' ? g.monthlySip : Number(g.monthlySip) || 0,
     note: typeof g.note === 'string' ? g.note : '',
     isRetirement: Boolean(g.isRetirement),
+    isEmergency: Boolean(g.isEmergency),
     safe: Boolean(g.safe),
     icon: typeof g.icon === 'string' && g.icon ? g.icon : null,
   }

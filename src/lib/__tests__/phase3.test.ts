@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { monthlyBuyList, splitWindfall } from '../buyList'
-import { getInvestLink, saveInvestLink } from '../investLinks'
+import { getInvestLinkFrom, saveInvestLinkTo } from '../investLinks'
 import { computeSafeToSpend } from '../safeToSpend'
 import { detectMissedSips } from '../sipMissed'
 import type { Holding, SipEntry } from '../types'
@@ -75,19 +75,10 @@ describe('Phase 3: missed SIPs, buy list, invest links, safe-to-spend', () => {
   })
 
   it('saves and resolves invest links with broker fallback', () => {
-    const store: Record<string, string> = {}
-    const orig = globalThis.localStorage
-    Object.defineProperty(globalThis, 'localStorage', {
-      value: {
-        getItem: (k: string) => store[k] ?? null,
-        setItem: (k: string, v: string) => { store[k] = v },
-      },
-      configurable: true,
-    })
-    expect(saveInvestLink(122639, 'Parag Parikh Flexi Cap', 'groww', 'https://groww.in/mutual-funds/parag')).toBe(true)
-    const hit = getInvestLink(122639, 'Parag Parikh Flexi Cap', 'indmoney')
-    expect(hit?.url).toBe('https://groww.in/mutual-funds/parag')
+    const saved = saveInvestLinkTo({}, 122639, 'Parag Parikh Flexi Cap', 'groww', 'https://groww.in/mutual-funds/parag')
+    expect(saved).not.toBeNull()
+    const hit = getInvestLinkFrom(saved!, 122639, 'Parag Parikh Flexi Cap', 'indmoney')
+    expect(hit?.broker).toBe('groww')
     expect(hit?.isFallback).toBe(true)
-    Object.defineProperty(globalThis, 'localStorage', { value: orig, configurable: true })
   })
 })

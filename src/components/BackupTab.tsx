@@ -4,8 +4,7 @@ import type { AppState } from '../lib/types'
 import { exportJson, importJson } from '../lib/store'
 import { fmtDate, localDateString } from '../lib/format'
 import { haptics, isHapticsEnabled, setHapticsEnabled } from '../lib/haptics'
-import { getPreferredBroker, setPreferredBroker, type InvestBroker } from '../lib/investLinks'
-import { getExcludedSipIds, setSipExcluded } from '../lib/sipMissed'
+import type { InvestBroker } from '../lib/investLinks'
 import ConfirmSheet from './ConfirmSheet'
 
 const THEME_STORAGE_KEY = 'mf-goal-tracker-theme'
@@ -51,6 +50,10 @@ function Chevron() {
 
 export default function BackupTab({
   state,
+  excludedSipIds,
+  onUpdateExcludedSipIds,
+  preferredBroker: broker,
+  onUpdatePreferredBroker,
   user,
   syncStatus,
   onImport,
@@ -66,6 +69,10 @@ export default function BackupTab({
   onSignOut,
 }: {
   state: AppState
+  excludedSipIds: string[]
+  onUpdateExcludedSipIds: (ids: string[]) => void
+  preferredBroker: InvestBroker
+  onUpdatePreferredBroker: (b: InvestBroker) => void
   user?: User | null
   syncStatus?: 'idle' | 'syncing' | 'synced' | 'error'
   onImport: (s: AppState) => void
@@ -81,8 +88,6 @@ export default function BackupTab({
   onSignOut?: () => void
 }) {
   const [message, setMessage] = useState('')
-  const [broker, setBroker] = useState<InvestBroker>(() => getPreferredBroker())
-  const [excludedSipIds, setExcludedSipIds] = useState<string[]>(() => getExcludedSipIds())
   const [vibration, setVibration] = useState(isHapticsEnabled())
   const [theme, setTheme] = useState<'light' | 'dark'>(loadThemeSetting)
   const [busyCasDelete, setBusyCasDelete] = useState(false)
@@ -380,8 +385,7 @@ export default function BackupTab({
               className={broker === 'groww' ? 'on' : ''}
               onClick={() => {
                 haptics.tap()
-                setBroker('groww')
-                setPreferredBroker('groww')
+                onUpdatePreferredBroker('groww')
               }}
             >
               Groww
@@ -391,8 +395,7 @@ export default function BackupTab({
               className={broker === 'indmoney' ? 'on' : ''}
               onClick={() => {
                 haptics.tap()
-                setBroker('indmoney')
-                setPreferredBroker('indmoney')
+                onUpdatePreferredBroker('indmoney')
               }}
             >
               INDmoney
@@ -417,7 +420,7 @@ export default function BackupTab({
                   <button
                     type="button"
                     className="gt-btn small ghost"
-                    onClick={() => setExcludedSipIds(setSipExcluded(hid, false))}
+                    onClick={() => onUpdateExcludedSipIds(excludedSipIds.filter((id) => id !== hid))}
                   >
                     Restore
                   </button>

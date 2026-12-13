@@ -10,7 +10,8 @@ import {
   type MoneySaverSectionId,
   type MoneySaverStatus,
 } from '../lib/moneySaverStatus'
-import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
+import type { Allocations, Bucket, Goal, Holding, PlannerSettings } from '../lib/types'
+import type { EffectivePlanner } from '../lib/plannerSettings'
 import GoalIcon from './GoalIcon'
 
 interface MoneySaverTabProps {
@@ -23,29 +24,12 @@ interface MoneySaverTabProps {
   /** User-set monthly expenses; null when never set (never assumed). */
   monthlyExpense: number | null
   onSaveMonthlyExpense: (n: number) => void
+  /** Planner inputs from AppState (fault 42): term cover + take-home. */
+  planner: EffectivePlanner
+  onUpdatePlanner: (patch: Partial<PlannerSettings>) => void
   onOpenHolding: (holdingId: string) => void
   onOpenGoals: () => void
   onOpenAnalysis: () => void
-}
-
-const COVER_KEY = 'mf-goal-tracker-money-saver-term-cover'
-
-function loadCover(): number | null {
-  try {
-    const v = Number(localStorage.getItem(COVER_KEY))
-    return Number.isFinite(v) && v > 0 ? v : null
-  } catch {
-    return null
-  }
-}
-
-function loadTakeHome(): number | null {
-  try {
-    const v = Number(localStorage.getItem('mf-goal-tracker-take-home'))
-    return Number.isFinite(v) && v > 0 ? v : null
-  } catch {
-    return null
-  }
 }
 
 type SaverIconName =
@@ -218,15 +202,19 @@ export default function MoneySaverTab({
   fdTdsRate,
   monthlyExpense,
   onSaveMonthlyExpense,
+  planner,
+  onUpdatePlanner,
   onOpenHolding,
   onOpenGoals,
   onOpenAnalysis,
 }: MoneySaverTabProps) {
-  const [cover, setCover] = useState<number | null>(loadCover)
+  const cover = planner.termCover
   const [coverDraft, setCoverDraft] = useState('')
   const [expenseDraft, setExpenseDraft] = useState('')
   const [openSection, setOpenSection] = useState<MoneySaverSectionId | null>(null)
-  const takeHome = useMemo(loadTakeHome, [])
+  // Same take-home semantics as every screen (fault 48): the labelled
+  // assumed value until the user sets their own in Expenses.
+  const takeHome = planner.takeHome
 
   const r = useMemo(
     () =>
@@ -320,13 +308,8 @@ export default function MoneySaverTab({
   const saveCover = () => {
     const v = Number(coverDraft.replace(/[^0-9.]/g, ''))
     if (!Number.isFinite(v) || v <= 0) return
-    setCover(v)
+    onUpdatePlanner({ termCover: Math.round(v) })
     setCoverDraft('')
-    try {
-      localStorage.setItem(COVER_KEY, String(v))
-    } catch {
-      // ignore
-    }
   }
 
   const saveExpense = () => {
@@ -985,9 +968,9 @@ export default function MoneySaverTab({
           Save term cover
         </button>
       </div>
-      {takeHome == null && cover != null && (
+      {planner.takeHomeIsAssumed && cover != null && (
         <p className="gt-sub" style={{ marginTop: 8 }}>
-          Add take-home pay in Expenses to see cover as a multiple of annual income.
+          Cover multiple uses assumed take-home pay — add yours in Expenses for the real multiple.
         </p>
       )}
         <WhatToDo>

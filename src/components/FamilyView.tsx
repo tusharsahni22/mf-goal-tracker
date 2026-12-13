@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { fmtDate, inr } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
-import { getNominees, groupFoliosForFamily } from '../lib/nominees'
+import { groupFoliosForFamily } from '../lib/nominees'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import GoalIcon from './GoalIcon'
 
@@ -25,7 +25,7 @@ export default function FamilyView({
   // Always starts visible in-app and resets when leaving the screen
   const [hideAmounts, setHideAmounts] = useState(false)
   const nominees = useMemo(
-    () => ({ ...getNominees(), ...(propNominees ?? {}) }),
+    () => ({ ...(propNominees ?? {}) }),
     [propNominees],
   )
   const [copied, setCopied] = useState(false)

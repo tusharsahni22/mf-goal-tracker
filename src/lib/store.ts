@@ -2,6 +2,7 @@ import type { AppState } from './types'
 import { emptyState } from './seed'
 import { allocationsFromBuckets, bucketsFromAllocations, migrateBucketShapes } from './buckets'
 import { withSafeGoalDefaults } from './goals'
+import { normalizePlanner } from './plannerSettings'
 
 // v2 storage key — v1 stored the 29 Nov 2026 seed as the default, which v2
 // removes. A fresh v2 install starts EMPTY; old v1 data is not carried over.
@@ -68,6 +69,31 @@ export function normalizeAppState(input: unknown): AppState | null {
   }
   state.goals = withSafeGoalDefaults(state.goals)
   state.preCombine = null
+  // Planner + moved side settings (faults 42/46/48): sanitize what is
+  // there; absent stays absent so defaults/migration can fill it. An old
+  // cloud doc or backup without these fields loads cleanly — never wiped.
+  state.planner = normalizePlanner(state.planner)
+  if (!Array.isArray(state.windfallSplits)) delete state.windfallSplits
+  else {
+    state.windfallSplits = state.windfallSplits.filter(
+      (x) => x && typeof x.id === 'string' && Number.isFinite(x.percent),
+    )
+    if (state.windfallSplits.length === 0) delete state.windfallSplits
+  }
+  if (!Array.isArray(state.excludedSipIds)) delete state.excludedSipIds
+  else state.excludedSipIds = state.excludedSipIds.filter((x) => typeof x === 'string')
+  if (!state.investLinks || typeof state.investLinks !== 'object' || Array.isArray(state.investLinks)) {
+    delete state.investLinks
+  }
+  if (state.preferredBroker !== 'groww' && state.preferredBroker !== 'indmoney') {
+    delete state.preferredBroker
+  }
+  for (const key of ['buyListDone', 'cashOutDone'] as const) {
+    const v = state[key]
+    if (!v || typeof v !== 'object' || Array.isArray(v)) delete state[key]
+  }
+  // exportedAt belongs to the backup file, never to live state.
+  delete (state as unknown as Record<string, unknown>).exportedAt
   return state
 }
 
@@ -154,14 +180,54 @@ export function saveState(state: AppState): boolean {
   return saveStateResult(state).ok
 }
 
-export function exportJson(state: AppState): string {
-  return JSON.stringify(state, null, 2)
+/**
+ * Backup export (fault 46): the whole AppState — holdings, goals,
+ * buckets, planner inputs and the moved side settings — plus an
+ * exportedAt stamp so restore can say "saved <date>".
+ */
+export function exportJson(state: AppState, now: Date = new Date()): string {
+  return JSON.stringify({ ...state, exportedAt: now.toISOString() }, null, 2)
+}
+
+/**
+ * Duplicate ids inside one collection (fault 46): every find(id) would
+ * silently resolve to the first copy, so splits/edits could land on the
+ * wrong record. Report them plainly instead of importing a hybrid.
+ */
+export function duplicateIds(items: { id?: unknown }[] | undefined): string[] {
+  const seen = new Set<string>()
+  const dupes = new Set<string>()
+  for (const item of items ?? []) {
+    if (!item || typeof item.id !== 'string') continue
+    if (seen.has(item.id)) dupes.add(item.id)
+    seen.add(item.id)
+  }
+  return [...dupes]
 }
 
 export function importJson(text: string): AppState {
-  const normalized = normalizeAppState(JSON.parse(text))
+  const raw = JSON.parse(text) as AppState
+  const normalized = normalizeAppState(raw)
   if (!normalized) {
     throw new Error('That file is not a Goal Tracker backup (expected version 1).')
+  }
+  const problems: string[] = []
+  const dupeHoldings = duplicateIds(raw.holdings)
+  if (dupeHoldings.length > 0) {
+    problems.push(`${dupeHoldings.length} holding id${dupeHoldings.length === 1 ? ' appears' : 's appear'} more than once`)
+  }
+  const dupeGoals = duplicateIds(raw.goals)
+  if (dupeGoals.length > 0) {
+    problems.push(`${dupeGoals.length} goal id${dupeGoals.length === 1 ? ' appears' : 's appear'} more than once`)
+  }
+  const dupeBuckets = duplicateIds(raw.buckets)
+  if (dupeBuckets.length > 0) {
+    problems.push(`${dupeBuckets.length} bucket id${dupeBuckets.length === 1 ? ' appears' : 's appear'} more than once`)
+  }
+  if (problems.length > 0) {
+    throw new Error(
+      `This backup looks damaged: ${problems.join('; ')}. Nothing was restored — export a fresh backup from the device that has your data.`,
+    )
   }
   return normalized
 }

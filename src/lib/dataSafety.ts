@@ -6,6 +6,7 @@ import {
   bucketPercentTotals,
 } from './buckets'
 import type { Allocations, AppState, Bucket, Goal, Holding } from './types'
+import { findEmergencyGoal, findGoldGoal, findRetirementGoal } from './goals'
 
 /**
  * Data-safety primitives for sync, CAS replace, NAV refresh and deletes.
@@ -63,6 +64,13 @@ export function stateFingerprint(state: AppState): string {
       dateOfBirth: state.dateOfBirth,
       interestRates: state.interestRates,
       fdTdsPref: state.fdTdsPref,
+      planner: state.planner ?? {},
+      windfallSplits: state.windfallSplits,
+      excludedSipIds: state.excludedSipIds,
+      investLinks: state.investLinks,
+      preferredBroker: state.preferredBroker,
+      buyListDone: state.buyListDone,
+      cashOutDone: state.cashOutDone,
     }),
   )
 }
@@ -170,15 +178,65 @@ function casMatchScore(existing: Holding, incoming: Holding): number {
   return 0
 }
 
+/**
+ * Which goal a newly imported CAS fund links to (fault 44): resolved by
+ * flag / seed id first, name only as a last resort — a renamed or
+ * recreated goal (new id, no seed id) still receives its funds via the
+ * isRetirement / isEmergency flags, instead of silently landing
+ * Unassigned because routing keyed on literal seed ids.
+ */
 export function routeGoalForCasHolding(holding: Holding, goals: Goal[]): Goal | null {
   const cls = classifyHolding(holding)
-  if (cls === 'equity') {
-    return goals.find((g) => g.isRetirement) ?? goals.find((g) => /retire/i.test(g.name)) ?? null
+  if (cls === 'equity') return findRetirementGoal(goals)
+  if (cls === 'debt') return findEmergencyGoal(goals)
+  return findGoldGoal(goals)
+}
+
+export interface CasMergeRouting {
+  buckets: Bucket[]
+  routedNames: string[]
+  /** New funds no goal could take — the result notice must name them. */
+  unroutedNames: string[]
+}
+
+/**
+ * Route the NEW holdings from a CAS merge (fault 44). Existing holdings
+ * keep their slices untouched; each new fund links 100% to its routed
+ * goal, or is reported unrouted so the notice can say so plainly instead
+ * of the fund silently sitting Unassigned.
+ */
+export function routeCasMerge(input: {
+  before: Holding[]
+  after: Holding[]
+  buckets: Bucket[]
+  goals: Goal[]
+}): CasMergeRouting {
+  const beforeIds = new Set(input.before.map((h) => h.id))
+  let buckets = input.buckets
+  const routedNames: string[] = []
+  const unroutedNames: string[] = []
+  for (const h of input.after) {
+    if (beforeIds.has(h.id)) continue
+    const goal = routeGoalForCasHolding(h, input.goals)
+    const used = bucketPercentTotals(buckets)[h.id] ?? 0
+    const free = Math.max(0, 100 - used)
+    if (!goal || free <= 0) {
+      unroutedNames.push(h.name)
+      continue
+    }
+    buckets = addHoldingToGoalBucket(buckets, h.id, goal.id, Math.min(100, free), input.goals)
+    routedNames.push(h.name)
   }
-  if (cls === 'debt') {
-    return goals.find((g) => /emerg/i.test(g.name)) ?? null
-  }
-  return goals.find((g) => /gold/i.test(g.name)) ?? null
+  return { buckets, routedNames, unroutedNames }
+}
+
+/** Excluded-SIP ids that still point at a live holding (fault 48). */
+export function pruneExcludedSipIds(
+  excludedSipIds: string[] | undefined,
+  holdings: Holding[],
+): string[] {
+  const ids = new Set(holdings.map((h) => h.id))
+  return (excludedSipIds ?? []).filter((id) => ids.has(id))
 }
 
 export function replaceCasHoldings(input: {

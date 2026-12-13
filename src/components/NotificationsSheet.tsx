@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { extractSipsFromHoldings } from '../lib/sips'
-import { detectMissedSips, getExcludedSipIds } from '../lib/sipMissed'
+import { detectMissedSips } from '../lib/sipMissed'
 import { harvestOpportunity } from '../lib/harvest'
 import { fmtDate, inr, pct } from '../lib/format'
 import type { Holding } from '../lib/types'
@@ -18,13 +18,14 @@ export function buildNotifications(
   holdings: Holding[],
   lastNavRefresh: string | null | undefined,
   xirrPct: number | null,
+  excludedSipIds: string[] = [],
 ): NotificationItem[] {
   const items: NotificationItem[] = []
-  const excluded = getExcludedSipIds()
+  const excluded = excludedSipIds
   const sips = extractSipsFromHoldings(holdings).filter(
     (s) => !s.holdingId || !excluded.includes(s.holdingId),
   )
-  const missed = detectMissedSips(holdings, sips)
+  const missed = detectMissedSips(holdings, sips, { excludedHoldingIds: excluded })
   for (const m of missed.missed.slice(0, 2)) {
     items.push({
       id: `missed-${m.sip.id}`,

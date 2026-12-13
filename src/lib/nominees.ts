@@ -14,6 +14,7 @@ export function maskFolio(folio: string | undefined): string {
   return `…${clean.slice(-4)}`
 }
 
+/** Legacy localStorage nominee map — migration source only (fault 42). */
 export function getNominees(): NomineeMap {
   try {
     const raw = localStorage.getItem(NOMINEES_KEY)
@@ -23,21 +24,10 @@ export function getNominees(): NomineeMap {
   }
 }
 
-export function saveNominee(folio: string, name: string): NomineeMap {
-  const key = normalizeFolioKey(folio)
-  const map = getNominees()
-  const trimmed = name.trim()
-  if (key) {
-    if (trimmed) map[key] = trimmed
-    else delete map[key]
-  }
-  try {
-    localStorage.setItem(NOMINEES_KEY, JSON.stringify(map))
-  } catch {
-    // ignore
-  }
-  return map
-}
+/**
+ * Legacy reader only: App's fault-42 migration folds this map into
+ * AppState.nominees once and deletes the key. Nothing writes it any more.
+ */
 
 /**
  * The nominee to display/check for one holding (fault 41): the CAS

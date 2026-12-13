@@ -101,7 +101,10 @@ describe('fault 35 — scoped bucket editor', () => {
   it('call sites pass the source and Back restores the detail', () => {
     const goals = src('components/GoalsTab.tsx')
     expect(goals).toContain('onManageBuckets({ goalId: g.id, returnToDetail: true })')
-    expect(goals).toContain('restoreGoalId')
+    // Fault 47 superseded restoreGoalId: detail is App-controlled and
+    // Back (history) reopens it — same guarantee, stronger mechanism.
+    expect(goals).toContain('openGoalId')
+    expect(goals).toContain('onOpenGoalChange')
     const holdings = src('components/HoldingsTab.tsx')
     expect(holdings).toContain("folioAction(\n                      'transfer'")
     const app = src('App.tsx')

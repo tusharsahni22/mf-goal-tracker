@@ -11,6 +11,7 @@ import {
   type FundTaxType,
 } from './tax'
 import type { Allocations, Bucket, Goal, Holding } from './types'
+import { findEmergencyGoal, findRetirementGoal } from './goals'
 
 export interface CashOutStep {
   holdingId: string
@@ -293,8 +294,8 @@ export function planBreakGlass(opts: {
   const ytd = realisedGainsYTD(opts.holdings, asOf)
   const initialExemption = exemptionRemainingFromRealised(ytd)
 
-  const emergencyGoal = opts.goals.find((g) => /emerg/i.test(g.name))
-  const retirementGoal = opts.goals.find((g) => /retire/i.test(g.name))
+  const emergencyGoal = findEmergencyGoal(opts.goals)
+  const retirementGoal = findRetirementGoal(opts.goals)
 
   const retirementPct = (h: Holding) =>
     retirementGoal ? goalSlicePct(h, retirementGoal.id, opts.allocations, buckets) : 0

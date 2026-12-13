@@ -102,6 +102,9 @@ export interface Goal {
   note?: string
   /** This goal is the retirement goal (drives the Retirement tab). At most one goal has this set. */
   isRetirement?: boolean
+  /** This goal is the emergency fund (fault 45). At most one goal has this
+   *  set; resolution is by this flag / seed id, never first name match. */
+  isEmergency?: boolean
   /**
    * Safe goal — its money must never move into equity (Emergency, Gold
    * Reserve). Rebalance targets 0% equity for safe goals; a drift only ever
@@ -219,6 +222,47 @@ export interface HouseholdMember {
   relationship: string
 }
 
+/** Monte Carlo return/volatility assumptions per asset class (% p.a.). */
+export interface McAssumptions {
+  equity: { returnPct: number; volPct: number }
+  debt: { returnPct: number; volPct: number }
+  gold: { returnPct: number; volPct: number }
+}
+
+/**
+ * Planner inputs (fault 42): ONE home inside AppState so they sync to the
+ * cloud and ride along in backups. Every field is optional — absent means
+ * "never set", and screens must show the labelled assumed default (see
+ * lib/plannerSettings) instead of inventing a per-screen value.
+ * Date of birth stays on AppState.dateOfBirth — the single source of truth.
+ */
+export interface PlannerSettings {
+  /** Take-home pay ₹/month. Absent = assumed default, labelled as such. */
+  takeHome?: number | null
+  /** Rent + card bills ₹/month. Absent/null = not set. */
+  fixedOutflows?: number | null
+  /** Monthly spend today ₹/month. Absent/null = assumed, labelled as such. */
+  monthlyExpense?: number | null
+  retireAge?: number
+  /** Age the retirement plan must last until (fault 48: persisted). */
+  planToAge?: number
+  inflationPct?: number
+  mcAssumptions?: McAssumptions
+  /** Term insurance cover ₹. Absent/null = not added. */
+  termCover?: number | null
+  /** Retirement planner monthly SIP override ₹. Absent/null = detected/planned. */
+  retirementSipOverride?: number | null
+  /** Tax slab assumption as a rate (0.3 = 30%), shared by every tax screen. */
+  slabRate?: number
+}
+
+export interface WindfallSplitSetting {
+  id: string
+  label: string
+  note: string
+  percent: number
+}
+
 export interface AppState {
   version: 1
   holdings: Holding[]
@@ -261,6 +305,19 @@ export interface AppState {
   interestRates?: InterestRatesConfig
   /** FD after-TDS display preference, synced across devices. */
   fdTdsPref?: { show: boolean; rate: 10 | 20 }
+  /** Planner inputs — synced + backed up (fault 42). */
+  planner?: PlannerSettings
+  /** Windfall split percentages, incl. intermediate edits (fault 48). */
+  windfallSplits?: WindfallSplitSetting[]
+  /** Holding ids whose detected SIP is excluded as "not a SIP" (fault 48). */
+  excludedSipIds?: string[]
+  /** Saved broker fund links, keyed as in lib/investLinks (fault 46). */
+  investLinks?: Record<string, Partial<Record<'groww' | 'indmoney', string>>>
+  preferredBroker?: 'groww' | 'indmoney'
+  /** Buy-list "I bought it" ticks by month key (fault 46). */
+  buyListDone?: Record<string, Record<string, boolean>>
+  /** Cash-out step ticks by goal id (fault 46). */
+  cashOutDone?: Record<string, Record<string, boolean>>
 }
 
 export interface InterestRateEntry {

@@ -55,7 +55,34 @@ export function isSafeGoal(goal: Goal): boolean {
  *  set, so the flag is explicit in saved/cloud data from now on. An explicit
  *  safe=false is the user's choice and is never overwritten. Idempotent. */
 export function withSafeGoalDefaults(goals: Goal[]): Goal[] {
-  return goals.map((g) => (g.safe === undefined && isSafeGoalName(g.name) ? { ...g, safe: true } : g))
+  const safe = goals.map((g) => (g.safe === undefined && isSafeGoalName(g.name) ? { ...g, safe: true } : g))
+  return withEmergencyGoalDefault(safe)
+}
+
+/**
+ * Emergency-goal flag migration (fault 45): resolution used to be "first
+ * goal whose name matches /emerg/", so a renamed or duplicate goal could
+ * silently become (or stop being) the emergency fund. The flag is now
+ * explicit: when no goal carries it, the seed-id goal — else the first
+ * emergency-named goal — gains it once, and every reader resolves by
+ * flag/id from then on. An explicit flag is never moved. Idempotent.
+ */
+export function withEmergencyGoalDefault(goals: Goal[]): Goal[] {
+  if (goals.some((g) => g.isEmergency)) {
+    // At most one: keep the first flagged, clear any duplicates.
+    let seen = false
+    return goals.map((g) => {
+      if (!g.isEmergency) return g
+      if (seen) return { ...g, isEmergency: undefined }
+      seen = true
+      return g
+    })
+  }
+  const target =
+    goals.find((g) => g.id === 'goal-emergency') ??
+    goals.find((g) => isEmergencyGoalName(g.name))
+  if (!target) return goals
+  return goals.map((g) => (g.id === target.id ? { ...g, isEmergency: true } : g))
 }
 
 /** True only for an emergency goal by name — never a gold/safe goal. */
@@ -70,12 +97,41 @@ export function isEmergencyGoalName(name: string): boolean {
  * null, and the UI must say so instead of borrowing another goal's money.
  */
 export function findEmergencyGoal(goals: Goal[]): Goal | null {
-  return goals.find((g) => isEmergencyGoalName(g.name)) ?? null
+  // By flag first, then the seed id — never first name match (fault 45).
+  // The name fallback only covers goals that never passed through
+  // normalize (freshly created in-session before the next save).
+  return (
+    goals.find((g) => g.isEmergency) ??
+    goals.find((g) => g.id === 'goal-emergency') ??
+    goals.find((g) => isEmergencyGoalName(g.name)) ??
+    null
+  )
 }
 
 /** Same rule over goal stats rows (Money Saver's shape). */
 export function pickEmergencyStat<T extends { goal: Goal }>(stats: T[]): T | null {
-  return stats.find((s) => isEmergencyGoalName(s.goal.name)) ?? null
+  const goal = findEmergencyGoal(stats.map((s) => s.goal))
+  return goal ? (stats.find((s) => s.goal.id === goal.id) ?? null) : null
+}
+
+/** The gold-reserve goal, by seed id then safe+gold name (fault 44). */
+export function findGoldGoal(goals: Goal[]): Goal | null {
+  return (
+    goals.find((g) => g.id === 'goal-gold') ??
+    goals.find((g) => isSafeGoal(g) && /gold/i.test(g.name)) ??
+    goals.find((g) => /gold/i.test(g.name)) ??
+    null
+  )
+}
+
+/** The retirement goal, by flag then seed id then name (fault 44). */
+export function findRetirementGoal(goals: Goal[]): Goal | null {
+  return (
+    goals.find((g) => g.isRetirement) ??
+    goals.find((g) => g.id === 'goal-retirement') ??
+    goals.find((g) => /retire/i.test(g.name)) ??
+    null
+  )
 }
 
 const MONTH_RE = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+20(\d\d)\b/

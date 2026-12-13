@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
-import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas, Tx } from './lib/types'
+import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas, PlannerSettings, Tx } from './lib/types'
 import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateResult, type LoadStateResult } from './lib/store'
 import { emptyState, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
@@ -22,18 +22,35 @@ import {
   deleteGoalCascade,
   hasMeaningfulState,
   mergeNavUpdates,
+  pruneExcludedSipIds,
   removeHoldingsCascade,
   replaceCasHoldings,
-  routeGoalForCasHolding,
+  routeCasMerge,
   stateFingerprint,
   type NavUpdate,
 } from './lib/dataSafety'
-import { DEFAULT_MC_ASSUMPTIONS, type MonteCarloAssumptions } from './lib/montecarlo'
+import type { MonteCarloAssumptions } from './lib/montecarlo'
+import {
+  allLocalKeys,
+  applyLegacyMigration,
+  clearUserLocalKeys,
+  effectivePlanner,
+  LEGACY_PLANNER_KEYS,
+  mergeMovedSettings,
+  readLegacyPlanner,
+} from './lib/plannerSettings'
+import {
+  historyActionFor,
+  navEntryFromSearch,
+  navEntryToSearch,
+  type NavEntry,
+} from './lib/navHistory'
+import { findRetirementGoal } from './lib/goals'
 import { allocationMoveEvents } from './lib/activity'
 import { computeDayChange, computeHeaderDayChange } from './lib/dayChange'
 import { mergeCasHoldings } from './lib/cas'
 import { haptics } from './lib/haptics'
-import { getNominees, saveNominee } from './lib/nominees'
+import { getNominees } from './lib/nominees'
 import { logout, subscribeAuth } from './lib/firebase'
 import {
   deleteAllCasHistory,
@@ -124,7 +141,33 @@ function loadTheme(): Theme {
 
 export default function App() {
   const [initialLoad] = useState<LoadStateResult>(() => loadStateResult())
-  const [state, setState] = useState<AppState>(initialLoad.state)
+  // Fault 42 migration: fold legacy localStorage planner/side keys into
+  // AppState once, filling only fields the state does not already carry,
+  // so typed values survive the move to synced/backed-up storage. The
+  // legacy keys are removed after folding — AppState is the one home now.
+  const [state, setState] = useState<AppState>(() => {
+    try {
+      const keys = allLocalKeys()
+      const migration = readLegacyPlanner(localStorage, keys)
+      let next = applyLegacyMigration(initialLoad.state, migration)
+      const localNominees = getNominees()
+      if (Object.keys(localNominees).length > 0) {
+        next = { ...next, nominees: { ...localNominees, ...(next.nominees ?? {}) } }
+      }
+      if (migration.found || Object.keys(localNominees).length > 0) {
+        for (const key of LEGACY_PLANNER_KEYS) localStorage.removeItem(key)
+        for (const key of keys) {
+          if (key.startsWith('mf-goal-tracker-buylist-') || key.startsWith('mf-goal-tracker-cashout-')) {
+            localStorage.removeItem(key)
+          }
+        }
+        localStorage.removeItem('mf-goal-tracker-nominees')
+      }
+      return next
+    } catch {
+      return initialLoad.state
+    }
+  })
   const [recovery, setRecovery] = useState<LoadStateResult | null>(
     initialLoad.recoveryMessage ? initialLoad : null,
   )
@@ -147,6 +190,21 @@ export default function App() {
     return 'dashboard'
   })
   const [tabStack, setTabStack] = useState<Tab[]>(() => [tab])
+  // Fault 47: visited tabs stay mounted (detail/search/draft state
+  // survives a tab switch); browser history carries tab + detail.
+  const [visitedTabs, setVisitedTabs] = useState<Set<Tab>>(() => new Set([tab]))
+  const [openGoalId, setOpenGoalId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('goal')
+    } catch {
+      return null
+    }
+  })
+  const [openHoldingId, setOpenHoldingId] = useState<string | null>(null)
+  const [closeHoldingNonce, setCloseHoldingNonce] = useState(0)
+  const navStackRef = useRef<NavEntry[]>([])
+  const navIndexRef = useRef(-1)
+  const applyingPopStateRef = useRef(false)
   const [installPrompt, setInstallPrompt] = useState<(Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }) | null>(null)
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [moreOpen, setMoreOpen] = useState(false)
@@ -155,7 +213,13 @@ export default function App() {
   const [navNoteDismissed] = useDismissedBanner('nav-note')
   void navNoteDismissed
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
-  const [focusHoldingId, setFocusHoldingId] = useState<string | null>(null)
+  const [focusHoldingId, setFocusHoldingId] = useState<string | null>(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('holding')
+    } catch {
+      return null
+    }
+  })
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
   // Scoped bucket-editor deep link (fault 35). Analysis consumes it
   // after opening the editor so it never reopens on a later visit
@@ -170,7 +234,6 @@ export default function App() {
     holdingId?: string
     label: string
   } | null>(null)
-  const [restoreGoalId, setRestoreGoalId] = useState<string | null>(null)
   const [focusTaxNonce, setFocusTaxNonce] = useState(0)
   const [focusRedeemNonce, setFocusRedeemNonce] = useState(0)
   const pendingFocusScrollRef = useRef(false)
@@ -378,98 +441,23 @@ export default function App() {
       return null
     }
   })
-  // Issue 9: Monte Carlo assumptions are lifted to App and shared by the Goals
-  // tab and the Retirement tab — one state, one seed, identical medians.
-  // Persisted so a tweak in either view survives a reload.
-  const [mcAssumptions, setMcAssumptions] = useState<MonteCarloAssumptions>(() => {
-    try {
-      const raw = localStorage.getItem('mf-goal-tracker-mc-assumptions')
-      if (raw) {
-        const parsed = JSON.parse(raw) as MonteCarloAssumptions
-        if (parsed?.equity && parsed?.debt && parsed?.gold) return parsed
-      }
-    } catch {
-      // fall through to defaults
-    }
-    return DEFAULT_MC_ASSUMPTIONS
-  })
-  useEffect(() => {
-    try {
-      localStorage.setItem('mf-goal-tracker-mc-assumptions', JSON.stringify(mcAssumptions))
-    } catch {
-      // ignore
-    }
-  }, [mcAssumptions])
-  // Planner inputs lifted to App so the Expenses tab and the Retirement tab
-  // share one value (single source of truth). Persisted like DOB.
-  const [expenseIsAssumed, setExpenseIsAssumed] = useState<boolean>(() => {
-    try {
-      const v = Number(localStorage.getItem('mf-goal-tracker-monthly-expense'))
-      return !(Number.isFinite(v) && v > 0)
-    } catch {
-      return true
-    }
-  })
-  const [monthlyExpenseToday, setMonthlyExpenseToday] = useState<number>(() => {
-    try {
-      const v = Number(localStorage.getItem('mf-goal-tracker-monthly-expense'))
-      return Number.isFinite(v) && v > 0 ? v : 50_000
-    } catch {
-      return 50_000
-    }
-  })
-  const updateMonthlyExpense = (n: number) => {
-    setExpenseIsAssumed(false)
-    setMonthlyExpenseToday(n)
-    try {
-      localStorage.setItem('mf-goal-tracker-monthly-expense', String(n))
-    } catch {
-      // ignore
-    }
-  }
-  const [retireAge, setRetireAge] = useState<number>(() => {
-    try {
-      const v = Number(localStorage.getItem('mf-goal-tracker-retire-age'))
-      return Number.isFinite(v) && v >= 30 && v <= 80 ? v : 50
-    } catch {
-      return 50
-    }
-  })
-  const [inflationPct, setInflationPct] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem('mf-goal-tracker-inflation-pct')
-      if (raw == null || raw.trim() === '') return 6
-      const v = Number(raw)
-      return Number.isFinite(v) && v >= 0 && v <= 15 ? v : 6
-    } catch {
-      return 6
-    }
-  })
-  useEffect(() => {
-    try {
-      localStorage.setItem('mf-goal-tracker-retire-age', String(retireAge))
-      localStorage.setItem('mf-goal-tracker-inflation-pct', String(inflationPct))
-    } catch {
-      // ignore
-    }
-  }, [retireAge, inflationPct])
-
-  // Issue 10c: date of birth (default 22/07/2000) — ages in the Retirement tab
-  // are derived from it. Persisted; also stored on state for future use.
-  const [dateOfBirth, setDateOfBirth] = useState<string>(() => {
-    try {
-      return localStorage.getItem('mf-goal-tracker-dob') || state.dateOfBirth || '2000-07-22'
-    } catch {
-      return state.dateOfBirth || '2000-07-22'
-    }
-  })
-  useEffect(() => {
-    try {
-      localStorage.setItem('mf-goal-tracker-dob', dateOfBirth)
-    } catch {
-      // ignore
-    }
-  }, [dateOfBirth])
+  // Planner inputs live in AppState (fault 42) — synced, backed up, one
+  // source of truth. Screens read the effective values (labelled assumed
+  // defaults when never set) and write through updatePlanner.
+  const planner = effectivePlanner(state.planner)
+  const mcAssumptions: MonteCarloAssumptions = planner.mcAssumptions
+  const monthlyExpenseToday = planner.monthlyExpense
+  const expenseIsAssumed = planner.monthlyExpenseIsAssumed
+  const retireAge = planner.retireAge
+  const inflationPct = planner.inflationPct
+  const dateOfBirth = state.dateOfBirth || '2000-07-22'
+  const updatePlanner = (patch: Partial<PlannerSettings>) =>
+    setState((cur) => ({ ...cur, planner: { ...(cur.planner ?? {}), ...patch } }))
+  const setMcAssumptions = (next: MonteCarloAssumptions) => updatePlanner({ mcAssumptions: next })
+  const updateMonthlyExpense = (n: number) => updatePlanner({ monthlyExpense: n })
+  const setRetireAge = (n: number) => updatePlanner({ retireAge: n })
+  const setInflationPct = (n: number) => updatePlanner({ inflationPct: n })
+  const setDateOfBirth = (dob: string) => update({ dateOfBirth: dob })
 
   // --- Data-safety sync layer -------------------------------------------------
   // Cloud pushes are allowed only after a successful pull (or an explicit
@@ -510,18 +498,21 @@ export default function App() {
 
   const applyCloudState = (cloud: AppState, updatedAt: string | null) => {
     const normalized = normalizeAppState(cloud) ?? cloud
-    const mergedNominees = { ...getNominees(), ...(normalized.nominees ?? {}) }
-    for (const [folio, name] of Object.entries(mergedNominees)) saveNominee(folio, name)
+    // Old cloud docs predate fault 42: fields they lack (planner, moved
+    // side settings, DOB) keep this device's migrated values instead of
+    // wiping them, and the merged state is dirty so it pushes back up.
+    const merged = mergeMovedSettings(normalized, stateRef.current)
     const applied: AppState = {
-      ...normalized,
-      nominees: mergedNominees,
+      ...merged,
       navError: null,
       navFailedFunds: [],
       preCombine: null,
     }
-    lastSyncedFingerprintRef.current = stateFingerprint(applied)
+    const cloudFingerprint = stateFingerprint({ ...normalized, navError: null, navFailedFunds: [], preCombine: null })
+    const mergedDiffers = stateFingerprint(applied) !== cloudFingerprint
+    lastSyncedFingerprintRef.current = mergedDiffers ? cloudFingerprint : stateFingerprint(applied)
     lastCloudUpdatedAtRef.current = updatedAt
-    dirtyRef.current = false
+    dirtyRef.current = mergedDiffers
     localModifiedAtRef.current = null
     cloudHydratedRef.current = true
     syncConflictRef.current = null
@@ -736,10 +727,13 @@ export default function App() {
     () => Object.fromEntries(goalStats.map((s) => [s.goal.id, s.progressPct])),
     [goalStats],
   )
+  // One selected-goal rule for Home and Goals (fault 48): a deleted
+  // selection falls back to the retirement goal (by flag/id), then the
+  // first goal — the same on both screens.
   const effectiveGoalId =
     state.goals.some((g) => g.id === selectedGoalId)
       ? selectedGoalId
-      : (state.goals.find((g) => g.id === 'goal-retirement')?.id ?? state.goals[0]?.id ?? null)
+      : (findRetirementGoal(state.goals)?.id ?? state.goals[0]?.id ?? null)
 
   const update = (patch: Partial<AppState>) => setState((s) => ({ ...s, ...patch }))
 
@@ -953,10 +947,12 @@ export default function App() {
     setUserMenuOpen(false)
     setSignOutConfirm(false)
     clearState()
+    // Fault 42: clear EVERY user-data key (planner legacy keys, nominees,
+    // ticks, dismissals, selected goal…) so the next account never
+    // inherits this one's pay/expenses/DOB. Theme/haptics are device
+    // preferences and stay.
     try {
-      localStorage.removeItem('mf-goal-tracker-selected-goal')
-      localStorage.removeItem('mf-goal-tracker-pre-combine')
-      localStorage.removeItem('mf-goal-tracker-nominees')
+      clearUserLocalKeys(localStorage, allLocalKeys())
     } catch {
       // ignore
     }
@@ -964,7 +960,8 @@ export default function App() {
     setRedeemHoldingId(null)
     setBucketFocus(null)
     setPendingReturn(null)
-    setRestoreGoalId(null)
+    setOpenGoalId(null)
+    setOpenHoldingId(null)
     setFocusHoldingId(null)
     setFocusTaxNonce(0)
     setFocusRedeemNonce(0)
@@ -983,12 +980,12 @@ export default function App() {
     let mergedNominees = state.nominees ? { ...state.nominees } : undefined
     if (parsed.nominees && Object.keys(parsed.nominees).length > 0) {
       mergedNominees = { ...(state.nominees ?? {}), ...parsed.nominees }
-      for (const [folio, name] of Object.entries(parsed.nominees)) saveNominee(folio, name)
     }
     const incoming = parsedToHoldings(parsed)
     let holdings: Holding[]
     let buckets = state.buckets ?? []
     let replaceReport = ''
+    let mergeReport = ''
     if (mode === 'replace') {
       const result = replaceCasHoldings({
         holdings: state.holdings,
@@ -1008,11 +1005,22 @@ export default function App() {
         '.'
     } else {
       holdings = mergeCasHoldings(state.holdings, incoming)
-      for (const h of holdings) {
-        if (state.holdings.some((x) => x.id === h.id)) continue
-        const goal = routeGoalForCasHolding(h, state.goals)
-        if (goal) buckets = addHoldingToGoalBucket(buckets, h.id, goal.id, 100, state.goals)
-      }
+      // Fault 44: route new funds by flag/id and REPORT any left
+      // unassigned — never silently Unassigned.
+      const routed = routeCasMerge({
+        before: state.holdings,
+        after: holdings,
+        buckets,
+        goals: state.goals,
+      })
+      buckets = routed.buckets
+      mergeReport =
+        (routed.routedNames.length > 0
+          ? ` ${routed.routedNames.length} new fund${routed.routedNames.length === 1 ? '' : 's'} linked to a goal by type.`
+          : '') +
+        (routed.unroutedNames.length > 0
+          ? ` ${routed.unroutedNames.length} left unassigned (${routed.unroutedNames.join(', ')}) — link ${routed.unroutedNames.length === 1 ? 'it' : 'them'} from Analysis → Buckets.`
+          : '')
     }
     const allocations = allocationsFromBuckets(buckets, holdings, state.goals)
     snapshot()
@@ -1027,15 +1035,18 @@ export default function App() {
       buckets,
       bucketsInitialized: true,
       preCombine: null,
+      // Fault 48: excluded-SIP ids for holdings this import removed are
+      // cleaned up instead of orphaning.
+      excludedSipIds: pruneExcludedSipIds(state.excludedSipIds, holdings),
       ...(mergedNominees ? { nominees: mergedNominees } : {}),
     })
     showNotice(
       mode === 'replace'
         ? `Done — CAS mutual funds replaced.${replaceReport}`
-        : `Done — ${incoming.length} CAS funds merged in: new ones added, existing ones updated with units and transactions.`,
+        : `Done — ${incoming.length} CAS funds merged in: new ones added, existing ones updated with units and transactions.${mergeReport}`,
       true,
     )
-    setTab('holdings')
+    goTab('holdings', 'none')
     if (user && !demoModeRef.current) {
       void saveCasSnapshot({
         parsedHoldings: parsed.holdings,
@@ -1056,6 +1067,13 @@ export default function App() {
     const firstRetirement = goals.find((g) => g.isRetirement)
     if (firstRetirement) {
       goals = goals.map((g) => (g === firstRetirement ? g : { ...g, isRetirement: undefined }))
+    }
+    const firstEmergency = goals.find((g) => g.isEmergency)
+    if (firstEmergency) {
+      goals = goals.map((g) => (g === firstEmergency ? g : { ...g, isEmergency: undefined }))
+    }
+    if (selectedGoalId && !goals.some((g) => g.id === selectedGoalId)) {
+      setSelectedGoalId(null)
     }
     const prev = state.goals
     const removed = prev.filter((g) => !goals.some((x) => x.id === g.id))
@@ -1149,10 +1167,100 @@ export default function App() {
 
   const applyPendingReturn = (dest: Tab) => {
     if (!pendingReturn || pendingReturn.tab !== dest) return
-    if (pendingReturn.goalId) setRestoreGoalId(pendingReturn.goalId)
+    if (pendingReturn.goalId) setOpenGoalId(pendingReturn.goalId)
     if (pendingReturn.holdingId) setFocusHoldingId(pendingReturn.holdingId)
     setPendingReturn(null)
   }
+
+  // --- History-integrated navigation (fault 47) ---------------------------
+  // Every tab/detail move pushes a browser history entry; Back pops one
+  // entry at a time (detail -> list -> previous tab) instead of exiting
+  // the PWA. The in-app Back button and the bucket-editor return context
+  // (fault 35) ride the same stack.
+  const currentNavEntry = (): NavEntry =>
+    navStackRef.current[navIndexRef.current] ?? { tab }
+
+  const applyNavEntry = (entry: NavEntry) => {
+    setTab(entry.tab as Tab)
+    setVisitedTabs((prev) => (prev.has(entry.tab as Tab) ? prev : new Set(prev).add(entry.tab as Tab)))
+    if (entry.tab === 'goals') setOpenGoalId(entry.goalId ?? null)
+    if (entry.tab === 'holdings') {
+      if (entry.holdingId) setFocusHoldingId(entry.holdingId)
+      else setCloseHoldingNonce((n) => n + 1)
+    }
+    setMoreOpen(false)
+  }
+
+  const navigate = (entry: NavEntry, opts: { replace?: boolean } = {}) => {
+    const action = historyActionFor(
+      navIndexRef.current >= 0 ? currentNavEntry() : null,
+      entry,
+      { replace: opts.replace },
+    )
+    if (action === 'push') {
+      navStackRef.current = navStackRef.current.slice(0, navIndexRef.current + 1)
+      navStackRef.current.push(entry)
+      navIndexRef.current += 1
+      try {
+        window.history.pushState({ gtNav: entry, gtIndex: navIndexRef.current }, '', navEntryToSearch(entry))
+      } catch {
+        // history unavailable — in-app stack still works
+      }
+    } else {
+      if (navIndexRef.current < 0) {
+        navStackRef.current = [entry]
+        navIndexRef.current = 0
+      } else {
+        navStackRef.current[navIndexRef.current] = entry
+      }
+      try {
+        window.history.replaceState({ gtNav: entry, gtIndex: navIndexRef.current }, '', navEntryToSearch(entry))
+      } catch {
+        // ignore
+      }
+    }
+    setTabStack(navStackRef.current.slice(0, navIndexRef.current + 1).map((e) => e.tab as Tab))
+    applyNavEntry(entry)
+  }
+
+  // Seed the first history entry (replace, so Back at the root still
+  // leaves) and listen for Back/Forward.
+  useEffect(() => {
+    const fromUrl = navEntryFromSearch(window.location.search, TABS.map((t) => t.id))
+    const initial: NavEntry = fromUrl ?? { tab }
+    navStackRef.current = [initial]
+    navIndexRef.current = 0
+    try {
+      window.history.replaceState({ gtNav: initial, gtIndex: 0 }, '', navEntryToSearch(initial))
+    } catch {
+      // ignore
+    }
+    const onPop = (ev: PopStateEvent) => {
+      const st = ev.state as { gtNav?: NavEntry; gtIndex?: number } | null
+      const entry = st?.gtNav ?? navEntryFromSearch(window.location.search, TABS.map((t) => t.id))
+      if (!entry) return
+      applyingPopStateRef.current = true
+      if (typeof st?.gtIndex === 'number' && navStackRef.current[st.gtIndex]) {
+        navIndexRef.current = st.gtIndex
+      } else {
+        // Entry from outside our stack (e.g. a shared link): adopt it.
+        navStackRef.current = [entry]
+        navIndexRef.current = 0
+      }
+      setTabStack(navStackRef.current.slice(0, navIndexRef.current + 1).map((e) => e.tab as Tab))
+      // Returning to the bucket editor's source reopens its detail
+      // (fault 35) — the entry already names it; pendingReturn is the
+      // belt-and-braces path for entries pushed before this change.
+      applyPendingReturn(entry.tab as Tab)
+      applyNavEntry(entry)
+      window.setTimeout(() => {
+        applyingPopStateRef.current = false
+      }, 0)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
 
   const goTab = (
     t: Tab,
@@ -1165,23 +1273,50 @@ export default function App() {
     // A fresh navigation anywhere but Analysis abandons the scoped
     // editor's return context (Back uses goBack, not goTab).
     if (t !== 'analysis') setPendingReturn(null)
-    setTab(t)
-    setTabStack((prev) => (replace ? [t] : prev[prev.length - 1] === t ? prev : [...prev, t]))
-    setMoreOpen(false)
+    // Keep-alive: returning to a tab reopens where the user left it,
+    // detail included — the history entry names that detail.
+    const entry: NavEntry = {
+      tab: t,
+      goalId: t === 'goals' ? openGoalId : null,
+      holdingId: t === 'holdings' ? openHoldingId : null,
+    }
+    if (replace) {
+      navStackRef.current = []
+      navIndexRef.current = -1
+    }
+    navigate(entry, { replace })
     const bodyEl = document.getElementById('gt-app-body')
     if (bodyEl) bodyEl.scrollTop = 0
   }
 
   const goBack = () => {
     haptics.tap()
-    const dest = tabStack.length > 1 ? tabStack[tabStack.length - 2] : null
-    if (dest) applyPendingReturn(dest)
-    setTabStack((prev) => {
-      if (prev.length <= 1) return prev
-      const next = prev.slice(0, -1)
-      setTab(next[next.length - 1])
-      return next
-    })
+    if (navIndexRef.current > 0) {
+      // Real history Back: popstate applies the previous entry,
+      // including reopening a goal/holding detail (fault 35 + 47).
+      window.history.back()
+      return
+    }
+    if (tab !== 'dashboard') goTab('dashboard', 'none', true)
+  }
+
+  // Detail open/close from inside Goals/Holdings pushes/pops history so
+  // Back from a detail returns to its list (fault 47).
+  const handleGoalDetailChange = (goalId: string | null) => {
+    setOpenGoalId(goalId)
+    if (applyingPopStateRef.current) return
+    const cur = currentNavEntry()
+    if (cur.tab !== 'goals') return
+    if (goalId && cur.goalId !== goalId) navigate({ tab: 'goals', goalId })
+    else if (!goalId && cur.goalId) window.history.back()
+  }
+  const handleHoldingDetailChange = (holdingId: string | null) => {
+    setOpenHoldingId(holdingId)
+    if (applyingPopStateRef.current) return
+    const cur = currentNavEntry()
+    if (cur.tab !== 'holdings') return
+    if (holdingId && cur.holdingId !== holdingId) navigate({ tab: 'holdings', holdingId })
+    else if (!holdingId && cur.holdingId) window.history.back()
   }
 
   // Open Analysis with the bucket editor scoped to the source
@@ -1199,13 +1334,20 @@ export default function App() {
 
   const returnToSource = () => {
     if (!pendingReturn) return
+    haptics.tap()
+    // The previous history entry is the source detail/list — Back lands
+    // exactly there. Fall back to a direct jump if the stack moved on.
+    const prev = navStackRef.current[navIndexRef.current - 1]
+    if (prev && prev.tab === pendingReturn.tab) {
+      window.history.back()
+      return
+    }
     const dest = pendingReturn.tab
     applyPendingReturn(dest)
-    haptics.tap()
-    setTab(dest)
-    setTabStack((prev) => {
-      const idx = prev.lastIndexOf(dest)
-      return idx >= 0 ? prev.slice(0, idx + 1) : [dest]
+    navigate({
+      tab: dest,
+      goalId: dest === 'goals' ? (pendingReturn.goalId ?? openGoalId) : null,
+      holdingId: dest === 'holdings' ? (pendingReturn.holdingId ?? openHoldingId) : null,
     })
   }
 
@@ -1400,7 +1542,7 @@ export default function App() {
             className="gt-icon-btn"
             onClick={() => {
               haptics.tap()
-              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null)
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [])
               const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
               setNotifSeenSig(sig)
               try {
@@ -1417,7 +1559,7 @@ export default function App() {
               <path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0" />
             </svg>
             {(() => {
-              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null)
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [])
               const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
               return items.length > 0 && notifSeenSig !== sig ? (
                 <span className="badge">{items.length}</span>
@@ -1664,15 +1806,16 @@ export default function App() {
             NAV errors: {state.navError}
           </p>
         )}
-        <div key={tab} className="tab-panel">
-        {tab === 'dashboard' && (
+        <div className="tab-panel">
+        {visitedTabs.has('dashboard') && (<div hidden={tab !== 'dashboard'}>
           <Dashboard
+            isActive={tab === 'dashboard'}
             user={user}
             holdings={visibleHoldings}
             allHoldings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
-            selectedGoalId={selectedGoalId}
+            selectedGoalId={effectiveGoalId}
             goalEvents={state.goalEvents ?? []}
             checkIns={state.checkIns ?? []}
             snapshotXirr={state.snapshotXirr}
@@ -1687,6 +1830,21 @@ export default function App() {
             onRestoreBackup={() => goTab('backup', 'primary')}
             onGoGoals={() => goTab('goals', 'primary')}
             onGoFunds={() => goTab('holdings', 'primary')}
+            planner={planner}
+            excludedSipIds={state.excludedSipIds ?? []}
+            buyListDone={state.buyListDone ?? {}}
+            onUpdateBuyListDone={(next) => update({ buyListDone: next })}
+            investLinks={state.investLinks ?? {}}
+            preferredBroker={state.preferredBroker ?? 'groww'}
+            onOpenHolding={(id) => {
+              pendingFocusScrollRef.current = true
+              setFocusHoldingId(id)
+              navigate({ tab: 'holdings', holdingId: id })
+            }}
+            onOpenGoal={(id) => {
+              setSelectedGoalId(id)
+              navigate({ tab: 'goals', goalId: id })
+            }}
             onAddFund={() => {
               setHoldingsForceAdd(true)
               goTab('holdings', 'primary')
@@ -1705,9 +1863,10 @@ export default function App() {
             onOpenYearReview={() => goTab('year')}
             onOpenKpiSheet={(kind) => setKpiSheet(kind)}
           />
-        )}
-        {tab === 'goals' && (
+        </div>)}
+        {visitedTabs.has('goals') && (<div hidden={tab !== 'goals'}>
           <GoalsTab
+            isActive={tab === 'goals'}
               goals={state.goals}
               holdings={visibleHoldings}
               allocations={state.allocations}
@@ -1716,8 +1875,12 @@ export default function App() {
               mcAssumptions={mcAssumptions}
               onUpdateMcAssumptions={setMcAssumptions}
               onUpdateGoals={setGoals}
-              restoreGoalId={restoreGoalId}
-              onRestoreGoalConsumed={() => setRestoreGoalId(null)}
+              openGoalId={openGoalId}
+              onOpenGoalChange={handleGoalDetailChange}
+              slabRate={planner.slabRate}
+              onUpdateSlabRate={(r) => updatePlanner({ slabRate: r })}
+              cashOutDone={state.cashOutDone ?? {}}
+              onUpdateCashOutDone={(next) => update({ cashOutDone: next })}
               onManageBuckets={(focus) => {
                 const goal = focus.goalId
                   ? state.goals.find((g) => g.id === focus.goalId)
@@ -1730,9 +1893,10 @@ export default function App() {
               }}
               onOpenBreakGlass={() => goTab('emergency')}
           />
-        )}
-        {tab === 'holdings' && (
+        </div>)}
+        {visitedTabs.has('holdings') && (<div hidden={tab !== 'holdings'}>
           <HoldingsTab
+            isActive={tab === 'holdings'}
             holdings={state.holdings}
             nominees={state.nominees}
             showZeroValue={showZeroValue}
@@ -1779,6 +1943,8 @@ export default function App() {
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
             focusHoldingId={focusHoldingId}
             onFocusConsumed={() => setFocusHoldingId(null)}
+            closeDetailNonce={closeHoldingNonce}
+            onDetailChange={handleHoldingDetailChange}
             onPreviewTax={(id) => {
               pendingFocusScrollRef.current = true
               setRedeemHoldingId(id)
@@ -1791,8 +1957,8 @@ export default function App() {
             fdTdsPref={state.fdTdsPref}
             onUpdateFdTdsPref={(pref) => update({ fdTdsPref: pref })}
           />
-        )}
-        {tab === 'cas' && (
+        </div>)}
+        {visitedTabs.has('cas') && (<div hidden={tab !== 'cas'}>
           <CasTab
             holdings={state.holdings}
             onApplyParsed={applyParsed}
@@ -1801,9 +1967,10 @@ export default function App() {
             casRefreshKey={casRefreshKey}
             isCombined={state.holdings.some((h) => (h.folio ?? '').includes(','))}
           />
-        )}
-        {tab === 'analysis' && (
+        </div>)}
+        {visitedTabs.has('analysis') && (<div hidden={tab !== 'analysis'}>
           <AnalysisTab
+            isActive={tab === 'analysis'}
             holdings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
@@ -1819,13 +1986,19 @@ export default function App() {
               setFocusRedeemNonce(0)
               setRedeemHoldingId(null)
             }}
+            slabRate={planner.slabRate}
+            onUpdateSlabRate={(r) => updatePlanner({ slabRate: r })}
             returnLabel={pendingReturn ? `Back to ${pendingReturn.label}` : undefined}
             onReturnToSource={pendingReturn ? returnToSource : undefined}
             onImportCas={() => goTab('cas', 'primary')}
           />
-        )}
-        {tab === 'expenses' && (
+        </div>)}
+        {visitedTabs.has('expenses') && (<div hidden={tab !== 'expenses'}>
           <ExpensesTab
+            planner={planner}
+            onUpdatePlanner={updatePlanner}
+            excludedSipIds={state.excludedSipIds ?? []}
+            onUpdateExcludedSipIds={(ids) => update({ excludedSipIds: ids })}
             monthlyExpenseToday={monthlyExpenseToday}
             expenseIsAssumed={expenseIsAssumed}
             onUpdateMonthlyExpense={updateMonthlyExpense}
@@ -1836,31 +2009,36 @@ export default function App() {
             onGoRetirement={() => goTab('retirement', 'primary')}
             onGoSips={() => goTab('sips')}
           />
-        )}
-        {tab === 'retirement' && (
+        </div>)}
+        {visitedTabs.has('retirement') && (<div hidden={tab !== 'retirement'}>
           <RetirementTab
             goals={state.goals}
             holdings={visibleHoldings}
             allocations={state.allocations}
             mcAssumptions={mcAssumptions}
-            onUpdateMcAssumptions={setMcAssumptions}
             dateOfBirth={dateOfBirth}
-            onUpdateDateOfBirth={(dob) => {
-              setDateOfBirth(dob)
-              update({ dateOfBirth: dob })
-            }}
             monthlyExpenseToday={monthlyExpenseToday}
-            onUpdateMonthlyExpense={updateMonthlyExpense}
             retireAge={retireAge}
-            onUpdateRetireAge={setRetireAge}
             inflationPct={inflationPct}
-            onUpdateInflationPct={setInflationPct}
+            planToAge={planner.planToAge}
+            sipOverride={planner.retirementSipOverride}
+            onCommitInputs={(patch, dob) =>
+              setState((cur) => ({
+                ...cur,
+                dateOfBirth: dob,
+                planner: { ...(cur.planner ?? {}), ...patch },
+              }))
+            }
             onUpdateGoals={setGoals}
           />
-        )}
-        {tab === 'backup' && (
+        </div>)}
+        {visitedTabs.has('backup') && (<div hidden={tab !== 'backup'}>
           <BackupTab
             state={state}
+            excludedSipIds={state.excludedSipIds ?? []}
+            onUpdateExcludedSipIds={(ids) => update({ excludedSipIds: ids })}
+            preferredBroker={state.preferredBroker ?? 'groww'}
+            onUpdatePreferredBroker={(b) => update({ preferredBroker: b })}
             user={user}
             syncStatus={syncStatus}
             theme={theme}
@@ -1874,7 +2052,19 @@ export default function App() {
               }
               const normalized = normalizeAppState(s) ?? s
               snapshot()
-              update({ ...normalized, preCombine: null })
+              // Fault 46: restore is not a hybrid — stale side keys
+              // (nominees, ticks, dismissals, legacy planner keys) are
+              // cleared so nothing from before resurrects; everything
+              // the backup carries lives in AppState now.
+              try {
+                clearUserLocalKeys(localStorage, allLocalKeys())
+              } catch {
+                // ignore
+              }
+              setSelectedGoalId(null)
+              setOpenGoalId(null)
+              setOpenHoldingId(null)
+              setState({ ...normalized, preCombine: null })
               showNotice(
                 `Backup restored — ${normalized.holdings.length} holdings, ${normalized.goals.length} goals, ${(normalized.buckets ?? []).length} buckets.`,
                 true,
@@ -1888,10 +2078,13 @@ export default function App() {
               snapshot()
               clearState()
               try {
-                localStorage.removeItem('mf-goal-tracker-pre-combine')
+                clearUserLocalKeys(localStorage, allLocalKeys())
               } catch {
                 // ignore
               }
+              setSelectedGoalId(null)
+              setOpenGoalId(null)
+              setOpenHoldingId(null)
               if (user) {
                 // The confirmation copy says this replaces the cloud account
                 // too, so this explicit destructive choice may push empty.
@@ -1946,21 +2139,30 @@ export default function App() {
               setNotice('Saved CAS history & archived assets deleted from MongoDB.')
             }}
           />
-        )}
-        {tab === 'buylist' && (
+        </div>)}
+        {visitedTabs.has('buylist') && (<div hidden={tab !== 'buylist'}>
           <BuyListTab
             holdings={visibleHoldings}
             sips={extractSipsFromHoldings(visibleHoldings)}
+            windfallSplits={state.windfallSplits}
+            onUpdateWindfallSplits={(splits) => update({ windfallSplits: splits })}
+            buyListDone={state.buyListDone ?? {}}
+            onUpdateBuyListDone={(next) => update({ buyListDone: next })}
+            investLinks={state.investLinks ?? {}}
+            onUpdateInvestLinks={(links) => update({ investLinks: links })}
+            preferredBroker={state.preferredBroker ?? 'groww'}
           />
-        )}
-        {tab === 'sips' && (
+        </div>)}
+        {visitedTabs.has('sips') && (<div hidden={tab !== 'sips'}>
           <SipsTab
             holdings={visibleHoldings}
             sips={extractSipsFromHoldings(visibleHoldings)}
+            excludedSipIds={state.excludedSipIds ?? []}
+            onUpdateExcludedSipIds={(ids) => update({ excludedSipIds: ids })}
             onOpenBuyList={() => goTab('buylist')}
           />
-        )}
-        {tab === 'emergency' && (
+        </div>)}
+        {visitedTabs.has('emergency') && (<div hidden={tab !== 'emergency'}>
           <EmergencyPlan
             holdings={visibleHoldings}
             goals={state.goals}
@@ -1972,13 +2174,19 @@ export default function App() {
               setFocusRedeemNonce((n) => n + 1)
               goTab('analysis')
             }}
+            slabRate={planner.slabRate}
+            onUpdateSlabRate={(r) => updatePlanner({ slabRate: r })}
             onOpenEmergencyGoal={(goalId) => {
-              if (goalId) setSelectedGoalId(goalId)
-              goTab('goals')
+              if (goalId) {
+                setSelectedGoalId(goalId)
+                navigate({ tab: 'goals', goalId })
+              } else {
+                goTab('goals')
+              }
             }}
           />
-        )}
-        {tab === 'family' && (
+        </div>)}
+        {visitedTabs.has('family') && (<div hidden={tab !== 'family'}>
           <FamilyView
             holdings={visibleHoldings}
             goals={state.goals}
@@ -1987,8 +2195,8 @@ export default function App() {
             lastNavRefresh={state.lastNavRefresh}
             nominees={state.nominees}
           />
-        )}
-        {tab === 'year' && (
+        </div>)}
+        {visitedTabs.has('year') && (<div hidden={tab !== 'year'}>
           <YearReview
             holdings={visibleHoldings}
             goals={state.goals}
@@ -1996,16 +2204,16 @@ export default function App() {
             buckets={state.buckets ?? []}
             onDone={() => goTab('dashboard', 'tap', true)}
           />
-        )}
-        {tab === 'rates' && (
+        </div>)}
+        {visitedTabs.has('rates') && (<div hidden={tab !== 'rates'}>
           <InterestRatesTab
             holdings={visibleHoldings}
             interestRates={state.interestRates}
             onSaveRates={(rates) => update({ interestRates: rates })}
             onShowNotice={(msg) => showNotice(msg)}
           />
-        )}
-        {tab === 'saver' && (
+        </div>)}
+        {visitedTabs.has('saver') && (<div hidden={tab !== 'saver'}>
           <MoneySaverTab
             holdings={visibleHoldings}
             goals={state.goals}
@@ -2015,16 +2223,18 @@ export default function App() {
             fdTdsRate={state.fdTdsPref?.rate}
             monthlyExpense={expenseIsAssumed ? null : monthlyExpenseToday}
             onSaveMonthlyExpense={updateMonthlyExpense}
+            planner={planner}
+            onUpdatePlanner={updatePlanner}
             onOpenHolding={(id) => {
               pendingFocusScrollRef.current = true
               setFocusHoldingId(id)
-              goTab('holdings')
+              navigate({ tab: 'holdings', holdingId: id })
             }}
             onOpenGoals={() => goTab('goals')}
             onOpenAnalysis={() => goTab('analysis')}
           />
-        )}
-        {tab === 'more' && (
+        </div>)}
+        {visitedTabs.has('more') && (<div hidden={tab !== 'more'}>
           <MoreTab
             user={user}
             totalValue={visibleHoldings.reduce((s, h) => s + (h.valuePending ? 0 : h.currentValue), 0)}
@@ -2041,7 +2251,7 @@ export default function App() {
             onOpenAuth={() => setAuthModalOpen(true)}
             onSignOut={() => void handleSignOut()}
           />
-        )}
+        </div>)}
         </div>
       </main>
 
@@ -2057,7 +2267,7 @@ export default function App() {
                 <button
                   type="button"
                   className="gt-fab"
-                  onClick={() => goTab('cas', 'primary', true)}
+                  onClick={() => goTab('cas', 'primary')}
                   aria-current={isActive ? 'page' : undefined}
                   aria-label="Upload CAS"
                   title="Upload CAS"
@@ -2074,7 +2284,7 @@ export default function App() {
             <button
               key={t}
               type="button"
-              onClick={() => goTab(t, 'tap', true)}
+              onClick={() => goTab(t, 'tap')}
               className={`nav-tab${isActive ? ' on' : ''}`}
               aria-current={isActive ? 'page' : undefined}
               aria-label={meta.label}
@@ -2183,7 +2393,7 @@ export default function App() {
       <NotificationsSheet
         open={notifOpen}
         onClose={() => setNotifOpen(false)}
-        items={buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null)}
+        items={buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [])}
       />
 
       {/* Header chip sheet: today's change, fund by fund. */}
@@ -2196,7 +2406,7 @@ export default function App() {
         onSelectHolding={(id) => {
           pendingFocusScrollRef.current = true
           setFocusHoldingId(id)
-          goTab('holdings')
+          navigate({ tab: 'holdings', holdingId: id })
         }}
       />
 

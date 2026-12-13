@@ -70,6 +70,7 @@ const SORT_OPTIONS = [
 ] as const
 
 export default function GoalsTab({
+  isActive = true,
   goals,
   holdings,
   allocations,
@@ -80,9 +81,14 @@ export default function GoalsTab({
   onUpdateGoals,
   onManageBuckets,
   onOpenBreakGlass,
-  restoreGoalId,
-  onRestoreGoalConsumed,
+  openGoalId,
+  onOpenGoalChange,
+  slabRate,
+  onUpdateSlabRate,
+  cashOutDone,
+  onUpdateCashOutDone,
 }: {
+  isActive?: boolean
   goals: Goal[]
   holdings: Holding[]
   allocations: Allocations
@@ -95,10 +101,19 @@ export default function GoalsTab({
   /** Open the Analysis bucket editor scoped to a goal/bucket (fault 35). */
   onManageBuckets?: (focus: BucketFocus) => void
   onOpenBreakGlass?: () => void
-  /** Goal detail to reopen on mount (Back from the scoped editor). */
-  restoreGoalId?: string | null
-  onRestoreGoalConsumed?: () => void
+  /** Open goal detail — controlled by App so history/Back can drive it. */
+  openGoalId: string | null
+  onOpenGoalChange: (goalId: string | null) => void
+  slabRate: number
+  onUpdateSlabRate: (r: number) => void
+  cashOutDone: Record<string, Record<string, boolean>>
+  onUpdateCashOutDone: (next: Record<string, Record<string, boolean>>) => void
 }) {
+  // Keep-alive tabs (fault 47): portaled sheets hide while their tab is
+  // inactive instead of floating over the tab the user moved to; the
+  // draft/sheet state itself survives for the return.
+  const portalIfActive = (...args: Parameters<typeof createPortal>) =>
+    isActive ? createPortal(...args) : null
   const [cashOutOpenByGoal, setCashOutOpenByGoal] = useState<Record<string, boolean>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -138,19 +153,10 @@ export default function GoalsTab({
       document.removeEventListener('keydown', onKey)
     }
   }, [openMenuId])
-  // Dedicated Goal Detail screen (null = show Goals list).
-  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(
-    restoreGoalId && goals.some((g) => g.id === restoreGoalId) ? restoreGoalId : null,
-  )
-  // Consume the restore request once so a later visit to Goals does
-  // not reopen the detail unasked (fault 39 pattern).
-  const restoreConsumedRef = useRef(false)
-  useEffect(() => {
-    if (restoreConsumedRef.current) return
-    restoreConsumedRef.current = true
-    if (restoreGoalId) onRestoreGoalConsumed?.()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  // Dedicated Goal Detail screen (null = show Goals list). Controlled by
+  // App (fault 47): opening pushes a history entry, Back returns here.
+  const expandedGoalId = openGoalId && goals.some((g) => g.id === openGoalId) ? openGoalId : null
+  const setExpandedGoalId = (id: string | null) => onOpenGoalChange(id)
   // Scroll to top when entering or leaving Goal Detail.
   const prevExpandedGoalId = useRef<string | null>(null)
   useEffect(() => {
@@ -203,7 +209,7 @@ export default function GoalsTab({
 
   const toggleGoal = (id: string) => {
     haptics.tap()
-    setExpandedGoalId((cur) => (cur === id ? null : id))
+    setExpandedGoalId(expandedGoalId === id ? null : id)
   }
 
   // Once the user touches the Safe toggle, name-based auto-safe must never
@@ -272,6 +278,15 @@ export default function GoalsTab({
 
   // Shared Monte Carlo editor UI — shown once, inside the expanded goal's
   // detail. The state itself stays shared via the mcAssumptions props.
+  const [mcDraft, setMcDraft] = useState<Record<'equity' | 'debt' | 'gold', { returnPct: string; volPct: string }> | null>(null)
+  const [mcDraftError, setMcDraftError] = useState('')
+  const shownMcDraft =
+    mcDraft ??
+    ({
+      equity: { returnPct: String(mcAssumptions.equity.returnPct), volPct: String(mcAssumptions.equity.volPct) },
+      debt: { returnPct: String(mcAssumptions.debt.returnPct), volPct: String(mcAssumptions.debt.volPct) },
+      gold: { returnPct: String(mcAssumptions.gold.returnPct), volPct: String(mcAssumptions.gold.volPct) },
+    } as const)
   const mcSettingsPanel = (
     <div className="mt-3 rounded-2xl border p-4" style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)' }}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -282,7 +297,13 @@ export default function GoalsTab({
           </p>
         </div>
         <button
-          onClick={() => onUpdateMcAssumptions(DEFAULT_MC_ASSUMPTIONS)}
+          onClick={() =>
+            setMcDraft({
+              equity: { returnPct: String(DEFAULT_MC_ASSUMPTIONS.equity.returnPct), volPct: String(DEFAULT_MC_ASSUMPTIONS.equity.volPct) },
+              debt: { returnPct: String(DEFAULT_MC_ASSUMPTIONS.debt.returnPct), volPct: String(DEFAULT_MC_ASSUMPTIONS.debt.volPct) },
+              gold: { returnPct: String(DEFAULT_MC_ASSUMPTIONS.gold.returnPct), volPct: String(DEFAULT_MC_ASSUMPTIONS.gold.volPct) },
+            })
+          }
           className="text-xs font-medium underline"
           style={{ color: 'var(--text-secondary)' }}
         >
@@ -299,13 +320,11 @@ export default function GoalsTab({
                 <input
                   type="number"
                   step="0.5"
-                  value={mcAssumptions[cls].returnPct}
-                  onChange={(e) =>
-                    onUpdateMcAssumptions({
-                      ...mcAssumptions,
-                      [cls]: { ...mcAssumptions[cls], returnPct: Number(e.target.value) || 0 },
-                    })
-                  }
+                  value={shownMcDraft[cls].returnPct}
+                  onChange={(e) => {
+                    setMcDraft({ ...shownMcDraft, [cls]: { ...shownMcDraft[cls], returnPct: e.target.value } })
+                    setMcDraftError('')
+                  }}
                   className="mt-1 w-full rounded-lg border px-2 py-1 text-xs font-semibold"
                   style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
                 />
@@ -316,13 +335,11 @@ export default function GoalsTab({
                   type="number"
                   step="0.5"
                   min="0"
-                  value={mcAssumptions[cls].volPct}
-                  onChange={(e) =>
-                    onUpdateMcAssumptions({
-                      ...mcAssumptions,
-                      [cls]: { ...mcAssumptions[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
-                    })
-                  }
+                  value={shownMcDraft[cls].volPct}
+                  onChange={(e) => {
+                    setMcDraft({ ...shownMcDraft, [cls]: { ...shownMcDraft[cls], volPct: e.target.value } })
+                    setMcDraftError('')
+                  }}
                   className="mt-1 w-full rounded-lg border px-2 py-1 text-xs font-semibold"
                   style={{ borderColor: 'var(--card-border)', background: 'var(--card-bg)', color: 'var(--text-primary)' }}
                 />
@@ -330,6 +347,52 @@ export default function GoalsTab({
             </div>
           </div>
         ))}
+      </div>
+      {mcDraftError && (
+        <p role="alert" className="mt-2 text-sm font-medium" style={{ color: 'var(--red)' }}>
+          {mcDraftError}
+        </p>
+      )}
+      <div className="mt-3 flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn-primary text-sm"
+          style={{ minHeight: 44 }}
+          disabled={mcDraft == null}
+          onClick={() => {
+            const next = { ...mcAssumptions }
+            for (const cls of ['equity', 'debt', 'gold'] as const) {
+              const returnPct = Number(shownMcDraft[cls].returnPct)
+              const volPct = Number(shownMcDraft[cls].volPct)
+              if (shownMcDraft[cls].returnPct.trim() === '' || !Number.isFinite(returnPct) || returnPct < -20 || returnPct > 40) {
+                setMcDraftError(`${cls} return must be between -20% and 40% a year — nothing was saved.`)
+                return
+              }
+              if (shownMcDraft[cls].volPct.trim() === '' || !Number.isFinite(volPct) || volPct < 0 || volPct > 80) {
+                setMcDraftError(`${cls} swings must be between 0% and 80% — nothing was saved.`)
+                return
+              }
+              next[cls] = { returnPct, volPct }
+            }
+            onUpdateMcAssumptions(next)
+            setMcDraft(null)
+            setMcDraftError('')
+          }}
+        >
+          Save assumptions
+        </button>
+        <button
+          type="button"
+          className="gt-btn ghost text-sm"
+          style={{ minHeight: 44 }}
+          disabled={mcDraft == null}
+          onClick={() => {
+            setMcDraft(null)
+            setMcDraftError('')
+          }}
+        >
+          Cancel changes
+        </button>
       </div>
     </div>
   )
@@ -461,16 +524,21 @@ export default function GoalsTab({
               <div className="mt-3">
                 <CashOutPlanSection
                   goal={g}
+                  goals={goals}
                   holdings={holdings}
                   allocations={allocations}
                   buckets={buckets}
+                  slabRate={slabRate}
+                  onUpdateSlabRate={onUpdateSlabRate}
+                  cashOutDone={cashOutDone}
+                  onUpdateCashOutDone={onUpdateCashOutDone}
                   onLinkFunds={onManageBuckets ? () => onManageBuckets({ goalId: g.id, returnToDetail: true }) : undefined}
                 />
               </div>
             )}
           </div>
         )}
-        {/emerg/i.test(g.name) && onOpenBreakGlass && (
+        {g.isEmergency && onOpenBreakGlass && (
           <button type="button" className="gt-btn" onClick={onOpenBreakGlass}>
             Break-glass plan
           </button>
@@ -872,7 +940,7 @@ export default function GoalsTab({
   }
 
   const goalFormSheet = draft
-    ? createPortal(
+    ? portalIfActive(
         <div
           className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
           role="dialog"
@@ -1073,7 +1141,7 @@ export default function GoalsTab({
   ) : null
 
   const toastPortal = toastMsg
-    ? createPortal(
+    ? portalIfActive(
         <div
           className="fixed bottom-24 left-1/2 z-[120] -translate-x-1/2 rounded-full px-5 py-3 text-sm font-bold shadow-lg"
           style={{ background: 'var(--text)', color: 'var(--bg)' }}

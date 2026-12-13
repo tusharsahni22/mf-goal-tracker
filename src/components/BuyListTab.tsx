@@ -8,81 +8,57 @@ import {
   type WindfallSplitItem,
 } from '../lib/buyList'
 import { fmtDate, inr, localDateString } from '../lib/format'
-import { getInvestLink, getPreferredBroker, saveInvestLink } from '../lib/investLinks'
+import { getInvestLinkFrom, saveInvestLinkTo } from '../lib/investLinks'
 import type { Holding, SipEntry } from '../lib/types'
 
 interface BuyListTabProps {
   holdings: Holding[]
   sips: SipEntry[]
+  windfallSplits?: WindfallSplitItem[]
+  onUpdateWindfallSplits: (splits: WindfallSplitItem[]) => void
+  buyListDone: Record<string, Record<string, boolean>>
+  onUpdateBuyListDone: (next: Record<string, Record<string, boolean>>) => void
+  investLinks: Record<string, Partial<Record<'groww' | 'indmoney', string>>>
+  onUpdateInvestLinks: (links: Record<string, Partial<Record<'groww' | 'indmoney', string>>>) => void
+  preferredBroker: 'groww' | 'indmoney'
 }
 
-export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
+export default function BuyListTab({
+  holdings,
+  sips,
+  windfallSplits,
+  onUpdateWindfallSplits,
+  buyListDone,
+  onUpdateBuyListDone,
+  investLinks,
+  onUpdateInvestLinks,
+  preferredBroker,
+}: BuyListTabProps) {
   const plan = useMemo(() => monthlyBuyList(holdings, sips), [holdings, sips])
-  const doneKey = `mf-goal-tracker-buylist-${plan.monthKey}`
-  const [doneMap, setDoneMap] = useState<Record<string, boolean>>(() => {
-    try {
-      const raw = localStorage.getItem(doneKey)
-      return raw ? (JSON.parse(raw) as Record<string, boolean>) : {}
-    } catch {
-      return {}
-    }
-  })
+  const doneMap: Record<string, boolean> = buyListDone[plan.monthKey] ?? {}
+  const setDoneMap = (next: Record<string, boolean>) =>
+    onUpdateBuyListDone({ ...buyListDone, [plan.monthKey]: next })
 
   const [windfall, setWindfall] = useState(50000)
-  const [splits, setSplits] = useState<WindfallSplitItem[]>(() => {
-    try {
-      const raw = localStorage.getItem('mf-goal-tracker-windfall-splits')
-      return raw ? (JSON.parse(raw) as WindfallSplitItem[]) : DEFAULT_WINDFALL_SPLITS
-    } catch {
-      return DEFAULT_WINDFALL_SPLITS
-    }
-  })
+  const splits: WindfallSplitItem[] =
+    windfallSplits && windfallSplits.length > 0 ? windfallSplits : DEFAULT_WINDFALL_SPLITS
   const [linkEditRow, setLinkEditRow] = useState<BuyListRow | null>(null)
   const [linkUrl, setLinkUrl] = useState('')
   const [linkError, setLinkError] = useState('')
   const [linkRev, setLinkRev] = useState(0)
 
-  const preferredBroker = getPreferredBroker()
 
   // A tick saved under the old per-extraction row id still counts
   // (fault 37 migration); new ticks are written under the stable id.
   const isTicked = (r: BuyListRow) => Boolean(doneMap[r.id] || (r.legacyId && doneMap[r.legacyId]))
 
-  // If the month rolls over while this tab stays mounted, load that
-  // month's ticks instead of showing last month's.
-  const loadedDoneKeyRef = useRef(doneKey)
-  useEffect(() => {
-    if (loadedDoneKeyRef.current === doneKey) return
-    loadedDoneKeyRef.current = doneKey
-    try {
-      const raw = localStorage.getItem(doneKey)
-      setDoneMap(raw ? (JSON.parse(raw) as Record<string, boolean>) : {})
-    } catch {
-      setDoneMap({})
-    }
-  }, [doneKey])
-
   const toggleDone = (row: BuyListRow) => {
-    setDoneMap((prev) => {
-      const next = { ...prev, [row.id]: !(prev[row.id] || (row.legacyId && prev[row.legacyId])) }
-      if (row.legacyId) delete next[row.legacyId]
-      try {
-        localStorage.setItem(doneKey, JSON.stringify(next))
-      } catch {
-        // ignore
-      }
-      return next
-    })
+    const next = { ...doneMap, [row.id]: !(doneMap[row.id] || (row.legacyId && doneMap[row.legacyId])) }
+    if (row.legacyId) delete next[row.legacyId]
+    setDoneMap(next)
   }
 
-  const resetMonth = () => {
-    setDoneMap({})
-    try {
-      localStorage.removeItem(doneKey)
-    } catch {
-      // ignore
-    }
-  }
+  const resetMonth = () => setDoneMap({})
 
   const doneCount = plan.rows.filter(
     (r) => isTicked(r) || isBuyListRowBoughtFromStatement(r, holdings, sips).bought,
@@ -93,16 +69,10 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
   )
   const wf = useMemo(() => splitWindfall(windfall, splits), [windfall, splits])
 
-  const saveSplits = (next: WindfallSplitItem[]) => {
-    setSplits(next)
-    if (Math.abs(next.reduce((s, x) => s + x.percent, 0) - 100) < 0.01) {
-      try {
-        localStorage.setItem('mf-goal-tracker-windfall-splits', JSON.stringify(next))
-      } catch {
-        // ignore
-      }
-    }
-  }
+  // Fault 48: intermediate edits save too — leaving at 90% and coming
+  // back must not silently revert to the last 100% split. The banner
+  // above explains the total still needs to reach 100%.
+  const saveSplits = (next: WindfallSplitItem[]) => onUpdateWindfallSplits(next)
 
   return (
     <div className="space-y-4">
@@ -128,7 +98,7 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
             const stmt = isBuyListRowBoughtFromStatement(r, holdings, sips)
             const isDone = isTicked(r) || stmt.bought
             const resolved = !r.isManualRd
-              ? getInvestLink(r.schemeCode, r.fund, preferredBroker)
+              ? getInvestLinkFrom(investLinks, r.schemeCode, r.fund, preferredBroker)
               : null
             void linkRev
             return (
@@ -228,7 +198,9 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
               type="button"
               className="gt-btn small"
               onClick={() => {
-                const ok = saveInvestLink(linkEditRow.schemeCode, linkEditRow.fund, preferredBroker, linkUrl)
+                const saved = saveInvestLinkTo(investLinks, linkEditRow.schemeCode, linkEditRow.fund, preferredBroker, linkUrl)
+                const ok = saved != null
+                if (saved) onUpdateInvestLinks(saved)
                 if (!ok) {
                   setLinkError('Enter a valid https:// link first.')
                   return

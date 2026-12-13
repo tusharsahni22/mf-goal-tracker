@@ -1,10 +1,10 @@
 /**
- * Shared monthly planner inputs (take-home pay, fixed outflows).
+ * Money-input parsing + the assumed take-home default.
  *
- * One source of truth: localStorage keys read by the Expenses screen,
- * the Home safe-to-spend card (Dashboard) and Money saver's safety-net
- * section. Editing anywhere writes these keys, so every screen stays
- * in sync and values survive reload.
+ * Planner values themselves live in AppState.planner (fault 42, see
+ * lib/plannerSettings) — synced and backed up. The localStorage keys
+ * below are legacy migration sources only; load/save helpers remain for
+ * the migration tests and must not gain new callers.
  */
 
 export const TAKE_HOME_KEY = 'mf-goal-tracker-take-home'

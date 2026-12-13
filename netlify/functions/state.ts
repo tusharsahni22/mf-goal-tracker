@@ -45,6 +45,22 @@ export const handler: Handler = async (event) => {
         checkIns: portfolio?.checkIns ?? [],
         preCombine: portfolio?.preCombine ?? null,
         nominees: portfolio?.nominees ?? {},
+        // Planner inputs + moved side settings (faults 42/46/48). Old docs
+        // without them return undefined and the client fills defaults /
+        // keeps its migrated local values — never a wipe.
+        planner: portfolio?.planner,
+        windfallSplits: portfolio?.windfallSplits,
+        excludedSipIds: portfolio?.excludedSipIds,
+        investLinks: portfolio?.investLinks,
+        preferredBroker: portfolio?.preferredBroker,
+        buyListDone: portfolio?.buyListDone,
+        cashOutDone: portfolio?.cashOutDone,
+        sips: portfolio?.sips ?? [],
+        fundGroups: portfolio?.fundGroups ?? [],
+        expenseAccounts: portfolio?.expenseAccounts ?? [],
+        loans: portfolio?.loans ?? [],
+        recurringExpenses: portfolio?.recurringExpenses ?? [],
+        householdMembers: portfolio?.householdMembers ?? [],
       }
 
       return json(200, { exists: true, state, updatedAt: portfolio?.updatedAt ?? null })
@@ -80,6 +96,25 @@ export const handler: Handler = async (event) => {
             checkIns: Array.isArray(s.checkIns) ? s.checkIns : [],
             preCombine: s.preCombine ?? null,
             nominees: s.nominees && typeof s.nominees === 'object' ? s.nominees : {},
+            planner: s.planner && typeof s.planner === 'object' ? s.planner : {},
+            windfallSplits: Array.isArray(s.windfallSplits) ? s.windfallSplits : undefined,
+            excludedSipIds: Array.isArray(s.excludedSipIds) ? s.excludedSipIds : undefined,
+            investLinks:
+              s.investLinks && typeof s.investLinks === 'object' ? s.investLinks : undefined,
+            preferredBroker:
+              s.preferredBroker === 'groww' || s.preferredBroker === 'indmoney'
+                ? s.preferredBroker
+                : undefined,
+            buyListDone:
+              s.buyListDone && typeof s.buyListDone === 'object' ? s.buyListDone : undefined,
+            cashOutDone:
+              s.cashOutDone && typeof s.cashOutDone === 'object' ? s.cashOutDone : undefined,
+            sips: Array.isArray(s.sips) ? s.sips : [],
+            fundGroups: Array.isArray(s.fundGroups) ? s.fundGroups : [],
+            expenseAccounts: Array.isArray(s.expenseAccounts) ? s.expenseAccounts : [],
+            loans: Array.isArray(s.loans) ? s.loans : [],
+            recurringExpenses: Array.isArray(s.recurringExpenses) ? s.recurringExpenses : [],
+            householdMembers: Array.isArray(s.householdMembers) ? s.householdMembers : [],
             updatedAt: now,
           },
         },
@@ -103,6 +138,7 @@ export const handler: Handler = async (event) => {
                   monthlySip: Number(g.monthlySip) || 0,
                   note: typeof g.note === 'string' ? g.note : '',
                   ...(g.isRetirement ? { isRetirement: true } : { isRetirement: false }),
+                  ...(g.isEmergency ? { isEmergency: true } : { isEmergency: false }),
                   ...(g.safe ? { safe: true } : { safe: false }),
                   ...(typeof g.icon === 'string' && g.icon ? { icon: g.icon } : { icon: null }),
                   userId: user.uid,

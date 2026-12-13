@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react'
 import { fmtDate, inr } from '../lib/format'
-import { detectMissedSips, getExcludedSipIds, setSipExcluded } from '../lib/sipMissed'
+import { detectMissedSips } from '../lib/sipMissed'
 import { sipFrequencyLabel, upcomingSipsNext30Days } from '../lib/sips'
 import type { Holding, SipEntry } from '../lib/types'
 
 interface SipsTabProps {
   holdings: Holding[]
   sips: SipEntry[]
+  excludedSipIds: string[]
+  onUpdateExcludedSipIds: (ids: string[]) => void
   onOpenBuyList: () => void
   onSipsChanged?: () => void
 }
@@ -14,10 +16,11 @@ interface SipsTabProps {
 export default function SipsTab({
   holdings,
   sips,
+  excludedSipIds: excludedIds,
+  onUpdateExcludedSipIds,
   onOpenBuyList,
   onSipsChanged,
 }: SipsTabProps) {
-  const [excludedIds, setExcludedIds] = useState<string[]>(() => getExcludedSipIds())
   const [catchupPlan, setCatchupPlan] = useState<string | null>(() => {
     try {
       return localStorage.getItem('mf-goal-tracker-sip-catchup-note')
@@ -42,8 +45,9 @@ export default function SipsTab({
   const upcomingTotal = upcoming.reduce((sum, u) => sum + u.amount, 0)
 
   const toggleExclude = (holdingId: string, exclude: boolean) => {
-    const next = setSipExcluded(holdingId, exclude)
-    setExcludedIds(next)
+    onUpdateExcludedSipIds(
+      exclude ? [...excludedIds, holdingId] : excludedIds.filter((id) => id !== holdingId),
+    )
     onSipsChanged?.()
   }
 

@@ -1,34 +1,8 @@
 export type InvestBroker = 'groww' | 'indmoney'
 
-const LINKS_KEY = 'mf-goal-tracker-invest-links'
-const BROKER_KEY = 'mf-goal-tracker-preferred-broker'
-
-type LinkMap = Record<string, Partial<Record<InvestBroker, string>>>
-
-function loadLinks(): LinkMap {
-  try {
-    const raw = localStorage.getItem(LINKS_KEY)
-    return raw ? (JSON.parse(raw) as LinkMap) : {}
-  } catch {
-    return {}
-  }
-}
-
-export function getPreferredBroker(): InvestBroker {
-  try {
-    return localStorage.getItem(BROKER_KEY) === 'indmoney' ? 'indmoney' : 'groww'
-  } catch {
-    return 'groww'
-  }
-}
-
-export function setPreferredBroker(broker: InvestBroker): void {
-  try {
-    localStorage.setItem(BROKER_KEY, broker)
-  } catch {
-    // ignore
-  }
-}
+/** Saved broker fund links, stored in AppState (fault 46): synced and
+ *  backed up with everything else, cleared on sign-out/restore. */
+export type InvestLinkMap = Record<string, Partial<Record<InvestBroker, string>>>
 
 export interface ResolvedInvestLink {
   url: string
@@ -37,12 +11,12 @@ export interface ResolvedInvestLink {
   host: string
 }
 
-export function getInvestLink(
+export function getInvestLinkFrom(
+  map: InvestLinkMap,
   schemeCode: number | null | undefined,
   fundName: string,
-  preferredBroker: InvestBroker = getPreferredBroker(),
+  preferredBroker: InvestBroker = 'groww',
 ): ResolvedInvestLink | null {
-  const map = loadLinks()
   const codeKey = schemeCode != null ? String(schemeCode) : null
   const entry = (codeKey ? map[codeKey] : undefined) ?? map[fundName]
   if (!entry) return null
@@ -67,30 +41,27 @@ export function getInvestLink(
   return null
 }
 
-export function saveInvestLink(
+/** Returns the updated map, or null when the URL is not a valid http(s) link. */
+export function saveInvestLinkTo(
+  map: InvestLinkMap,
   schemeCode: number | null | undefined,
   fundName: string,
   broker: InvestBroker,
   rawUrl: string,
-): boolean {
+): InvestLinkMap | null {
   let url: URL
   try {
     url = new URL(rawUrl.trim())
   } catch {
-    return false
+    return null
   }
-  if (url.protocol !== 'http:' && url.protocol !== 'https:') return false
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
 
-  const map = loadLinks()
+  const next: InvestLinkMap = { ...map }
   const key = schemeCode != null ? String(schemeCode) : fundName
-  map[key] = { ...(map[key] ?? {}), [broker]: url.toString() }
+  next[key] = { ...(next[key] ?? {}), [broker]: url.toString() }
   if (schemeCode != null) {
-    map[fundName] = { ...(map[fundName] ?? {}), [broker]: url.toString() }
+    next[fundName] = { ...(next[fundName] ?? {}), [broker]: url.toString() }
   }
-  try {
-    localStorage.setItem(LINKS_KEY, JSON.stringify(map))
-  } catch {
-    // ignore
-  }
-  return true
+  return next
 }

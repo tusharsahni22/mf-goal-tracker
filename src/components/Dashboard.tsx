@@ -11,7 +11,8 @@ import { analyzeRefreshReminder, extractSipsFromHoldings, sipFrequencyLabel, tot
 import { isBuyListRowBoughtFromStatement, monthlyBuyList, plannedMonthlyInvesting } from '../lib/buyList'
 import { harvestOpportunity } from '../lib/harvest'
 import { computeSafeToSpend } from '../lib/safeToSpend'
-import { detectMissedSips, getExcludedSipIds } from '../lib/sipMissed'
+import { detectMissedSips } from '../lib/sipMissed'
+import type { EffectivePlanner } from '../lib/plannerSettings'
 import { monthsUntil } from '../lib/format'
 import { classifyHolding } from '../lib/analysis'
 import { computeDayChange, computeGoalDayChange, dayChangeScopeLabel } from '../lib/dayChange'
@@ -312,6 +313,7 @@ function getUserInitials(user: DashboardUser | null | undefined): string {
 }
 
 export default function Dashboard({
+  isActive = true,
   user,
   holdings,
   allHoldings,
@@ -342,7 +344,16 @@ export default function Dashboard({
   onOpenTaxHarvest,
   onOpenYearReview,
   onOpenKpiSheet,
+  planner,
+  excludedSipIds,
+  buyListDone,
+  onUpdateBuyListDone,
+  investLinks,
+  preferredBroker,
+  onOpenHolding,
+  onOpenGoal,
 }: {
+  isActive?: boolean
   user?: DashboardUser | null
   holdings: Holding[]
   /** Unfiltered holdings (including ₹0-value exited funds) for historical cashflow charts. */
@@ -376,7 +387,24 @@ export default function Dashboard({
   onOpenTaxHarvest?: () => void
   onOpenYearReview?: () => void
   onOpenKpiSheet?: (kind: 'xirr' | 'invested') => void
+  planner: EffectivePlanner
+  excludedSipIds: string[]
+  buyListDone: Record<string, Record<string, boolean>>
+  onUpdateBuyListDone: (next: Record<string, Record<string, boolean>>) => void
+  investLinks: Record<string, Partial<Record<'groww' | 'indmoney', string>>>
+  preferredBroker: 'groww' | 'indmoney'
+  /** Open the tapped holding's detail (fault 48). */
+  onOpenHolding?: (holdingId: string) => void
+  /** Open the tapped goal's detail (fault 48). */
+  onOpenGoal?: (goalId: string) => void
 }) {
+  // Keep-alive tabs (fault 47): portaled sheets hide while their tab is
+  // inactive instead of floating over the tab the user moved to; the
+  // draft/sheet state itself survives for the return.
+  const portalIfActive = (...args: Parameters<typeof createPortal>) =>
+    isActive ? createPortal(...args) : null
+  void investLinks
+  void preferredBroker
   const invested = holdings.reduce((s, h) => s + h.invested, 0)
   const pendingInvested = holdings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
   const knownInvested = invested - pendingInvested
@@ -390,7 +418,7 @@ export default function Dashboard({
     broker: string
     via?: 'bank'
     rowId?: string
-    doneKey?: string
+    monthKey?: string
   } | null>(null)
   const folioCount = useMemo(() => {
     const set = new Set<string>()
@@ -1119,7 +1147,7 @@ export default function Dashboard({
 
   const sipsCard = !isEmpty
     ? (() => {
-        const excluded = getExcludedSipIds()
+        const excluded = excludedSipIds
         const detectedSips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
         if (detectedSips.length === 0) return null
         const totalSip = totalMonthlySip(detectedSips)
@@ -1391,8 +1419,11 @@ export default function Dashboard({
                   <button
                     type="button"
                     onClick={() => {
-                      onSelectGoal(s.goal.id)
-                      onGoGoals?.()
+                      if (onOpenGoal) onOpenGoal(s.goal.id)
+                      else {
+                        onSelectGoal(s.goal.id)
+                        onGoGoals?.()
+                      }
                     }}
                     className="block w-full text-left"
                   >
@@ -1862,8 +1893,11 @@ export default function Dashboard({
                       type="button"
                       className="gt-feed-card blue"
                       onClick={() => {
-                        onSelectGoal(dueSoonGoal.id)
-                        onGoGoals?.()
+                        if (onOpenGoal) onOpenGoal(dueSoonGoal.id)
+                        else {
+                          onSelectGoal(dueSoonGoal.id)
+                          onGoGoals?.()
+                        }
                       }}
                     >
                       <b>{dueSoonGoal.name} is due in {monthsUntil(dueSoonGoal.targetDate)} months</b>
@@ -1901,21 +1935,13 @@ export default function Dashboard({
 
           {/* Safe to spend */}
           {(() => {
-            const excluded = getExcludedSipIds()
+            const excluded = excludedSipIds
             const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
             // ₹50,000 only inside the Mar 2027 – Feb 2029 plan window;
             // detected SIPs outside it (fault 24).
             const monthlyInv = plannedMonthlyInvesting(sips)
-            let takeHome: number | null = 85000
-            let fixed: number | null = null
-            try {
-              const th = localStorage.getItem('mf-goal-tracker-take-home')
-              if (th != null && th.trim() !== '') takeHome = Number(th)
-              const fx = localStorage.getItem('mf-goal-tracker-fixed-outflows')
-              if (fx != null && fx.trim() !== '') fixed = Number(fx)
-            } catch {
-              // ignore
-            }
+            const takeHome: number = planner.takeHome
+            const fixed: number | null = planner.fixedOutflows
             const safe = computeSafeToSpend({ takeHome, monthlyInvesting: monthlyInv, fixedOutflows: fixed })
             return (
               <div>
@@ -1946,7 +1972,7 @@ export default function Dashboard({
                       <b style={{ color: safe.isOverCommitted ? 'var(--red)' : 'var(--text)' }}>
                         {safe.isConfigured ? inr(safe.safe) : '—'}
                       </b>
-                      {safe.isConfigured && takeHome != null && <span>of {inr(takeHome)}</span>}
+                      {safe.isConfigured && <span>of {inr(takeHome)}{planner.takeHomeIsAssumed ? ' assumed' : ''}</span>}
                     </span>
                     <span className="chev" aria-hidden>
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -1962,7 +1988,7 @@ export default function Dashboard({
           {/* SIPs · next 30 days — headline sums exactly the listed
               instalments (fault 19); no past Done dates. */}
           {(() => {
-            const excluded = getExcludedSipIds()
+            const excluded = excludedSipIds
             const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
             const summary = detectMissedSips(holdings, sips, { excludedHoldingIds: excluded })
             const upcoming = upcomingSipsNext30Days(sips)
@@ -2022,18 +2048,11 @@ export default function Dashboard({
 
           {/* Payday buy list */}
           {(() => {
-            const excluded = getExcludedSipIds()
+            const excluded = excludedSipIds
             const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
             const plan = monthlyBuyList(holdings, sips)
-            const doneKey = `mf-goal-tracker-buylist-${plan.monthKey}`
-            let doneMap: Record<string, boolean> = {}
+            const doneMap: Record<string, boolean> = buyListDone[plan.monthKey] ?? {}
             void buyDoneRev
-            try {
-              const raw = localStorage.getItem(doneKey)
-              if (raw) doneMap = JSON.parse(raw) as Record<string, boolean>
-            } catch {
-              doneMap = {}
-            }
             const doneAmt = plan.rows.reduce((s, r) => {
               const stmt = isBuyListRowBoughtFromStatement(r, holdings, sips)
               return s + (doneMap[r.id] || stmt.bought ? r.amount : 0)
@@ -2093,7 +2112,7 @@ export default function Dashboard({
                               broker: rowBroker,
                               via: row.isManualRd ? 'bank' : undefined,
                               rowId: row.id,
-                              doneKey,
+                              monthKey: plan.monthKey,
                             })
                           }}
                         >
@@ -2132,7 +2151,7 @@ export default function Dashboard({
                     const gp = h.invested > 0 ? (g / h.invested) * 100 : 0
                     const via = brokerDisplayName(h.broker)
                     return (
-                      <button key={h.id} type="button" className="gt-row" onClick={onGoFunds}>
+                      <button key={h.id} type="button" className="gt-row" onClick={() => (onOpenHolding ? onOpenHolding(h.id) : onGoFunds?.())}>
                         <span className="ic gt-ic-gold" aria-hidden>
                           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
                             <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
@@ -2169,7 +2188,7 @@ export default function Dashboard({
       )}
 
       {investHandoff &&
-        createPortal(
+        portalIfActive(
           <div
             className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
             role="dialog"
@@ -2212,21 +2231,20 @@ export default function Dashboard({
               >
                 Done
               </button>
-              {investHandoff.rowId && investHandoff.doneKey && (
+              {investHandoff.rowId && investHandoff.monthKey && (
                 <button
                   type="button"
                   className="gt-btn ghost"
                   style={{ marginTop: 10 }}
                   onClick={() => {
                     haptics.success()
-                    try {
-                      const raw = localStorage.getItem(investHandoff.doneKey!)
-                      const prev = raw ? (JSON.parse(raw) as Record<string, boolean>) : {}
-                      prev[investHandoff.rowId!] = true
-                      localStorage.setItem(investHandoff.doneKey!, JSON.stringify(prev))
-                    } catch {
-                      // ignore
-                    }
+                    onUpdateBuyListDone({
+                      ...buyListDone,
+                      [investHandoff.monthKey!]: {
+                        ...(buyListDone[investHandoff.monthKey!] ?? {}),
+                        [investHandoff.rowId!]: true,
+                      },
+                    })
                     setBuyDoneRev((v) => v + 1)
                     setInvestHandoff(null)
                   }}

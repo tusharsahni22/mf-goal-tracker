@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useState, type CSSProperties } from 'react'
-import type { Allocations, Goal, Holding } from '../lib/types'
+import type { Allocations, Goal, Holding, PlannerSettings } from '../lib/types'
+import {
+  plannerPatchFromRetirement,
+  retirementDraftFrom,
+  validateRetirementDraft,
+  type RetirementDraft,
+} from '../lib/draftInputs'
+import { goalSelectLabel } from '../lib/pickerLabels'
+import { findRetirementGoal } from '../lib/goals'
 import { computeGoalStats } from '../lib/goals'
 import { projectRange, projectValue, survivalPctLabel } from '../lib/analysis'
 import { fmtDate, inr, inrShort, localDateString, monthsUntil } from '../lib/format'
@@ -68,15 +76,13 @@ export default function RetirementTab({
   holdings,
   allocations,
   mcAssumptions,
-  onUpdateMcAssumptions,
   dateOfBirth,
-  onUpdateDateOfBirth,
   monthlyExpenseToday,
-  onUpdateMonthlyExpense,
   retireAge,
-  onUpdateRetireAge,
   inflationPct,
-  onUpdateInflationPct,
+  planToAge,
+  sipOverride,
+  onCommitInputs,
   onUpdateGoals,
 }: {
   goals: Goal[]
@@ -84,50 +90,29 @@ export default function RetirementTab({
   allocations: Allocations
   /** Shared Monte Carlo assumptions — the same state the Goals tab edits, so both views agree. */
   mcAssumptions: MonteCarloAssumptions
-  onUpdateMcAssumptions: (next: MonteCarloAssumptions) => void
   /** Editable date of birth (default 22/07/2000); ages are derived from it. */
   dateOfBirth: string
-  onUpdateDateOfBirth: (dob: string) => void
   /** Monthly spend today — lifted to App so the Expenses tab shares it. */
   monthlyExpenseToday: number
-  onUpdateMonthlyExpense: (n: number) => void
   /** Age to stop working — lifted to App so the Expenses tab shares it. */
   retireAge: number
-  onUpdateRetireAge: (n: number) => void
   /** Expected price rises, % a year — lifted to App so Expenses shares it. */
   inflationPct: number
-  onUpdateInflationPct: (n: number) => void
+  /** Age the plan must last until — persisted in planner settings. */
+  planToAge: number
+  /** Monthly SIP override from planner settings; null = detected/planned. */
+  sipOverride: number | null
+  /** One explicit commit for the whole draft (fault 43). */
+  onCommitInputs: (patch: Partial<PlannerSettings>, dateOfBirth: string) => void
   onUpdateGoals: (goals: Goal[]) => void
 }) {
   // Any goal can be the retirement goal: flagged goal first, then the legacy
   // seed id, then a name match — never name-only.
-  const goal =
-    goals.find((g) => g.isRetirement) ??
-    goals.find((g) => g.id === 'goal-retirement') ??
-    goals.find((g) => /retire/i.test(g.name))
+  const goal = findRetirementGoal(goals) ?? undefined
   const stats = useMemo(() => computeGoalStats(goals, holdings, allocations), [goals, holdings, allocations])
   const s = goal ? stats.find((x) => x.goal.id === goal.id) : undefined
 
   const [pickGoalId, setPickGoalId] = useState('')
-  const [planToAge, setPlanToAge] = useState(85)
-  // Monthly SIP override for the planner (null = use detected/planned).
-  // Persisted like retire age so the assumption survives leaving the screen.
-  const [sipOverride, setSipOverride] = useState<number | null>(() => {
-    try {
-      const raw = localStorage.getItem('mf-goal-tracker-retirement-sip-override')
-      return raw == null ? null : Math.max(0, Number(raw) || 0)
-    } catch {
-      return null
-    }
-  })
-  useEffect(() => {
-    try {
-      if (sipOverride == null) localStorage.removeItem('mf-goal-tracker-retirement-sip-override')
-      else localStorage.setItem('mf-goal-tracker-retirement-sip-override', String(sipOverride))
-    } catch {
-      /* storage unavailable — override still applies for this visit */
-    }
-  }, [sipOverride])
   const [inputsOpen, setInputsOpen] = useState(false)
   const [tableOpen, setTableOpen] = useState(false)
   // Bumping this re-runs the Monte Carlo below (same shared seed, so the
@@ -162,6 +147,50 @@ export default function RetirementTab({
     detected: detectedSip.total,
     override: sipOverride,
   })
+  // Draft inputs (fault 43): fields edit text drafts and commit only on
+  // Save — clearing a field never instantly commits 0 or snaps an age.
+  const detectedOrPlannedSip = Math.max(plannedSip, detectedSip.total)
+  const committedDraft = (): RetirementDraft =>
+    retirementDraftFrom({
+      dateOfBirth,
+      retireAge,
+      planToAge,
+      monthlyExpense: monthlyExpenseToday,
+      sipOverride,
+      detectedOrPlannedSip,
+      inflationPct,
+      mcAssumptions,
+    })
+  const [draft, setDraft] = useState<RetirementDraft | null>(null)
+  const [draftError, setDraftError] = useState('')
+  const [draftSaved, setDraftSaved] = useState(false)
+  const shownDraft = draft ?? committedDraft()
+  const draftDirty = draft != null && JSON.stringify(draft) !== JSON.stringify(committedDraft())
+  const editDraft = (patch: Partial<RetirementDraft>) => {
+    setDraft({ ...shownDraft, ...patch })
+    setDraftError('')
+    setDraftSaved(false)
+  }
+  const saveDraft = () => {
+    const result = validateRetirementDraft(shownDraft, {
+      currentAge,
+      detectedOrPlannedSip,
+      todayIso: localDateString(),
+    })
+    if (!result.ok) {
+      setDraftError(result.error)
+      return
+    }
+    onCommitInputs(plannerPatchFromRetirement(result.value), result.value.dateOfBirth)
+    setDraft(null)
+    setDraftError('')
+    setDraftSaved(true)
+  }
+  const cancelDraft = () => {
+    setDraft(null)
+    setDraftError('')
+    setDraftSaved(false)
+  }
   const range = projectRange(s?.current ?? 0, sip, monthsLeft)
   const shortfall = goal ? Math.max(0, goal.targetAmount - range.expected) : 0
   const startYear = new Date().getFullYear()
@@ -254,7 +283,7 @@ export default function RetirementTab({
               <div className="min-w-0 flex-1">
                 <SheetSelect
                   value={pickGoalId}
-                  options={goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` }))}
+                  options={goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${goalSelectLabel(g, goals)}` }))}
                   onChange={setPickGoalId}
                   label="Pick the retirement goal"
                   placeholder="Choose a goal…"
@@ -425,7 +454,7 @@ export default function RetirementTab({
           <div className="mt-3">
             <SheetSelect
               value={picker.selectedId}
-              options={goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` }))}
+              options={goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${goalSelectLabel(g, goals)}` }))}
               onChange={setPickGoalId}
               label="Retirement goal"
               placeholder="Choose a goal…"
@@ -455,8 +484,8 @@ export default function RetirementTab({
               Date of birth
               <input
                 type="date"
-                value={dateOfBirth}
-                onChange={(e) => e.target.value && onUpdateDateOfBirth(e.target.value)}
+                value={shownDraft.dateOfBirth}
+                onChange={(e) => editDraft({ dateOfBirth: e.target.value })}
                 className="ret-dob-input mt-1 box-border block w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-left text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
@@ -468,8 +497,8 @@ export default function RetirementTab({
                 type="number"
                 min={currentAge + 1}
                 max={85}
-                value={retireAge}
-                onChange={(e) => onUpdateRetireAge(Math.max(currentAge + 1, Number(e.target.value) || 50))}
+                value={shownDraft.retireAge}
+                onChange={(e) => editDraft({ retireAge: e.target.value })}
                 className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
@@ -480,8 +509,8 @@ export default function RetirementTab({
                 type="number"
                 min={retireAge + 1}
                 max={105}
-                value={planToAge}
-                onChange={(e) => setPlanToAge(Math.max(retireAge + 1, Number(e.target.value) || 85))}
+                value={shownDraft.planToAge}
+                onChange={(e) => editDraft({ planToAge: e.target.value })}
                 className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
@@ -492,8 +521,8 @@ export default function RetirementTab({
                 type="number"
                 min={0}
                 step={1000}
-                value={monthlyExpenseToday}
-                onChange={(e) => onUpdateMonthlyExpense(Math.max(0, Number(e.target.value) || 0))}
+                value={shownDraft.monthlyExpense}
+                onChange={(e) => editDraft({ monthlyExpense: e.target.value })}
                 className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
@@ -503,9 +532,8 @@ export default function RetirementTab({
               <input
                 type="number"
                 min={0}
-                step={500}
-                value={sip}
-                onChange={(e) => setSipOverride(Math.max(0, Number(e.target.value) || 0))}
+                value={shownDraft.monthlySip}
+                onChange={(e) => editDraft({ monthlySip: e.target.value })}
                 className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
@@ -521,7 +549,7 @@ export default function RetirementTab({
                     Your amount for this planner.{' '}
                     <button
                       type="button"
-                      onClick={() => setSipOverride(null)}
+                      onClick={() => editDraft({ monthlySip: String(detectedOrPlannedSip) })}
                       className="font-medium underline"
                       style={{ color: 'var(--primary)' }}
                     >
@@ -537,8 +565,8 @@ export default function RetirementTab({
                 type="number"
                 min={0}
                 step={0.5}
-                value={inflationPct}
-                onChange={(e) => onUpdateInflationPct(Math.max(0, Number(e.target.value) || 0))}
+                value={shownDraft.inflationPct}
+                onChange={(e) => editDraft({ inflationPct: e.target.value })}
                 className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
@@ -555,11 +583,10 @@ export default function RetirementTab({
                     <input
                       type="number"
                       step="0.5"
-                      value={mcAssumptions[cls].returnPct}
+                      value={shownDraft.mc[cls].returnPct}
                       onChange={(e) =>
-                        onUpdateMcAssumptions({
-                          ...mcAssumptions,
-                          [cls]: { ...mcAssumptions[cls], returnPct: Number(e.target.value) || 0 },
+                        editDraft({
+                          mc: { ...shownDraft.mc, [cls]: { ...shownDraft.mc[cls], returnPct: e.target.value } },
                         })
                       }
                       className="mt-0.5 box-border w-full min-w-0 max-w-full rounded border px-2 py-1 text-xs font-semibold"
@@ -572,11 +599,10 @@ export default function RetirementTab({
                       type="number"
                       step="0.5"
                       min={0}
-                      value={mcAssumptions[cls].volPct}
+                      value={shownDraft.mc[cls].volPct}
                       onChange={(e) =>
-                        onUpdateMcAssumptions({
-                          ...mcAssumptions,
-                          [cls]: { ...mcAssumptions[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
+                        editDraft({
+                          mc: { ...shownDraft.mc, [cls]: { ...shownDraft.mc[cls], volPct: e.target.value } },
                         })
                       }
                       className="mt-0.5 box-border w-full min-w-0 max-w-full rounded border px-2 py-1 text-xs font-semibold"
@@ -590,13 +616,54 @@ export default function RetirementTab({
           <p className="mt-2 text-[11px]" style={{ color: 'var(--muted)' }}>
             <button
               type="button"
-              onClick={() => onUpdateMcAssumptions(DEFAULT_MC_ASSUMPTIONS)}
+              onClick={() =>
+                editDraft({
+                  mc: {
+                    equity: { returnPct: String(DEFAULT_MC_ASSUMPTIONS.equity.returnPct), volPct: String(DEFAULT_MC_ASSUMPTIONS.equity.volPct) },
+                    debt: { returnPct: String(DEFAULT_MC_ASSUMPTIONS.debt.returnPct), volPct: String(DEFAULT_MC_ASSUMPTIONS.debt.volPct) },
+                    gold: { returnPct: String(DEFAULT_MC_ASSUMPTIONS.gold.returnPct), volPct: String(DEFAULT_MC_ASSUMPTIONS.gold.volPct) },
+                  },
+                })
+              }
               className="font-medium underline"
               style={{ color: 'var(--primary)' }}
             >
               Reset assumptions to defaults
             </button>{' '}
             — the same assumptions feed the Goals tab Monte Carlo. Ages are derived from your date of birth.
+          </p>
+          {draftError && (
+            <p role="alert" className="mt-3 text-sm font-medium" style={{ color: 'var(--red)' }}>
+              {draftError}
+            </p>
+          )}
+          {draftSaved && !draftDirty && (
+            <p role="status" className="mt-3 text-sm font-medium" style={{ color: 'var(--green)' }}>
+              Saved — the plan above now uses these inputs.
+            </p>
+          )}
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-primary text-sm"
+              style={{ minHeight: 44 }}
+              disabled={!draftDirty}
+              onClick={saveDraft}
+            >
+              Save inputs
+            </button>
+            <button
+              type="button"
+              className="gt-btn ghost text-sm"
+              style={{ minHeight: 44 }}
+              disabled={!draftDirty}
+              onClick={cancelDraft}
+            >
+              Cancel changes
+            </button>
+          </div>
+          <p className="mt-2 text-[11px]" style={{ color: 'var(--muted)' }}>
+            Nothing changes until you tap Save inputs — clearing a field while typing is safe.
           </p>
         </Collapsible>
       </div>

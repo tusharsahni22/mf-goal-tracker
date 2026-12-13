@@ -1,16 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { inr, localDateString } from '../lib/format'
 import { computeSafeToSpend } from '../lib/safeToSpend'
-import {
-  loadFixedOutflows,
-  loadTakeHome,
-  parseMoneyInput,
-  saveFixedOutflows,
-  saveTakeHome,
-} from '../lib/plannerInputs'
+import { parseMoneyInput } from '../lib/plannerInputs'
+import type { EffectivePlanner } from '../lib/plannerSettings'
+import type { PlannerSettings } from '../lib/types'
 import { extractSipsFromHoldings } from '../lib/sips'
 import { march2027PlanActive, plannedMonthlyInvesting } from '../lib/buyList'
-import { getExcludedSipIds, setSipExcluded } from '../lib/sipMissed'
 import type { Holding } from '../lib/types'
 
 function ageOn(dob: string, on: string): number {
@@ -29,6 +24,10 @@ function ageOn(dob: string, on: string): number {
  * and a link to the full Retirement plan.
  */
 export default function ExpensesTab({
+  planner,
+  onUpdatePlanner,
+  excludedSipIds,
+  onUpdateExcludedSipIds,
   monthlyExpenseToday,
   expenseIsAssumed = false,
   onUpdateMonthlyExpense,
@@ -39,6 +38,11 @@ export default function ExpensesTab({
   onGoRetirement,
   onGoSips,
 }: {
+  /** Planner inputs from AppState — synced + backed up (fault 42). */
+  planner: EffectivePlanner
+  onUpdatePlanner: (patch: Partial<PlannerSettings>) => void
+  excludedSipIds: string[]
+  onUpdateExcludedSipIds: (ids: string[]) => void
   monthlyExpenseToday: number
   expenseIsAssumed?: boolean
   onUpdateMonthlyExpense: (n: number) => void
@@ -49,16 +53,19 @@ export default function ExpensesTab({
   onGoRetirement: () => void
   onGoSips?: () => void
 }) {
-  // Shared planner inputs — same localStorage keys Home and Money saver
-  // read, so an edit here updates every screen and survives reload.
-  const [takeHome, setTakeHome] = useState<number>(() => loadTakeHome())
-  const [fixedOutflows, setFixedOutflows] = useState<number | null>(() => loadFixedOutflows())
+  // Shared planner inputs from AppState (fault 42): rent + card bills and
+  // monthly expenses are enterable right here, and every screen reads the
+  // same synced values.
+  const takeHome = planner.takeHome
+  const fixedOutflows = planner.fixedOutflows
   const [editing, setEditing] = useState<'takeHome' | 'fixed' | null>(null)
   const [editDraft, setEditDraft] = useState('')
   const [editError, setEditError] = useState<string | null>(null)
   const [showSipNote, setShowSipNote] = useState(false)
   const [purchaseAmt, setPurchaseAmt] = useState(4000)
-  const [excludedIds, setExcludedIds] = useState<string[]>(() => getExcludedSipIds())
+  const [expenseDraft, setExpenseDraft] = useState<string | null>(null)
+  const [expenseError, setExpenseError] = useState<string | null>(null)
+  const excludedIds = excludedSipIds
 
   const todayIso = localDateString()
   // ₹50,000 plan only inside its Mar 2027 – Feb 2029 window (fault 24).
@@ -72,14 +79,8 @@ export default function ExpensesTab({
   const safeRes = computeSafeToSpend({ takeHome, monthlyInvesting, fixedOutflows })
   const leftAfterPurchase = safeRes.safe - purchaseAmt
 
-  const updateTakeHome = (v: number) => {
-    setTakeHome(v)
-    saveTakeHome(v)
-  }
-  const updateFixed = (v: number | null) => {
-    setFixedOutflows(v)
-    saveFixedOutflows(v)
-  }
+  const updateTakeHome = (v: number) => onUpdatePlanner({ takeHome: v })
+  const updateFixed = (v: number | null) => onUpdatePlanner({ fixedOutflows: v })
 
   const openEdit = (which: 'takeHome' | 'fixed') => {
     setEditing(which)
@@ -137,7 +138,7 @@ export default function ExpensesTab({
           >
             <span className="main">
               <b>Take-home pay</b>
-              <span>Tap to edit</span>
+              <span>{planner.takeHomeIsAssumed ? 'Assumed — tap to enter yours' : 'Tap to edit'}</span>
             </span>
             <span className="amt"><b>{inr(takeHome)}</b></span>
             <span aria-hidden style={{ color: 'var(--muted)', fontSize: 18, lineHeight: 1 }}>›</span>
@@ -256,7 +257,14 @@ export default function ExpensesTab({
                     <button
                       type="button"
                       className="gt-btn small ghost"
-                      onClick={() => s.holdingId && setExcludedIds(setSipExcluded(s.holdingId, !isExcluded))}
+                      onClick={() =>
+                        s.holdingId &&
+                        onUpdateExcludedSipIds(
+                          isExcluded
+                            ? excludedIds.filter((id) => id !== s.holdingId)
+                            : [...excludedIds, s.holdingId],
+                        )
+                      }
                     >
                       {isExcluded ? 'Include' : 'Exclude'}
                     </button>
@@ -285,23 +293,61 @@ export default function ExpensesTab({
           <span className="text-lg font-bold" style={{ color: 'var(--muted)' }} aria-hidden>₹</span>
           <input
             id="monthly-expense"
-            type="number"
-            min={0}
-            step={1000}
+            type="text"
             inputMode="numeric"
-            value={expenseIsAssumed ? '' : monthlyExpenseToday}
+            value={expenseDraft ?? (expenseIsAssumed ? '' : String(monthlyExpenseToday))}
             placeholder="50000 (assumed)"
-            onChange={(e) => onUpdateMonthlyExpense(Math.max(0, Number(e.target.value) || 0))}
+            onChange={(e) => {
+              setExpenseDraft(e.target.value)
+              setExpenseError(null)
+            }}
             className="min-w-0 flex-1 max-w-xs rounded-xl border px-3 py-2.5 text-base font-semibold"
             style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
             aria-describedby="monthly-expense-help"
           />
           <span className="shrink-0 whitespace-nowrap text-sm" style={{ color: 'var(--muted)' }}>/ month</span>
         </div>
-        {expenseIsAssumed && (
+        {expenseIsAssumed && expenseDraft == null && (
           <p className="mt-2 text-xs font-medium" style={{ color: 'var(--amber)' }}>
             Not set yet — using an assumed {inr(monthlyExpenseToday)}/mo in Retirement. Enter your real monthly spend above.
           </p>
+        )}
+        {expenseError && (
+          <p role="alert" className="mt-2 text-sm font-medium" style={{ color: 'var(--red)' }}>
+            {expenseError}
+          </p>
+        )}
+        {expenseDraft != null && (
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn-primary text-sm"
+              style={{ minHeight: 44 }}
+              onClick={() => {
+                const parsed = parseMoneyInput(expenseDraft, 'monthly expenses')
+                if (!parsed.ok) {
+                  setExpenseError(parsed.error)
+                  return
+                }
+                onUpdateMonthlyExpense(parsed.value)
+                setExpenseDraft(null)
+                setExpenseError(null)
+              }}
+            >
+              Save monthly expenses
+            </button>
+            <button
+              type="button"
+              className="gt-btn ghost text-sm"
+              style={{ minHeight: 44 }}
+              onClick={() => {
+                setExpenseDraft(null)
+                setExpenseError(null)
+              }}
+            >
+              Cancel
+            </button>
+          </div>
         )}
         <p id="monthly-expense-help" className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
           Include everything — rent, food, transport, bills, fun. If you are not

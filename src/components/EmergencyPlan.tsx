@@ -3,12 +3,16 @@ import { planBreakGlass } from '../lib/cashout'
 import SlabSelector from './SlabSelector'
 import { inr } from '../lib/format'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
+import { findEmergencyGoal } from '../lib/goals'
+import { holdingPickerSub } from '../lib/pickerLabels'
 
 interface EmergencyPlanProps {
   holdings: Holding[]
   goals: Goal[]
   allocations: Allocations
   buckets: Bucket[]
+  slabRate: number
+  onUpdateSlabRate: (r: number) => void
   onOpenRedeemPreview: (holdingId: string) => void
   onOpenEmergencyGoal: (goalId?: string) => void
 }
@@ -20,13 +24,14 @@ export default function EmergencyPlan({
   goals,
   allocations,
   buckets,
+  slabRate,
+  onUpdateSlabRate,
   onOpenRedeemPreview,
   onOpenEmergencyGoal,
 }: EmergencyPlanProps) {
-  const emergencyGoal = goals.find((g) => /emerg/i.test(g.name))
+  const emergencyGoal = findEmergencyGoal(goals) ?? undefined
   const [amount, setAmount] = useState(200000)
   const [includeRetirement, setIncludeRetirement] = useState(false)
-  const [slabRate, setSlabRate] = useState(0.3)
   const [doneSteps, setDoneSteps] = useState<Record<string, boolean>>({})
 
   const plan = useMemo(
@@ -122,6 +127,10 @@ export default function EmergencyPlan({
                       {st.name}
                     </b>
                     <span>
+                      {(() => {
+                        const h = holdings.find((x) => x.id === st.holdingId)
+                        return h ? `${holdingPickerSub(h, buckets, goals)} · ` : ''
+                      })()}
                       Gain ≈ {inr(st.gain)} · tax ≈ {inr(st.tax)}
                       {st.exitLoad > 0 ? ` · exit load ${inr(st.exitLoad)}` : ''}
                       {(st.retirementAmount ?? 0) > 0
@@ -158,7 +167,7 @@ export default function EmergencyPlan({
             </div>
           )}
 
-          <SlabSelector slabRate={slabRate} onChange={setSlabRate} />
+          <SlabSelector slabRate={slabRate} onChange={onUpdateSlabRate} />
 
           {plan.needsRetirementConfirm && (
             <div className="gt-banner red">

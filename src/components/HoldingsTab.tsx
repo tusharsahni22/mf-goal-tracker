@@ -8,7 +8,7 @@ import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
-import { getNominees, nomineeForHolding } from '../lib/nominees'
+import { nomineeForHolding } from '../lib/nominees'
 import type { BucketFocus } from '../lib/bucketFocus'
 import { applyHoldingEdit, holdingEditDraft } from '../lib/holdingEdit'
 import {
@@ -45,6 +45,7 @@ import { Collapsible } from './Accordion'
 import Explain from './Explain'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
+import { goalSelectLabel } from '../lib/pickerLabels'
 import { countedHoldings } from '../lib/holdingsSet'
 
 /** Short display name — same rule as the day-change sheet: text before " — ". */
@@ -179,6 +180,7 @@ function epfAccountInfo(items: Holding[], balance: number, defaultRate: number) 
 }
 
 export default function HoldingsTab({
+  isActive = true,
   holdings,
   goals,
   allocations,
@@ -194,6 +196,8 @@ export default function HoldingsTab({
   onForceAddConsumed,
   focusHoldingId,
   onFocusConsumed,
+  closeDetailNonce,
+  onDetailChange,
   showZeroValue: showZeroValueProp,
   onToggleZeroValue,
   interestRates,
@@ -203,6 +207,7 @@ export default function HoldingsTab({
   onUpdateFdTdsPref,
   nominees: nomineesProp,
 }: {
+  isActive?: boolean
   holdings: Holding[]
   nominees?: Record<string, string>
   goals: Goal[]
@@ -225,6 +230,10 @@ export default function HoldingsTab({
   onForceAddConsumed?: () => void
   focusHoldingId?: string | null
   onFocusConsumed?: () => void
+  /** Bumped by App when history Back lands on the holdings list. */
+  closeDetailNonce?: number
+  /** Mirrors the open detail id to App for history entries (fault 47). */
+  onDetailChange?: (holdingId: string | null) => void
   showZeroValue?: boolean
   onToggleZeroValue?: () => void
   interestRates?: InterestRatesConfig
@@ -233,6 +242,11 @@ export default function HoldingsTab({
   fdTdsPref?: { show: boolean; rate: 10 | 20 }
   onUpdateFdTdsPref?: (pref: { show: boolean; rate: 10 | 20 }) => void
 }) {
+  // Keep-alive tabs (fault 47): portaled sheets hide while their tab is
+  // inactive instead of floating over the tab the user moved to; the
+  // draft/sheet state itself survives for the return.
+  const portalIfActive = (...args: Parameters<typeof createPortal>) =>
+    isActive ? createPortal(...args) : null
   const resolvedRates = resolveInterestRates(interestRates)
   // First run (no holdings): show the add form straight away.
   const [showAdd, setShowAdd] = useState(holdings.length === 0)
@@ -612,6 +626,20 @@ export default function HoldingsTab({
     onFocusConsumed?.()
   }, [focusHoldingId, holdings, onFocusConsumed])
 
+  // Mirror the open detail to App; close it when Back lands on the list.
+  const detailChangeRef = useRef(onDetailChange)
+  detailChangeRef.current = onDetailChange
+  useEffect(() => {
+    detailChangeRef.current?.(openFund?.holdingId ?? null)
+  }, [openFund])
+  const prevCloseNonceRef = useRef(closeDetailNonce ?? 0)
+  useEffect(() => {
+    if ((closeDetailNonce ?? 0) === prevCloseNonceRef.current) return
+    prevCloseNonceRef.current = closeDetailNonce ?? 0
+    setOpenFund(null)
+    setOpenAssetScreenId(null)
+  }, [closeDetailNonce])
+
   const toggleCombineView = () => {
     setCombineView((prev) => {
       const next = !prev
@@ -989,7 +1017,7 @@ export default function HoldingsTab({
               {(() => {
                 // CAS map first, then the nominee typed in Edit holding
                 // (fault 41) — same resolution Money Saver uses.
-                const nomMap = nomineesProp ?? getNominees()
+                const nomMap = nomineesProp ?? {}
                 const nomName = nomineeForHolding(h, nomMap)
                 const typedOnly = Boolean(nomName && h.nominee?.trim() === nomName)
                 return (
@@ -1693,7 +1721,7 @@ export default function HoldingsTab({
                     value={assignGoal}
                     options={[
                       { value: '', label: 'Unassigned (no goal yet)' },
-                      ...goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` })),
+                      ...goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${goalSelectLabel(g, goals)}` })),
                     ]}
                     onChange={setAssignGoal}
                     label="Link to goal (optional)"
@@ -1732,7 +1760,7 @@ export default function HoldingsTab({
                   value={assignGoal}
                   options={[
                     { value: '', label: 'Unassigned (no goal yet)' },
-                    ...goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` })),
+                    ...goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${goalSelectLabel(g, goals)}` })),
                   ]}
                   onChange={setAssignGoal}
                   label="Assign to goal (optional — adjust split afterwards)"
@@ -3129,7 +3157,7 @@ export default function HoldingsTab({
           haptics.success()
           setWithdrawAssetId(null)
         }
-        return createPortal(
+        return portalIfActive(
           <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={`Withdraw from ${asset.name}`}>
             <div
               className="fixed inset-0"
@@ -3404,7 +3432,7 @@ export default function HoldingsTab({
         const fyStart = new Date().getMonth() >= 3 ? nowYear : nowYear - 1
         const fyOptions = Array.from({ length: 5 }, (_, i) => `${fyStart - i}–${String(fyStart - i + 1).slice(2)}`)
 
-        return createPortal(
+        return portalIfActive(
           <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={`${asset.name} account`}>
             <div
               className="fixed inset-0"
@@ -4030,7 +4058,7 @@ export default function HoldingsTab({
           setEditingAssetAccount(null)
         }
 
-        return createPortal(
+        return portalIfActive(
           <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label={isPpf ? 'PPF account details' : 'EPF account details'}>
             <div
               className="fixed inset-0"
@@ -4111,7 +4139,7 @@ export default function HoldingsTab({
       })()}
 
       {investHandoff &&
-        createPortal(
+        portalIfActive(
           <div
             className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
             role="dialog"
@@ -4160,7 +4188,7 @@ export default function HoldingsTab({
         )}
 
       {folioPickerTarget &&
-        createPortal(
+        portalIfActive(
           <div
             className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
             role="dialog"
@@ -4260,7 +4288,7 @@ export default function HoldingsTab({
         )}
 
       {brokerTagTarget &&
-        createPortal(
+        portalIfActive(
           <div
             className="fixed inset-0 z-[100] flex items-end justify-center sm:items-center"
             role="dialog"
