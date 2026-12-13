@@ -67,6 +67,7 @@ export default function BackupTab({
   onToggleTheme,
   onOpenAuth,
   onSignOut,
+  onPushCloud,
 }: {
   state: AppState
   excludedSipIds: string[]
@@ -86,6 +87,7 @@ export default function BackupTab({
   onToggleTheme?: () => void
   onOpenAuth?: () => void
   onSignOut?: () => void
+  onPushCloud?: () => Promise<boolean>
 }) {
   const [message, setMessage] = useState('')
   const [vibration, setVibration] = useState(isHapticsEnabled())
@@ -100,6 +102,7 @@ export default function BackupTab({
     | { kind: 'cas' }
     | { kind: 'buckets' }
     | { kind: 'reset' }
+    | { kind: 'pushcloud' }
     | { kind: 'restore'; parsed: AppState; savedAt: string | null }
     | null
   >(null)
@@ -138,6 +141,12 @@ export default function BackupTab({
     } else if (confirm.kind === 'buckets') {
       onDeleteBucketsOnly?.()
       setMessage(user ? 'Deleted all buckets & activity. This deletion will sync to your cloud account.' : 'Deleted all buckets & activity on this device.')
+    } else if (confirm.kind === 'pushcloud') {
+      setConfirm(null)
+      if (!user) { setMessage('Sign in first to push data to cloud.'); return }
+      setMessage('Pushing this device data to cloud…')
+      Promise.resolve(onPushCloud?.()).then((ok) => setMessage(ok ? 'Pushed to cloud. This device data is now your cloud copy.' : 'Push failed — check connection and try again.')).catch(() => setMessage('Push failed — check connection and try again.'))
+      return
     } else if (confirm.kind === 'restore') {
       const parsed = confirm.parsed
       onImport(parsed)
@@ -177,6 +186,11 @@ export default function BackupTab({
       title: 'Delete buckets & activity?',
       body: `Delete all buckets and activity log? Holdings and goals stay intact; linked money becomes unassigned.${user ? ' This deletion will sync to your cloud account.' : ''}`,
       confirmLabel: 'Delete buckets',
+    },
+    pushcloud: {
+      title: 'Push this device data to cloud?',
+      body: 'Uploads everything on this device and replaces your cloud copy. Use this when this device has the correct latest data.',
+      confirmLabel: 'Push to cloud',
     },
     reset: {
       title: 'Reset app data?',
@@ -312,6 +326,14 @@ export default function BackupTab({
           <span className="main">
             <b>Restore from backup</b>
             <span>Pick a previously exported JSON file</span>
+          </span>
+          <Chevron />
+        </button>
+        <button type="button" className="gt-row" onClick={() => { haptics.tap(); setConfirm({ kind: 'pushcloud' }) }}>
+          <span className="ic green"><RowIcon name="upload" /></span>
+          <span className="main">
+            <b>Push data to cloud</b>
+            <span>{user ? 'Manually upload this device data, replacing cloud copy' : 'Sign in first, then push this device data to cloud'}</span>
           </span>
           <Chevron />
         </button>

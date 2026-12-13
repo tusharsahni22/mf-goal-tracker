@@ -1642,12 +1642,12 @@ export default function App() {
         {syncConflict && (
           <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--highlight)', color: 'var(--text)' }} role="alert">
             <p><b>This device and your cloud account have different data.</b> Nothing has been overwritten. This device: {state.holdings.length} holdings, {state.goals.length} goals. Cloud: {syncConflict.cloud.holdings.length} holdings, {syncConflict.cloud.goals.length} goals{syncConflict.updatedAt ? `, saved ${fmtLocalDate(syncConflict.updatedAt)}` : ''}.</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className="rounded-full px-4 py-2 text-left text-xs font-bold" style={{ minHeight: 44, maxWidth: '100%', whiteSpace: 'normal', background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => applyCloudState(syncConflict.cloud, syncConflict.updatedAt)}>
-                <span className="block">Use cloud copy</span>
-                <span className="block font-normal">Downloads the cloud data, discarding this device's changes.</span>
+            <div className="mt-3 flex flex-col gap-2.5">
+              <button type="button" className="w-full rounded-3xl px-5 py-4 text-left" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => applyCloudState(syncConflict.cloud, syncConflict.updatedAt)}>
+                <span className="block text-[15px] font-bold">Use cloud copy</span>
+                <span className="mt-1 block text-[13px] font-normal leading-relaxed">Downloads the cloud data, discarding this device's changes.</span>
               </button>
-              <button type="button" className="rounded-full border px-4 py-2 text-left text-xs font-bold" style={{ minHeight: 44, maxWidth: '100%', whiteSpace: 'normal', borderColor: 'var(--accent-border)' }} onClick={() => {
+              <button type="button" className="w-full rounded-3xl border px-5 py-4 text-left" style={{ borderColor: 'var(--accent-border)', color: 'var(--text)' }} onClick={() => {
                 const local = stateRef.current
                 syncConflictRef.current = null
                 setSyncConflict(null)
@@ -1655,8 +1655,8 @@ export default function App() {
                 dirtyRef.current = true
                 void pushCloudState(local)
               }}>
-                <span className="block">Keep this device &amp; sync to cloud</span>
-                <span className="block font-normal">Uploads this device's data, replacing the cloud copy. Sync then continues automatically.</span>
+                <span className="block text-[15px] font-bold">Keep this device &amp; sync to cloud</span>
+                <span className="mt-1 block text-[13px] font-normal leading-relaxed" style={{ color: 'var(--muted)' }}>Uploads this device's data, replacing the cloud copy. Sync then continues automatically.</span>
               </button>
               <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44 }} onClick={() => {
                 const blob = new Blob([exportJson(stateRef.current)], { type: 'application/json' })
@@ -1941,6 +1941,7 @@ export default function App() {
             onToggleTheme={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
             onOpenAuth={() => setAuthModalOpen(true)}
             onSignOut={() => void handleSignOut()}
+            onPushCloud={async () => { cloudHydratedRef.current = true; dirtyRef.current = true; return pushCloudState(stateRef.current) }}
             onImport={(s) => {
               if (demoModeRef.current) {
                 setNotice('Exit demo first — backup restore is blocked in demo so sample data can never mix with your real data.')
