@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { planBreakGlass } from '../lib/cashout'
+import SlabSelector from './SlabSelector'
 import { inr } from '../lib/format'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 
@@ -25,6 +26,7 @@ export default function EmergencyPlan({
   const emergencyGoal = goals.find((g) => /emerg/i.test(g.name))
   const [amount, setAmount] = useState(200000)
   const [includeRetirement, setIncludeRetirement] = useState(false)
+  const [slabRate, setSlabRate] = useState(0.3)
   const [doneSteps, setDoneSteps] = useState<Record<string, boolean>>({})
 
   const plan = useMemo(
@@ -36,8 +38,9 @@ export default function EmergencyPlan({
         buckets,
         amountNeeded: amount,
         includeRetirement,
+        slabRate,
       }),
-    [holdings, goals, allocations, buckets, amount, includeRetirement],
+    [holdings, goals, allocations, buckets, amount, includeRetirement, slabRate],
   )
 
   const selectAmount = (next: number) => {
@@ -83,7 +86,8 @@ export default function EmergencyPlan({
         <>
           <div className="gt-banner green">
             <b>
-              Cheapest route: tax ≈ {inr(plan.totalTax)} · net kept ≈ {inr(plan.netKept)}
+              Cheapest route: tax ≈ {inr(plan.totalTax)} · exit load ≈ {inr(plan.totalExitLoad)} ·
+              net kept after tax and exit load ≈ {inr(plan.netKept)}
             </b>
             <p>
               {plan.equityUntouched
@@ -118,7 +122,12 @@ export default function EmergencyPlan({
                       {st.name}
                     </b>
                     <span>
-                      Gain ≈ {inr(st.gain)} · tax ≈ {inr(st.tax)} · {st.settlesIn}
+                      Gain ≈ {inr(st.gain)} · tax ≈ {inr(st.tax)}
+                      {st.exitLoad > 0 ? ` · exit load ${inr(st.exitLoad)}` : ''}
+                      {(st.retirementAmount ?? 0) > 0
+                        ? ` · includes ${inr(st.retirementAmount ?? 0)} Retirement money`
+                        : ''}{' '}
+                      · {st.settlesIn}
                     </span>
                   </span>
                   <span className="amt">
@@ -138,6 +147,18 @@ export default function EmergencyPlan({
               </div>
             )}
           </div>
+
+          {plan.retirementAmountUsed > 0 && (
+            <div className="gt-banner red">
+              <b>Includes {inr(plan.retirementAmountUsed)} of Retirement money</b>
+              <p>
+                This plan uses money allocated to your Retirement goal, as confirmed. Only do this
+                if no other funds are available.
+              </p>
+            </div>
+          )}
+
+          <SlabSelector slabRate={slabRate} onChange={setSlabRate} />
 
           {plan.needsRetirementConfirm && (
             <div className="gt-banner red">

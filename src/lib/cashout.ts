@@ -1,7 +1,8 @@
 import { localDateString } from './format'
 import { classifyHolding } from './analysis'
 import {
-  EQUITY_LTCG_RATE,
+  computeTax,
+  exemptionRemainingFromRealised,
   LTCG_EXEMPTION,
   priceOf,
   realisedGainsYTD,
@@ -26,6 +27,8 @@ export interface CashOutStep {
   settlesIn: string
   estimated: boolean
   bucketLabel?: string
+  /** Portion of this step allocated to the Retirement goal (₹). */
+  retirementAmount?: number
 }
 
 export interface CashOutPlan {
@@ -41,6 +44,10 @@ export interface CashOutPlan {
   allDebt: boolean
   needsRetirementConfirm: boolean
   retirementAmountNeeded: number
+  /** Retirement-allocated money this plan actually uses (₹). */
+  retirementAmountUsed: number
+  /** Slab rate assumed for debt/short-term gains (before cess). */
+  slabRate: number
   equityUntouched: boolean
 }
 
@@ -74,6 +81,7 @@ function stepFromHolding(
     slabRate: number
     exemptionRemaining: number
     bucketLabel?: string
+    retirementAmount?: number
   },
 ): { step: CashOutStep; ltcgUsed: number } {
   const price = priceOf(h)
@@ -104,16 +112,32 @@ function stepFromHolding(
           settlesIn: settleTimeFor(h),
           estimated: false,
           bucketLabel: opts.bucketLabel,
+          retirementAmount: opts.retirementAmount ?? 0,
         },
-        ltcgUsed: type === 'equity' || type === 'gold' ? Math.max(0, prev.ltcgGain) : 0,
+        // Only equity LTCG (net of ST losses in the same redemption)
+        // consumes the ₹1.25L exemption. Gold never does.
+        ltcgUsed:
+          type === 'equity'
+            ? Math.min(
+                opts.exemptionRemaining,
+                Math.max(0, prev.ltcgGain - Math.max(0, -prev.stcgGain)),
+              )
+            : 0,
       }
     }
   }
 
-  // Fallback for manual holdings without lot history: average cost estimate
-  const ratio = h.currentValue > 0 ? Math.max(0, (h.currentValue - h.invested) / h.currentValue) : 0
+  // Fallback for manual holdings without lot history: average-cost estimate,
+  // signed (a loss stays a loss). Type-aware: debt at slab+cess, equity LTCG
+  // with exemption, gold/international/hybrid LTCG 13% with NO exemption.
+  const ratio = h.currentValue > 0 ? (h.currentValue - h.invested) / h.currentValue : 0
   const gain = redeemAmt * ratio
-  const tax = type === 'debt' ? gain * opts.slabRate : Math.max(0, gain - opts.exemptionRemaining) * EQUITY_LTCG_RATE
+  const stcg = type === 'debt' ? gain : 0
+  const ltcg = type === 'debt' ? 0 : gain
+  const { totalTax: tax, exemptionUsed } = computeTax(type, stcg, ltcg, {
+    slabRate: opts.slabRate,
+    exemptionRemaining: opts.exemptionRemaining,
+  })
   return {
     step: {
       holdingId: h.id,
@@ -123,15 +147,16 @@ function stepFromHolding(
       amount: redeemAmt,
       units,
       gain,
-      stcg: type === 'debt' ? gain : 0,
-      ltcg: type === 'debt' ? 0 : gain,
+      stcg,
+      ltcg,
       tax,
       exitLoad: 0,
       settlesIn: settleTimeFor(h),
       estimated: true,
       bucketLabel: opts.bucketLabel,
+      retirementAmount: opts.retirementAmount ?? 0,
     },
-    ltcgUsed: type === 'debt' ? 0 : Math.max(0, gain),
+    ltcgUsed: exemptionUsed,
   }
 }
 
@@ -149,7 +174,7 @@ export function planCashOut(opts: {
   const slabRate = opts.slabRate ?? 0.3
   const buckets = opts.buckets ?? []
   const ytd = realisedGainsYTD(opts.holdings, asOf)
-  const initialExemption = Math.max(0, LTCG_EXEMPTION - Math.min(ytd.ltcg, LTCG_EXEMPTION))
+  const initialExemption = exemptionRemainingFromRealised(ytd)
 
   const linked = opts.holdings
     .map((h) => {
@@ -160,9 +185,7 @@ export function planCashOut(opts: {
     .filter((x) => x.pct > 0 && x.linkedValue > 0)
 
   const readyToWithdraw = linked.reduce((s, x) => s + x.linkedValue, 0)
-  const targetNeed = opts.amountNeeded ?? opts.goal.targetAmount
-  const amountRequested = Math.min(readyToWithdraw, Math.max(0, targetNeed))
-  const shortfall = Math.max(0, opts.goal.targetAmount - readyToWithdraw)
+  const targetNeed = Math.max(0, opts.amountNeeded ?? opts.goal.targetAmount)
 
   // Order: debt/liquid first (cheapest tax / fastest T+1), then largest value descending
   const ordered = [...linked].sort((a, b) => {
@@ -172,8 +195,11 @@ export function planCashOut(opts: {
     return b.linkedValue - a.linkedValue
   })
 
-  const buildSteps = (exemptionLimit: number): { steps: CashOutStep[]; totalTax: number; totalExitLoad: number } => {
-    let remaining = amountRequested
+  const buildSteps = (
+    grossTarget: number,
+    exemptionLimit: number,
+  ): { steps: CashOutStep[]; totalTax: number; totalExitLoad: number; gross: number } => {
+    let remaining = grossTarget
     let exLeft = exemptionLimit
     const steps: CashOutStep[] = []
     for (let i = 0; i < ordered.length && remaining > 1; i++) {
@@ -194,20 +220,42 @@ export function planCashOut(opts: {
     }
     const totalTax = steps.reduce((s, st) => s + st.tax, 0)
     const totalExitLoad = steps.reduce((s, st) => s + st.exitLoad, 0)
-    return { steps, totalTax, totalExitLoad }
+    const gross = steps.reduce((s, st) => s + st.amount, 0)
+    return { steps, totalTax, totalExitLoad, gross }
   }
 
-  const singleFy = buildSteps(initialExemption)
-  const splitFy = buildSteps(initialExemption + LTCG_EXEMPTION)
+  // Gross up: redeem enough that net after tax + exit load equals the need
+  // (capped at what is linked). Iterate because tax depends on the amount.
+  const grossedUp = (exemptionLimit: number) => {
+    let grossTarget = Math.min(readyToWithdraw, targetNeed)
+    let built = buildSteps(grossTarget, exemptionLimit)
+    for (let i = 0; i < 6; i++) {
+      const net = built.gross - built.totalTax - built.totalExitLoad
+      if (net >= targetNeed - 1 || grossTarget >= readyToWithdraw - 1) break
+      grossTarget = Math.min(readyToWithdraw, grossTarget + (targetNeed - net))
+      built = buildSteps(grossTarget, exemptionLimit)
+    }
+    return built
+  }
+
+  const singleFy = grossedUp(initialExemption)
+  const splitFy = grossedUp(initialExemption + LTCG_EXEMPTION)
   const allDebt = ordered.length > 0 && ordered.every((x) => taxTypeOf(x.holding) === 'debt')
-  const fySaving = allDebt ? 0 : Math.max(0, singleFy.totalTax - splitFy.totalTax)
+  const fySaving = allDebt
+    ? 0
+    : Math.max(
+        0,
+        singleFy.totalTax + singleFy.totalExitLoad - (splitFy.totalTax + splitFy.totalExitLoad),
+      )
   const active = opts.splitAcrossFy ? splitFy : singleFy
-  const netKept = Math.max(0, amountRequested - active.totalTax - active.totalExitLoad)
+  const netKept = Math.max(0, active.gross - active.totalTax - active.totalExitLoad)
+  const amountRequested = active.gross
+  const shortfall = Math.max(0, targetNeed - netKept)
 
   const fyNote = allDebt
     ? 'Splitting across financial years saves ₹0 for debt funds — taxed at your slab rate either way.'
     : fySaving > 0
-      ? `Splitting across 31 Mar / 1 Apr uses two ₹1.25L exemptions and saves about ${Math.round(fySaving).toLocaleString('en-IN')}.`
+      ? `Splitting across 31 Mar / 1 Apr uses two ₹1.25L equity exemptions and saves about ₹${Math.round(fySaving).toLocaleString('en-IN')}.`
       : 'Splitting across financial years does not reduce tax for this amount.'
 
   return {
@@ -223,6 +271,8 @@ export function planCashOut(opts: {
     allDebt,
     needsRetirementConfirm: false,
     retirementAmountNeeded: 0,
+    retirementAmountUsed: 0,
+    slabRate,
     equityUntouched: active.steps.every((s) => s.taxType === 'debt'),
   }
 }
@@ -241,77 +291,118 @@ export function planBreakGlass(opts: {
   const slabRate = opts.slabRate ?? 0.3
   const buckets = opts.buckets ?? []
   const ytd = realisedGainsYTD(opts.holdings, asOf)
-  let exLeft = Math.max(0, LTCG_EXEMPTION - Math.min(ytd.ltcg, LTCG_EXEMPTION))
+  const initialExemption = exemptionRemainingFromRealised(ytd)
 
   const emergencyGoal = opts.goals.find((g) => /emerg/i.test(g.name))
   const retirementGoal = opts.goals.find((g) => /retire/i.test(g.name))
 
+  const retirementPct = (h: Holding) =>
+    retirementGoal ? goalSlicePct(h, retirementGoal.id, opts.allocations, buckets) : 0
   const isEmergency = (h: Holding) =>
     emergencyGoal ? goalSlicePct(h, emergencyGoal.id, opts.allocations, buckets) > 0 : false
-  const isRetirement = (h: Holding) =>
-    retirementGoal ? goalSlicePct(h, retirementGoal.id, opts.allocations, buckets) >= 50 : false
 
   const activeHoldings = opts.holdings.filter((h) => !h.valuePending && Math.round(h.currentValue) > 0)
 
-  // Tier 1: Emergency-linked liquid; Tier 2: Other liquid/debt (largest first);
-  // Tier 3: Non-retirement equity/gold; Tier 4: Retirement-linked holdings (if confirmed).
+  // Usable value per holding: without explicit confirmation, only the
+  // NON-retirement slice counts — a holding 49% allocated to Retirement
+  // contributes 51% of its value, never the whole holding.
+  const usableOf = (h: Holding) =>
+    opts.includeRetirement ? h.currentValue : (h.currentValue * (100 - retirementPct(h))) / 100
+
+  // Tier 1: Emergency-linked liquid; Tier 2: other liquid/debt;
+  // Tier 3: equity/gold with a usable slice; Tier 4: retirement-only
+  // holdings (reachable only when retirement use is confirmed).
   const ranked = [...activeHoldings].sort((a, b) => {
     const tier = (h: Holding) => {
       const cls = classifyHolding(h)
+      if (usableOf(h) <= 0) return 3
       if (isEmergency(h) && cls === 'debt') return 0
-      if (cls === 'debt' && !isRetirement(h)) return 1
-      if (!isRetirement(h)) return 2
-      return 3
+      if (cls === 'debt') return 1
+      return 2
     }
     const ta = tier(a)
     const tb = tier(b)
     if (ta !== tb) return ta - tb
-    return b.currentValue - a.currentValue
+    return usableOf(b) - usableOf(a)
   })
 
-  const nonRetirementTotal = ranked
-    .filter((h) => !isRetirement(h))
-    .reduce((s, h) => s + h.currentValue, 0)
+  const nonRetirementTotal = ranked.reduce(
+    (s, h) => s + (h.currentValue * (100 - retirementPct(h))) / 100,
+    0,
+  )
   const totalAvailable = ranked.reduce((s, h) => s + h.currentValue, 0)
+  const usableTotal = ranked.reduce((s, h) => s + usableOf(h), 0)
   const needsRetirementConfirm = !opts.includeRetirement && opts.amountNeeded > nonRetirementTotal
-  const retirementAmountNeeded = Math.max(0, Math.min(totalAvailable, opts.amountNeeded) - nonRetirementTotal)
+  const retirementAmountNeeded = Math.max(
+    0,
+    Math.min(totalAvailable, opts.amountNeeded) - nonRetirementTotal,
+  )
 
-  const usable = opts.includeRetirement ? ranked : ranked.filter((h) => !isRetirement(h))
-  let remaining = Math.min(opts.amountNeeded, usable.reduce((s, h) => s + h.currentValue, 0))
-  const steps: CashOutStep[] = []
-
-  for (const h of usable) {
-    if (remaining <= 1) break
-    const take = Math.min(h.currentValue, remaining)
-    const label = isEmergency(h) ? 'Emergency' : isRetirement(h) ? 'Retirement' : undefined
-    const { step, ltcgUsed } = stepFromHolding(h, take, {
-      asOf,
-      slabRate,
-      exemptionRemaining: exLeft,
-      bucketLabel: label,
-    })
-    exLeft = Math.max(0, exLeft - ltcgUsed)
-    steps.push(step)
-    remaining = Math.max(0, remaining - take)
+  const buildSteps = (grossTarget: number) => {
+    let remaining = grossTarget
+    let exLeft = initialExemption
+    const steps: CashOutStep[] = []
+    for (const h of ranked) {
+      if (remaining <= 1) break
+      const usable = usableOf(h)
+      if (usable <= 0) continue
+      const take = Math.min(usable, remaining)
+      // Retirement money used = amount beyond the non-retirement slice.
+      const retirementAmount = Math.max(
+        0,
+        take - (h.currentValue * (100 - retirementPct(h))) / 100,
+      )
+      const label = isEmergency(h)
+        ? 'Emergency'
+        : retirementAmount > 0
+          ? 'Retirement'
+          : undefined
+      const { step, ltcgUsed } = stepFromHolding(h, take, {
+        asOf,
+        slabRate,
+        exemptionRemaining: exLeft,
+        bucketLabel: label,
+        retirementAmount,
+      })
+      exLeft = Math.max(0, exLeft - ltcgUsed)
+      steps.push(step)
+      remaining = Math.max(0, remaining - take)
+    }
+    const totalTax = steps.reduce((s, st) => s + st.tax, 0)
+    const totalExitLoad = steps.reduce((s, st) => s + st.exitLoad, 0)
+    const gross = steps.reduce((s, st) => s + st.amount, 0)
+    return { steps, totalTax, totalExitLoad, gross }
   }
 
-  const totalTax = steps.reduce((s, st) => s + st.tax, 0)
-  const totalExitLoad = steps.reduce((s, st) => s + st.exitLoad, 0)
-  const raised = steps.reduce((s, st) => s + st.amount, 0)
+  // Gross up so net after tax + exit load equals the amount needed.
+  let grossTarget = Math.min(opts.amountNeeded, usableTotal)
+  let built = buildSteps(grossTarget)
+  for (let i = 0; i < 6; i++) {
+    const net = built.gross - built.totalTax - built.totalExitLoad
+    if (net >= opts.amountNeeded - 1 || grossTarget >= usableTotal - 1) break
+    grossTarget = Math.min(usableTotal, grossTarget + (opts.amountNeeded - net))
+    built = buildSteps(grossTarget)
+  }
+
+  const { steps, totalTax, totalExitLoad, gross: raised } = built
+  const netKept = Math.max(0, raised - totalTax - totalExitLoad)
+  const retirementAmountUsed = steps.reduce((s, st) => s + (st.retirementAmount ?? 0), 0)
 
   return {
     readyToWithdraw: totalAvailable,
-    shortfall: Math.max(0, opts.amountNeeded - raised),
+    shortfall: Math.max(0, opts.amountNeeded - netKept),
     amountRequested: raised,
     steps,
     totalTax,
     totalExitLoad,
-    netKept: Math.max(0, raised - totalTax - totalExitLoad),
+    netKept,
     fySaving: 0,
     fyNote: '',
     allDebt: steps.every((s) => s.taxType === 'debt'),
     needsRetirementConfirm,
     retirementAmountNeeded,
+    retirementAmountUsed,
+    slabRate,
     equityUntouched: steps.every((s) => s.taxType === 'debt'),
   }
 }

@@ -2,6 +2,7 @@ import { localDateString } from './format'
 import {
   buildLots,
   EQUITY_LTCG_RATE,
+  exemptionUsedFromRealised,
   isLongTerm,
   LTCG_EXEMPTION,
   priceOf,
@@ -9,6 +10,11 @@ import {
   taxTypeOf,
 } from './tax'
 import type { Holding } from './types'
+
+export interface HarvestFifoLot {
+  units: number
+  gainPerUnit: number
+}
 
 export interface HarvestCandidate {
   holdingId: string
@@ -21,8 +27,18 @@ export interface HarvestCandidate {
   price: number
   unrealisedLtcg: number
   gainPct: number
+  /** Long-term lots in FIFO order — redemption sells these first. */
+  fifoLots: HarvestFifoLot[]
+  /** FIFO-true suggestion if this fund alone used the whole remaining exemption. */
   suggestedAmount: number
+  suggestedUnits: number
+  suggestedGain: number
   taxSaved: number
+  /** This fund's slice of the shared plan (exemption allocated across funds). */
+  planAmount: number
+  planUnits: number
+  planGain: number
+  planTaxSaved: number
 }
 
 export interface HarvestSummary {
@@ -33,6 +49,12 @@ export interface HarvestSummary {
   candidates: HarvestCandidate[]
   bestCandidate: HarvestCandidate | null
   hasWorthwhileHarvest: boolean
+  /** Total equity LTCG that can actually be booked tax-free (≤ exemption left). */
+  harvestableGain: number
+  /** Shared plan totals — the same figures on Analysis, Money Saver, notifications. */
+  planAmount: number
+  planGain: number
+  planTaxSaved: number
 }
 
 export interface HarvestSimulation {
@@ -45,25 +67,76 @@ export interface HarvestSimulation {
   exceedsExemption: boolean
 }
 
+/**
+ * Walk FIFO lots booking gain until `exemption` is consumed. Loss lots are
+ * included (they hand exemption back). Returns units/amount/gain that are
+ * FIFO-true: redeeming exactly these units books exactly this gain.
+ */
+export function fifoHarvestWalk(
+  lots: HarvestFifoLot[],
+  price: number,
+  exemption: number,
+): { units: number; amount: number; gain: number } {
+  let units = 0
+  let gain = 0
+  let remEx = Math.max(0, exemption)
+  for (const lot of lots) {
+    if (lot.gainPerUnit <= 0) {
+      units += lot.units
+      gain += lot.units * lot.gainPerUnit
+      remEx += -lot.units * lot.gainPerUnit
+      continue
+    }
+    if (remEx <= 0) break
+    const take = Math.min(lot.units, remEx / lot.gainPerUnit)
+    units += take
+    gain += take * lot.gainPerUnit
+    remEx -= take * lot.gainPerUnit
+    if (take < lot.units - 1e-9) break
+  }
+  return { units, amount: units * price, gain: Math.max(0, gain) }
+}
+
+/** Allocate the remaining exemption across candidates in order (shared plan). */
+export function allocateHarvestPlan(
+  candidates: HarvestCandidate[],
+  exemptionRemaining: number,
+): Map<string, { amount: number; units: number; gain: number; taxSaved: number }> {
+  const plan = new Map<string, { amount: number; units: number; gain: number; taxSaved: number }>()
+  let remEx = Math.max(0, exemptionRemaining)
+  for (const c of candidates) {
+    const walk = fifoHarvestWalk(c.fifoLots, c.price, remEx)
+    remEx = Math.max(0, remEx - walk.gain)
+    plan.set(c.holdingId, { ...walk, taxSaved: walk.gain * EQUITY_LTCG_RATE })
+  }
+  return plan
+}
+
 export function simulateHarvest(
   candidate: HarvestCandidate,
   redeemAmount: number,
   exemptionRemaining: number,
 ): HarvestSimulation {
   const clamped = Math.max(0, Math.min(redeemAmount, candidate.currentValue))
-  const ratio = candidate.currentValue > 0 ? Math.max(0, candidate.unrealisedLtcg / candidate.currentValue) : 0
-  const gainBooked = clamped * ratio
-  const exemptGain = Math.min(gainBooked, Math.max(0, exemptionRemaining))
+  // FIFO-true: redeeming `clamped` sells the oldest long-term lots first,
+  // whose gain ratio may differ wildly from the holding average.
+  let leftUnits = candidate.price > 0 ? clamped / candidate.price : 0
+  let gainBooked = 0
+  for (const lot of candidate.fifoLots) {
+    if (leftUnits <= 0) break
+    const used = Math.min(lot.units, leftUnits)
+    gainBooked += used * lot.gainPerUnit
+    leftUnits -= used
+  }
+  const exemptGain = Math.min(Math.max(0, gainBooked), Math.max(0, exemptionRemaining))
   const taxableGain = Math.max(0, gainBooked - exemptGain)
-  const taxDue = taxableGain * EQUITY_LTCG_RATE
-  const futureTaxSaved = exemptGain * EQUITY_LTCG_RATE
   return {
     redeemAmount: clamped,
     gainBooked,
     exemptGain,
     taxableGain,
-    taxDue,
-    futureTaxSaved,
+    taxDue: taxableGain * EQUITY_LTCG_RATE,
+    futureTaxSaved: exemptGain * EQUITY_LTCG_RATE,
     exceedsExemption: gainBooked > exemptionRemaining + 1,
   }
 }
@@ -75,7 +148,9 @@ export function harvestOpportunity(
   const asOf = opts?.asOf ?? localDateString()
   const exemptionLimit = opts?.exemptionLimit ?? LTCG_EXEMPTION
   const ytd = realisedGainsYTD(holdings, asOf)
-  const exemptionUsed = Math.min(exemptionLimit, Math.max(0, ytd.ltcg))
+  // Only realised EQUITY LTCG (net of ST losses) consumes the exemption —
+  // a gold LTCG sale leaves it untouched.
+  const exemptionUsed = exemptionUsedFromRealised(ytd, exemptionLimit)
   const exemptionRemaining = Math.max(0, exemptionLimit - exemptionUsed)
 
   let excludedNoHistoryCount = 0
@@ -97,6 +172,7 @@ export function harvestOpportunity(
     let unrealisedLtcg = 0
     let ltcgValue = 0
     let ltcgUnits = 0
+    const fifoLots: HarvestFifoLot[] = []
 
     for (const lot of lots) {
       if (isLongTerm(type, lot.date, asOf)) {
@@ -105,16 +181,13 @@ export function harvestOpportunity(
         unrealisedLtcg += lot.units * (price - lot.costPerUnit)
         ltcgValue += lot.units * price
         ltcgUnits += lot.units
+        fifoLots.push({ units: lot.units, gainPerUnit: price - lot.costPerUnit })
       }
     }
 
     if (unrealisedLtcg <= 0 || ltcgValue <= 0) continue
     const gainPct = (unrealisedLtcg / ltcgValue) * 100
-    const suggestedAmount =
-      unrealisedLtcg <= exemptionRemaining
-        ? Math.round(ltcgValue)
-        : Math.round((exemptionRemaining / unrealisedLtcg) * ltcgValue)
-    const taxSaved = Math.min(unrealisedLtcg, exemptionRemaining) * EQUITY_LTCG_RATE
+    const walk = fifoHarvestWalk(fifoLots, price, exemptionRemaining)
 
     candidates.push({
       holdingId: h.id,
@@ -125,8 +198,15 @@ export function harvestOpportunity(
       price,
       unrealisedLtcg,
       gainPct,
-      suggestedAmount: Math.max(0, Math.min(suggestedAmount, Math.round(h.currentValue))),
-      taxSaved,
+      fifoLots,
+      suggestedAmount: Math.round(Math.min(walk.amount, h.currentValue)),
+      suggestedUnits: walk.units,
+      suggestedGain: walk.gain,
+      taxSaved: walk.gain * EQUITY_LTCG_RATE,
+      planAmount: 0,
+      planUnits: 0,
+      planGain: 0,
+      planTaxSaved: 0,
     })
   }
 
@@ -138,9 +218,25 @@ export function harvestOpportunity(
     return b.unrealisedLtcg - a.unrealisedLtcg
   })
 
+  // One shared plan: exemption allocated across candidates in this order.
+  const plan = allocateHarvestPlan(candidates, exemptionRemaining)
+  let planAmount = 0
+  let planGain = 0
+  let planTaxSaved = 0
+  for (const c of candidates) {
+    const slice = plan.get(c.holdingId)
+    if (!slice) continue
+    c.planAmount = Math.round(slice.amount)
+    c.planUnits = slice.units
+    c.planGain = slice.gain
+    c.planTaxSaved = slice.taxSaved
+    planAmount += c.planAmount
+    planGain += slice.gain
+    planTaxSaved += slice.taxSaved
+  }
+
   const bestCandidate = candidates[0] ?? null
-  const hasWorthwhileHarvest =
-    exemptionRemaining > 0 && bestCandidate != null && bestCandidate.taxSaved >= 500
+  const hasWorthwhileHarvest = exemptionRemaining > 0 && planTaxSaved >= 500
 
   return {
     exemptionLimit,
@@ -150,5 +246,9 @@ export function harvestOpportunity(
     candidates,
     bestCandidate,
     hasWorthwhileHarvest,
+    harvestableGain: planGain,
+    planAmount,
+    planGain,
+    planTaxSaved,
   }
 }

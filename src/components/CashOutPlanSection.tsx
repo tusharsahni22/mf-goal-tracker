@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { planCashOut } from '../lib/cashout'
+import SlabSelector from './SlabSelector'
 import { fmtDate, inr, monthsUntil } from '../lib/format'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 
@@ -19,6 +20,7 @@ export default function CashOutPlanSection({
   onLinkFunds,
 }: CashOutPlanSectionProps) {
   const [splitAcrossFy, setSplitAcrossFy] = useState(false)
+  const [slabRate, setSlabRate] = useState(0.3)
   const [copied, setCopied] = useState(false)
   const storageKey = `mf-goal-tracker-cashout-${goal.id}`
   const [doneSteps, setDoneSteps] = useState<Record<string, boolean>>(() => {
@@ -59,8 +61,9 @@ export default function CashOutPlanSection({
         allocations,
         buckets,
         splitAcrossFy,
+        slabRate,
       }),
-    [goal, holdings, allocations, buckets, splitAcrossFy],
+    [goal, holdings, allocations, buckets, splitAcrossFy, slabRate],
   )
 
   const monthsLeft = monthsUntil(goal.targetDate)
@@ -75,7 +78,7 @@ export default function CashOutPlanSection({
         (s, i) =>
           `${i + 1}. ${s.name}: ${inr(s.amount)} · tax ≈ ${inr(s.tax)}`,
       ),
-      `Total tax ≈ ${inr(plan.totalTax)} · Net kept: ${inr(plan.netKept)}`,
+      `Total tax ≈ ${inr(plan.totalTax)} · Exit load ≈ ${inr(plan.totalExitLoad)} · Net kept after tax and exit load: ${inr(plan.netKept)}`,
     ]
     try {
       await navigator.clipboard.writeText(lines.join('\n'))
@@ -143,13 +146,17 @@ export default function CashOutPlanSection({
         </button>
       </div>
 
+      <SlabSelector slabRate={slabRate} onChange={setSlabRate} />
+
       <div className={`gt-banner ${plan.totalTax <= 0 ? 'green' : 'gold'}`}>
         <b>
           {plan.allDebt
             ? `FY split saves ₹0 — tax ≈ ${inr(plan.totalTax)} either way`
             : `Estimated tax ≈ ${inr(plan.totalTax)}${plan.fySaving > 0 ? ` · split saves ${inr(plan.fySaving)}` : ''}`}
         </b>
-        <p>{plan.fyNote} Net kept {inr(plan.netKept)}.</p>
+        <p>
+          {plan.fyNote} Grossed up so net kept after tax and exit load is {inr(plan.netKept)}.
+        </p>
       </div>
 
       <div className="gt-rows" style={{ marginTop: 10 }}>

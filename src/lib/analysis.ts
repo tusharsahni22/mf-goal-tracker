@@ -221,9 +221,11 @@ export function fifoGains(h: Holding): GainsSummary {
     if (isLongTerm(type, lot.date, todayIso)) ltcg += gain
     else stcg += gain
   }
-  const getsExemption = type === 'equity' || type === 'gold'
-  const ltcgExempt = getsExemption ? Math.min(Math.max(ltcg, 0), LTCG_EXEMPTION) : 0
-  const ltcgTaxable = getsExemption ? Math.max(0, ltcg - LTCG_EXEMPTION) : Math.max(0, ltcg)
+  // ₹1.25L exemption is equity LTCG only (gold gets none); short-term
+  // losses offset LTCG before the exemption is applied.
+  const ltAfterStLoss = ltcg > 0 ? Math.max(0, ltcg - Math.max(0, -stcg)) : 0
+  const ltcgExempt = type === 'equity' ? Math.min(ltAfterStLoss, LTCG_EXEMPTION) : 0
+  const ltcgTaxable = Math.max(0, ltAfterStLoss - ltcgExempt)
   return {
     lots, totalUnits, totalCost, currentValue,
     unrealisedGain: currentValue - totalCost,

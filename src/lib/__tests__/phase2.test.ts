@@ -92,14 +92,14 @@ describe('Phase 2: planCashOut, planBreakGlass, harvestOpportunity', () => {
       asOf: '2026-12-09',
     })
     expect(Math.round(plan.readyToWithdraw)).toBe(499108)
-    expect(Math.round(plan.shortfall)).toBe(1000892)
+    expect(Math.round(plan.shortfall)).toBe(1003044) // target − net after tax+cess (gross-up capped at linked funds)
     expect(plan.steps).toHaveLength(2)
     expect(plan.steps[0].holdingId).toBe('liq83')
     expect(plan.steps[1].holdingId).toBe('liq90')
     expect(plan.fySaving).toBe(0)
     expect(plan.allDebt).toBe(true)
-    expect(Math.round(plan.totalTax)).toBeGreaterThan(2050)
-    expect(Math.round(plan.totalTax)).toBeLessThan(2080)
+    expect(Math.round(plan.totalTax)).toBeGreaterThan(2130)
+    expect(Math.round(plan.totalTax)).toBeLessThan(2170) // slab 30% + 4% cess
   })
 
   it('orders Break-glass ₹2,00,000 with Emergency …/61 first, then Liquid …/83, excluding Retirement', () => {
@@ -115,7 +115,8 @@ describe('Phase 2: planCashOut, planBreakGlass, harvestOpportunity', () => {
     expect(plan.steps[0].holdingId).toBe('liq61')
     expect(Math.round(plan.steps[0].amount)).toBe(8093)
     expect(plan.steps[1].holdingId).toBe('liq83')
-    expect(Math.round(plan.steps[1].amount)).toBe(191907)
+    expect(Math.round(plan.steps[1].amount)).toBe(192742) // grossed up for tax+cess
+    expect(Math.round(plan.netKept)).toBe(200000) // net delivered = stated need
     expect(plan.equityUntouched).toBe(true)
     expect(plan.needsRetirementConfirm).toBe(false)
   })

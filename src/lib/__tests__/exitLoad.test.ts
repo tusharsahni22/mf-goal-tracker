@@ -80,7 +80,7 @@ describe('parseExitLoadText', () => {
     expect(plan).not.toBeNull()
     expect(plan!.thisFyUnits).toBeCloseTo(500, 1)
     expect(plan!.nextFyUnits).toBeCloseTo(500, 1)
-    expect(plan!.totalSaved).toBeCloseTo(15625, 0)
+    expect(plan!.totalSaved).toBeCloseTo(16250, 0) // ₹1.25L × 13% incl. cess
   })
 })
 
@@ -105,8 +105,8 @@ describe('redeemPreview STCG/LTCG split (FIFO, CAS lots)', () => {
     expect(Math.abs(all!.ltcgGain - 21213)).toBeLessThan(10)
     expect(Math.abs(all!.stcgGain - 3428)).toBeLessThan(10)
     expect(Math.round(all!.ltcgTax)).toBe(0)
-    expect(Math.abs(all!.stcgTax - 686)).toBeLessThan(2)
-    expect(Math.abs(all!.totalTax - 686)).toBeLessThan(2)
+    expect(Math.abs(all!.stcgTax - 713)).toBeLessThan(2) // STCG ₹3,428 × 20.8% incl. cess
+    expect(Math.abs(all!.totalTax - 713)).toBeLessThan(2)
     // Long-term only: no STCG, no tax.
     const ltOnly = redeemPreview(h as never, 1087.52, { asOf: '2026-12-12', exemptionRemaining: 125000 })
     expect(ltOnly!.stcgUnits).toBe(0)

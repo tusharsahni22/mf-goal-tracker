@@ -37,6 +37,18 @@ export function parseExitLoadText(rawText: string, source = 'Groww'): ExitLoadRu
     freePct = Number(freeMatch[1]) || 0
   }
 
+  // Strip the free-allowance clause ("above 10% of investment", "up to 10%
+  // of units free") BEFORE tier matching — otherwise its percentage is read
+  // as the load itself ("1% above 10% of investment if redeemed within
+  // 1 year" parsed as a 10% exit load).
+  const tierText = text
+    .replace(
+      /(?:for\s+)?(?:units\s+)?(?:above|in\s+excess\s+of|excess\s+of)\s+\d+(?:\.\d+)?%\s*(?:of\s+(?:the\s+)?(?:investment|units|holding|amount))?/gi,
+      ' ',
+    )
+    .replace(/(?:up\s*to|upto)\s+\d+(?:\.\d+)?%[^.;]*?\bfree\b/gi, ' ')
+    .replace(/\bfree\b[^.;]*?(?:up\s*to|upto)\s+\d+(?:\.\d+)?%/gi, ' ')
+
   const tiers: ExitLoadTier[] = []
   // Match patterns like:
   // "2% if redeemed within 365 days"
@@ -46,7 +58,7 @@ export function parseExitLoadText(rawText: string, source = 'Groww'): ExitLoadRu
   const re =
     /(\d+(?:\.\d+)?)%\s*(?:if\s+redeemed|will\s+be\s+charged|exit\s+load)?[^.;%]*?(?:after\s+(\d+)\s*(days?|months?|years?)\s*(?:but\s*)?)?(?:within|on\s+or\s+before|upto|up\s+to|<=?)\s*(\d+)\s*(days?|months?|years?)/gi
   let m: RegExpExecArray | null
-  while ((m = re.exec(text)) !== null) {
+  while ((m = re.exec(tierText)) !== null) {
     const pct = Number(m[1])
     const minDays = m[2] && m[3] ? toDays(Number(m[2]), m[3]) : 0
     const maxDays = toDays(Number(m[4]), m[5])

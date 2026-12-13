@@ -1881,7 +1881,7 @@ export default function Dashboard({
                   )}
                   {harvest?.hasWorthwhileHarvest && (
                     <button type="button" className="gt-feed-card gold" onClick={onOpenTaxHarvest}>
-                      <b>{inr(harvest.exemptionRemaining)} LTCG exemption unused</b>
+                      <b>{inr(harvest.harvestableGain)} tax-free LTCG can be booked</b>
                       <p>Harvest before 31 Mar — {harvest.bestCandidate?.name} →</p>
                     </button>
                   )}

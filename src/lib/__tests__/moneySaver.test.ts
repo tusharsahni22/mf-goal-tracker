@@ -102,10 +102,10 @@ describe('Money saver — tax calendar + loss harvest', () => {
     expect(tax.unrealisedStcg).toBeCloseTo(-2_000, 5)
     expect(tax.totalStLoss).toBeCloseTo(-2_000, 5)
     expect(tax.losses).toHaveLength(1)
-    // ST loss offsets LT gain pool at 12.5% in the upper-bound estimate
-    expect(tax.estLossBookingSaving).toBeCloseTo(250, 5)
+    // ST loss offsets LT gain pool at 13% incl. cess in the upper-bound estimate
+    expect(tax.estLossBookingSaving).toBeCloseTo(260, 5)
     expect(tax.harvest.bestCandidate?.holdingId).toBe('g1')
-    expect(tax.harvest.bestCandidate?.taxSaved).toBeCloseTo(1_250, 5)
+    expect(tax.harvest.bestCandidate?.taxSaved).toBeCloseTo(1_300, 5) // ₹10,000 × 13% incl. cess
     expect(tax.fdTds).toHaveLength(1)
     expect(tax.fdTds[0].estYearlyInterest).toBeCloseTo(7_100, 5)
     expect(tax.totalEstFdTds).toBeCloseTo(710, 5)
@@ -307,7 +307,7 @@ describe('Money saver — whole screen', () => {
         ],
       }),
     )
-    expect(r.heroEstSavingPerYear).toBeCloseTo(1_500 + 1_250, 5)
+    expect(r.heroEstSavingPerYear).toBeCloseTo(1_500 + 1_300, 5)
     expect(r.asOf).toBe(AS_OF)
   })
 

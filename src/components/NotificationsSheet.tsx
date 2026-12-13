@@ -42,8 +42,8 @@ export function buildNotifications(
       id: 'harvest',
       tone: 'gold',
       icon: 'pct',
-      title: `${inr(harvest.exemptionRemaining)} LTCG exemption unused`,
-      body: `Harvest before 31 March (${harvest.bestCandidate?.name ?? 'equity holdings'}) or it lapses.`,
+      title: `${inr(harvest.harvestableGain)} tax-free LTCG can be booked`,
+      body: `${inr(harvest.exemptionRemaining)} exemption left; harvestable long-term gain is ${inr(harvest.harvestableGain)} (saves ≈ ${inr(harvest.planTaxSaved)} at 13% incl. cess). Harvest before 31 March (${harvest.bestCandidate?.name ?? 'equity holdings'}) or it lapses.`,
       when: 'This FY',
     })
   }

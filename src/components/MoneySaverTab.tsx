@@ -250,7 +250,7 @@ export default function MoneySaverTab({
     setOpenSection((current) => (current === id ? null : id))
 
   const taxOpportunity =
-    (r.tax.harvest.hasWorthwhileHarvest ? (best?.taxSaved ?? 0) : 0) +
+    (r.tax.harvest.hasWorthwhileHarvest ? r.tax.harvest.planTaxSaved : 0) +
     r.tax.estLossBookingSaving
   const watchCount = r.fundHealth.filter((row) => row.verdict === 'watch').length
   const healthCheckCount = r.fundHealth.filter((row) => row.verdict !== 'keep').length
@@ -468,14 +468,17 @@ export default function MoneySaverTab({
         {best && r.tax.harvest.hasWorthwhileHarvest ? (
           <button type="button" className="gt-row" onClick={onOpenAnalysis}>
             <span className="main">
-              <b>Book tax-free gain: {best.name}</b>
+              <b>Book tax-free gains: {inr(r.tax.harvest.planGain)}</b>
               <span>
-                Redeem ≈ {inr(best.suggestedAmount)} of long-term units before{' '}
-                {fmtDate(r.tax.fyEndDate)} — see Tax lots in Analysis
+                Redeem ≈ {inr(r.tax.harvest.planAmount)} of long-term units
+                {r.tax.harvest.candidates.length > 1
+                  ? ` across ${r.tax.harvest.candidates.length} funds (starts with ${best.name})`
+                  : ` of ${best.name}`}{' '}
+                before {fmtDate(r.tax.fyEndDate)} — see Tax lots in Analysis
               </span>
             </span>
             <span className="amt">
-              <b>Save ≈ {inr(best.taxSaved)}</b>
+              <b>Save ≈ {inr(r.tax.harvest.planTaxSaved)}</b>
               <span>future tax</span>
             </span>
           </button>

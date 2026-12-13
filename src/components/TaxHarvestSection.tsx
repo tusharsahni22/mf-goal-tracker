@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
-import { harvestOpportunity } from '../lib/harvest'
-import { EQUITY_LTCG_RATE } from '../lib/tax'
+import { allocateHarvestPlan, harvestOpportunity } from '../lib/harvest'
 import { inr } from '../lib/format'
 import type { Holding } from '../lib/types'
 
@@ -28,10 +27,14 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
   })
 
   const selected = summary.candidates.filter((c) => !excluded?.has(c.holdingId))
-  const gainBooked = selected.reduce((s, c) => s + c.unrealisedLtcg, 0)
-  const exemptGain = Math.min(gainBooked, summary.exemptionRemaining)
-  const taxDue = Math.max(0, gainBooked - exemptGain) * EQUITY_LTCG_RATE
-  const futureTaxSaved = exemptGain * EQUITY_LTCG_RATE
+  // Shared FIFO-true plan: exemption allocated across selected funds in
+  // order, each slice walking that fund's oldest long-term lots first.
+  // Same plan Money Saver and notifications quote.
+  const plan = allocateHarvestPlan(selected, summary.exemptionRemaining)
+  const gainBooked = selected.reduce((s, c) => s + (plan.get(c.holdingId)?.gain ?? 0), 0)
+  const exemptGain = gainBooked
+  const taxDue = 0
+  const futureTaxSaved = selected.reduce((s, c) => s + (plan.get(c.holdingId)?.taxSaved ?? 0), 0)
   const remainAfter = Math.max(0, summary.exemptionRemaining - exemptGain)
   const usedPct = summary.exemptionLimit > 0 ? (summary.exemptionUsed / summary.exemptionLimit) * 100 : 0
   const planPct = summary.exemptionLimit > 0 ? (exemptGain / summary.exemptionLimit) * 100 : 0
@@ -134,12 +137,13 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
                     <span className="main">
                       <b>{c.name.split(' - ')[0]}</b>
                       <span>
-                        {c.ltcgUnits.toFixed(3)} long-term units · {inr(c.currentValue)} to redeem &amp; rebuy
+                        Plan: {(plan.get(c.holdingId)?.units ?? 0).toFixed(3)} units ·{' '}
+                        {inr(plan.get(c.holdingId)?.amount ?? 0)} to redeem &amp; rebuy
                       </span>
                     </span>
                     <span className="amt">
-                      <b>{inr(c.unrealisedLtcg)}</b>
-                      <span>gain</span>
+                      <b>{inr(plan.get(c.holdingId)?.gain ?? 0)}</b>
+                      <span>tax-free gain</span>
                     </span>
                   </button>
                 )
@@ -157,7 +161,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
                 <span>Tax to pay</span><b>{inr(taxDue)}</b>
               </div>
               <div className="flex justify-between" style={{ padding: '4px 0' }}>
-                <span>Future tax saved (12.5%)</span><b>{inr(futureTaxSaved)}</b>
+                <span>Future tax saved (13% incl. cess)</span><b>{inr(futureTaxSaved)}</b>
               </div>
               <div
                 className="flex justify-between"

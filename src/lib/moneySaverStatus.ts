@@ -49,7 +49,7 @@ export function moneySaverStatuses(
         : 'check-soon'
 
   const harvestSaving = result.tax.harvest.hasWorthwhileHarvest
-    ? (result.tax.harvest.bestCandidate?.taxSaved ?? 0)
+    ? result.tax.harvest.planTaxSaved
     : 0
   const taxOpportunity = harvestSaving + result.tax.estLossBookingSaving
   const tax: MoneySaverStatus =

@@ -242,8 +242,8 @@ export function taxCalendar(input: MoneySaverInput, asOf: string): TaxCalendar {
 
   // Upper-bound saving if losses are booked and offset against gains that
   // exist today (realised this FY + unrealised). ST loss can offset STCG
-  // (20% equity rate used as the estimate) and then LTCG; LT loss only LTCG
-  // (12.5%). Labelled an estimate in the UI — actual saving depends on the
+  // (20.8% equity rate incl. cess used as the estimate) and then LTCG; LT loss
+  // only LTCG (13% incl. cess). Labelled an estimate in the UI — actual saving depends on the
   // gains actually booked and on filing to carry losses forward.
   const stGainPool = Math.max(0, realised.stcg) + Math.max(0, unrealisedStcg)
   const ltGainPool = Math.max(0, realised.ltcg) + Math.max(0, unrealisedLtcg)
@@ -707,7 +707,7 @@ export function computeMoneySaver(input: MoneySaverInput): MoneySaverResult {
     asOf,
     heroEstSavingPerYear:
       regularLeak.totalEstLeakPerYear +
-      (tax.harvest.bestCandidate?.taxSaved ?? 0) +
+      tax.harvest.planTaxSaved +
       tax.estLossBookingSaving,
     regularLeak,
     tax,

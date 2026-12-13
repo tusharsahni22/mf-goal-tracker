@@ -8,7 +8,7 @@ import { haptics } from '../lib/haptics'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats, isSafeGoal } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
-import { buildLots, holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
+import { buildLots, exemptionUsedFromRealised, holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
 import { fetchSchemeExitLoad, type ExitLoadRule } from '../lib/exitLoad'
 import {
   dailyChangeSeries,
@@ -21,6 +21,7 @@ import {
   twrSeries,
 } from '../lib/charts'
 import { GroupedBars, LineChart, PrototypeLineChart } from './charts'
+import SlabSelector from './SlabSelector'
 import { signedInr } from '../lib/dayChange'
 import ConfirmSheet from './ConfirmSheet'
 import { deleteBucketCascade } from '../lib/dataSafety'
@@ -370,7 +371,7 @@ export default function AnalysisTab({
     }
   }, [redeemHolding?.id, redeemHolding?.schemeCode, redeemHolding?.name])
   const ytd = useMemo(() => realisedGainsYTD(holdings), [holdings])
-  const exemptionUsed = Math.min(ytd.ltcg, LTCG_EXEMPTION)
+  const exemptionUsed = exemptionUsedFromRealised(ytd) // equity LTCG only, net of ST losses
   const exemptionRemaining = Math.max(0, LTCG_EXEMPTION - exemptionUsed)
   const redeemUnits = useMemo(() => {
     if (!redeemHolding) return 0
@@ -2140,6 +2141,7 @@ export default function AnalysisTab({
             <p className="gt-sub mt-1">
               Oldest units are sold first (FIFO). Pick a fund, then an amount or units, to see the tax before you redeem.
             </p>
+            <SlabSelector slabRate={slabRate} onChange={setSlabRate} />
             <div className="gt-field">
               <label htmlFor="redeemFundSel">Fund</label>
               <select

@@ -7,10 +7,15 @@ import { rateForDaysHeld, type ExitLoadRule } from './exitLoad'
  * Redemption tax preview (INDmoney-style) — ESTIMATE, not tax advice.
  * Rates follow current Indian rules (Finance Act 2024, as briefed):
  * - Equity funds: STCG 20% (held ≤ 12 months); LTCG 12.5% on gains above the
- *   ₹1.25L/year exemption (held > 12 months).
+ *   ₹1.25L/year exemption (held > 12 months). The exemption is equity-only.
  * - Debt / liquid funds: gains taxed at the investor's slab rate (no LTCG
  *   benefit for units bought after Apr 2023).
- * - Gold funds: STCG at slab (≤ 12 months); LTCG 12.5% (> 12 months).
+ * - Gold funds (specified mutual funds): STCG at slab (≤ 24 months);
+ *   LTCG 12.5% (> 24 months), NO ₹1.25L exemption.
+ * - All rates below include 4% health & education cess (12.5% → 13%,
+ *   20% → 20.8%, slab → slab × 1.04). Surcharge is not modelled.
+ * - Loss set-off: short-term losses offset STCG and LTCG; long-term losses
+ *   offset LTCG only (never STCG).
  * All matching is FIFO from CAS transactions (oldest units sold first).
  * The app never actually redeems anything — preview only.
  */
@@ -41,11 +46,52 @@ export function taxTypeOf(h: Holding): FundTaxType {
 }
 
 export const LTCG_EXEMPTION = 125000
-export const EQUITY_STCG_RATE = 0.2
-export const EQUITY_LTCG_RATE = 0.125
-export const GOLD_LTCG_RATE = 0.125
-/** Long-term threshold in months (equity & gold). */
+/** 4% health & education cess multiplier — all rates here include it. */
+export const CESS_MULTIPLIER = 1.04
+/** Equity STCG 20% + cess. */
+export const EQUITY_STCG_RATE = 0.2 * CESS_MULTIPLIER
+/** Equity LTCG 12.5% + cess (above the ₹1.25L equity-only exemption). */
+export const EQUITY_LTCG_RATE = 0.125 * CESS_MULTIPLIER
+/** Gold / specified-fund LTCG 12.5% + cess (no exemption). */
+export const GOLD_LTCG_RATE = 0.125 * CESS_MULTIPLIER
+/** Slab rate including cess, e.g. 30% slab → 31.2%. */
+export function slabRateWithCess(slabRate: number): number {
+  return slabRate * CESS_MULTIPLIER
+}
+/** Long-term threshold in months for equity (gold/specified funds: 24). */
 export const LTCG_MONTHS = 12
+
+export interface TaxComputation {
+  stcgTax: number
+  ltcgTaxable: number
+  ltcgTax: number
+  totalTax: number
+  /** Equity exemption actually consumed by this gain set (0 for non-equity). */
+  exemptionUsed: number
+}
+
+/**
+ * One tax computation for a signed STCG/LTCG pair, with loss set-off:
+ * ST losses offset LTCG; LT losses never offset STCG. The ₹1.25L exemption
+ * applies to equity LTCG only — gold/international/hybrid/debt get none.
+ */
+export function computeTax(
+  type: FundTaxType,
+  stcgGain: number,
+  ltcgGain: number,
+  opts?: { slabRate?: number; exemptionRemaining?: number },
+): TaxComputation {
+  const slabRate = opts?.slabRate ?? 0.3
+  const exemptionRemaining = Math.max(0, opts?.exemptionRemaining ?? LTCG_EXEMPTION)
+  const stLoss = Math.max(0, -stcgGain)
+  const ltAfterStLoss = ltcgGain > 0 ? Math.max(0, ltcgGain - stLoss) : 0
+  const exemptionUsed = type === 'equity' ? Math.min(ltAfterStLoss, exemptionRemaining) : 0
+  const ltcgTaxable = Math.max(0, ltAfterStLoss - exemptionUsed)
+  const stcgTax =
+    Math.max(0, stcgGain) * (type === 'equity' ? EQUITY_STCG_RATE : slabRateWithCess(slabRate))
+  const ltcgTax = ltcgTaxable * (type === 'gold' ? GOLD_LTCG_RATE : EQUITY_LTCG_RATE)
+  return { stcgTax, ltcgTaxable, ltcgTax, totalTax: stcgTax + ltcgTax, exemptionUsed }
+}
 
 export interface Lot {
   date: string
@@ -96,7 +142,7 @@ export function isLongTerm(type: FundTaxType, lotDate: string, asOf: string): bo
     const twoYearsLater = addCalendarYears(lotDate, 2)
     return twoYearsLater ? asOf > twoYearsLater : monthsHeld(lotDate, asOf) > 24
   }
-  const years = type === 'international' || type === 'hybrid35' ? 2 : 1
+  const years = type === 'equity' ? 1 : 2 // gold/international/hybrid35: specified funds, 24 months
   const threshold = addCalendarYears(lotDate, years)
   return threshold ? asOf > threshold : monthsHeld(lotDate, asOf) > years * 12
 }
@@ -165,12 +211,10 @@ export function holdingTaxSplit(
     if (isLongTerm(type, lot.date, asOf)) ltcgGain += gain
     else stcgGain += gain
   }
-  const stcgTax =
-    type === 'equity' ? Math.max(0, stcgGain) * EQUITY_STCG_RATE : Math.max(0, stcgGain) * slabRate
-  const getsExemption = type === 'equity' || type === 'gold'
-  const ltcgTaxable = getsExemption ? Math.max(0, ltcgGain - exemptionRemaining) : Math.max(0, ltcgGain)
-  const ltcgTax = ltcgTaxable * EQUITY_LTCG_RATE
-  const totalTax = stcgTax + ltcgTax
+  const { stcgTax, ltcgTaxable, ltcgTax, totalTax } = computeTax(type, stcgGain, ltcgGain, {
+    slabRate,
+    exemptionRemaining,
+  })
   return {
     hasTransactions: true,
     type,
@@ -345,12 +389,10 @@ export function redeemPreview(
   }
   const sold = Math.min(redeemUnits, h.units) - left
   const value = sold * price
-  const stcgTax =
-    type === 'equity' ? Math.max(0, stcgGain) * EQUITY_STCG_RATE : Math.max(0, stcgGain) * slabRate
-  const getsExemption = type === 'equity' || type === 'gold'
-  const ltcgTaxable = getsExemption ? Math.max(0, ltcgGain - exemptionRemaining) : Math.max(0, ltcgGain)
-  const ltcgTax = ltcgTaxable * EQUITY_LTCG_RATE
-  const totalTax = stcgTax + ltcgTax
+  const { stcgTax, ltcgTaxable, ltcgTax, totalTax } = computeTax(type, stcgGain, ltcgGain, {
+    slabRate,
+    exemptionRemaining,
+  })
   const bankPayout = Math.max(0, value - exitLoad)
   return {
     units: sold,
@@ -370,15 +412,19 @@ export function redeemPreview(
     bankPayout,
     net: Math.max(0, bankPayout - totalTax),
     stcgRateLabel:
-      type === 'equity' ? '20% (short-term, equity ≤ 12m)' : `${Math.round(slabRate * 100)}% (your slab rate)`,
+      type === 'equity'
+        ? '20.8% (short-term equity ≤ 12m, incl. 4% cess)'
+        : `${(slabRateWithCess(slabRate) * 100).toFixed(1).replace(/\.0$/, '')}% (${Math.round(slabRate * 100)}% slab + 4% cess)`,
     ltcgRateLabel:
       type === 'debt'
         ? ltcgUnits > 0
-          ? '12.5% (pre-Apr 2023 debt > 24m, no indexation)'
+          ? '13% (pre-Apr 2023 debt > 24m, no indexation, incl. cess)'
           : 'N/A (post-Apr 2023 debt is always STCG)'
-        : getsExemption
-          ? '12.5% (long-term, after ₹1.25L yearly exemption)'
-          : '12.5% (long-term > 24m, no exemption)',
+        : type === 'equity'
+          ? '13% (long-term equity, after ₹1.25L yearly exemption, incl. cess)'
+          : type === 'gold'
+            ? '13% (gold long-term > 24m, no ₹1.25L exemption, incl. cess)'
+            : '13% (long-term > 24m, no exemption, incl. cess)',
     type,
   }
 }
@@ -430,11 +476,14 @@ export function redeemTaxSplitPlan(
   const price = priceOf(h)
   const lots = buildLots(h.transactions ?? [])
   const type = taxTypeOf(h)
-  const getsExemption = type === 'equity' || type === 'gold'
+  const getsExemption = type === 'equity' // ₹1.25L exemption is equity-only
 
-  // Walk FIFO lots for `nowPreview.units` and pick how many units fit tax-optimally in current FY:
-  // 1) Loss lots (<= 0 gain) or LTCG lots up to remaining ₹1.25L exemption
-  // 2) If a lot is STCG now or exceeds remaining exemption, deferring to next FY (1 Apr) uses fresh ₹1.25L exemption and/or lower LTCG/exit-load rates.
+  // FIFO-true prefix: redemption sells oldest lots first, so this-FY units
+  // must be a PREFIX of the FIFO queue — never cherry-picked lots behind a
+  // short-term lot. Walk the prefix while lots are loss lots or equity LTCG
+  // lots inside the remaining exemption (ST losses booked in the prefix
+  // offset LTCG, freeing exemption); stop at the first lot that would be
+  // taxed this FY and defer it and everything behind it to next FY.
   let left = nowPreview.units
   let thisFyUnits = 0
   let remEx = getsExemption ? exemptionRemaining : 0
@@ -446,14 +495,16 @@ export function redeemTaxSplitPlan(
     const isLtNow = isLongTerm(type, lot.date, asOf)
 
     if (gainPerUnit <= 0) {
-      // Loss or break-even lot: no tax penalty to redeem in current FY
       thisFyUnits += used
-    } else if (isLtNow && getsExemption) {
-      if (remEx > 0) {
-        const taxFreeUnits = Math.min(used, remEx / gainPerUnit)
-        thisFyUnits += taxFreeUnits
-        remEx -= taxFreeUnits * gainPerUnit
-      }
+      // A short-term loss offsets LTCG, so it hands exemption back.
+      if (!isLtNow && getsExemption) remEx += -gainPerUnit * used
+    } else if (isLtNow && getsExemption && remEx > 0) {
+      const taxFreeUnits = Math.min(used, remEx / gainPerUnit)
+      thisFyUnits += taxFreeUnits
+      remEx -= taxFreeUnits * gainPerUnit
+      if (taxFreeUnits < used - 1e-9) break // rest of this lot defers; FIFO stops here
+    } else {
+      break // first taxable lot: it and everything behind it defer to next FY
     }
     left -= used
   }
@@ -509,10 +560,10 @@ export function redeemTaxSplitPlan(
       if (loadPct > 0) nextExitLoad += used * price * (loadPct / 100)
       take -= used
     }
-    const nextStcgTax = type === 'equity' ? Math.max(0, nextStcg) * EQUITY_STCG_RATE : Math.max(0, nextStcg) * slabRate
-    const nextLtcgTaxable = getsExemption ? Math.max(0, nextLtcg - LTCG_EXEMPTION) : Math.max(0, nextLtcg)
-    const nextLtcgTax = nextLtcgTaxable * EQUITY_LTCG_RATE
-    taxSplit += nextStcgTax + nextLtcgTax
+    taxSplit += computeTax(type, nextStcg, nextLtcg, {
+      slabRate,
+      exemptionRemaining: LTCG_EXEMPTION,
+    }).totalTax
     exitLoadSplit += nextExitLoad
   }
 
@@ -565,11 +616,17 @@ export function fyStart(asOf = new Date()): string {
 }
 
 /** Realised STCG/LTCG in the current financial year, from redemption transactions (FIFO). */
-export function realisedGainsYTD(holdings: Holding[], asOf?: string): { stcg: number; ltcg: number } {
+/** Signed realised gains (losses negative — never clamped). `equityLtcg` is
+ * the equity-only slice that consumes the ₹1.25L exemption. */
+export function realisedGainsYTD(
+  holdings: Holding[],
+  asOf?: string,
+): { stcg: number; ltcg: number; equityLtcg: number } {
   const asOfDate = asOf ?? localDateString()
   const start = fyStart(new Date(asOfDate + 'T00:00:00'))
   let stcg = 0
   let ltcg = 0
+  let equityLtcg = 0
   for (const h of holdings) {
     const type = taxTypeOf(h)
     const txns = [...(h.transactions ?? [])].sort((a, b) => a.date.localeCompare(b.date))
@@ -590,8 +647,10 @@ export function realisedGainsYTD(holdings: Holding[], asOf?: string): { stcg: nu
           sold += used
           if (t.date >= start) {
             const gain = used * ((t.nav ?? 0) - lot.costPerUnit)
-            if (isLongTerm(type, lot.date, t.date)) ltcg += gain
-            else stcg += gain
+            if (isLongTerm(type, lot.date, t.date)) {
+              ltcg += gain
+              if (type === 'equity') equityLtcg += gain
+            } else stcg += gain
           }
           lot.units -= used
           toSell -= used
@@ -602,5 +661,25 @@ export function realisedGainsYTD(holdings: Holding[], asOf?: string): { stcg: nu
       }
     }
   }
-  return { stcg: Math.max(0, stcg), ltcg: Math.max(0, ltcg) }
+  return { stcg, ltcg, equityLtcg }
+}
+
+/**
+ * Equity ₹1.25L exemption already consumed by realised gains this FY:
+ * realised equity LTCG net of realised short-term losses (ST losses offset
+ * LTCG before the exemption). Gold/other LTCG never consumes it.
+ */
+export function exemptionUsedFromRealised(
+  ytd: { stcg: number; equityLtcg: number },
+  limit: number = LTCG_EXEMPTION,
+): number {
+  const netEquityLtcg = Math.max(0, ytd.equityLtcg - Math.max(0, -ytd.stcg))
+  return Math.min(limit, netEquityLtcg)
+}
+
+export function exemptionRemainingFromRealised(
+  ytd: { stcg: number; equityLtcg: number },
+  limit: number = LTCG_EXEMPTION,
+): number {
+  return Math.max(0, limit - exemptionUsedFromRealised(ytd, limit))
 }
