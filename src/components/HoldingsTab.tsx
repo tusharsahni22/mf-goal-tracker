@@ -7,6 +7,7 @@ import { realXirr } from '../lib/cpi'
 import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
+import { menuShouldFlipUp, nearestCardIndex } from '../lib/uiGuards'
 import { brokerDisplayName } from '../lib/broker'
 import { nomineeForHolding } from '../lib/nominees'
 import type { BucketFocus } from '../lib/bucketFocus'
@@ -473,6 +474,7 @@ export default function HoldingsTab({
   const [showHiddenMf, setShowHiddenMf] = useState(false)
   const [showHiddenAssetEntries, setShowHiddenAssetEntries] = useState(false)
   const [openMenuEntryId, setOpenMenuEntryId] = useState<string | null>(null)
+  const [entryMenuUp, setEntryMenuUp] = useState(false)
   const [withdrawAssetId, setWithdrawAssetId] = useState<AssetType | null>(null)
   const [withdrawAmt, setWithdrawAmt] = useState('')
   const [withdrawDate, setWithdrawDate] = useState(() => localDateString())
@@ -1213,14 +1215,10 @@ export default function HoldingsTab({
           onScroll={() => {
             const strip = assetStripRef.current
             if (!strip) return
-            const firstCard = strip.children[0] as HTMLElement | undefined
-            if (!firstCard) return
-            const idx = Math.max(
-              0,
-              Math.min(
-                sortedOtherAssets.length - 1,
-                Math.round(strip.scrollLeft / (firstCard.offsetWidth + 12)),
-              ),
+            const idx = nearestCardIndex(
+              Array.from(strip.children).map((c) => (c as HTMLElement).offsetLeft),
+              strip.scrollLeft,
+              20,
             )
             if (idx !== activeAssetIdx) setActiveAssetIdx(idx)
           }}
@@ -1304,6 +1302,7 @@ export default function HoldingsTab({
               type="button"
               className={`gt-asset-dot${i === activeAssetIdx ? ' on' : ''}`}
               aria-label={`Show ${a.name} card`}
+              aria-current={i === activeAssetIdx ? 'true' : undefined}
               onClick={() => {
                 haptics.tap()
                 const strip = assetStripRef.current
@@ -1371,7 +1370,6 @@ export default function HoldingsTab({
               disabled={zeroValueCount === 0}
               aria-label="Show ₹0 holdings"
               aria-pressed={showZeroValue}
-              style={{ opacity: zeroValueCount === 0 ? 0.45 : 1 }}
             />
           </div>
         </div>
@@ -1440,7 +1438,7 @@ export default function HoldingsTab({
                 <button
                   onClick={() => doSearch(query, null)}
                   disabled={searching}
-                  className="rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+                  className="rounded-lg px-4 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                 >
                   {searching ? 'Searching…' : 'Search'}
                 </button>
@@ -1603,7 +1601,7 @@ export default function HoldingsTab({
                         type="button"
                         onClick={() => void loadMetalPrices(true)}
                         disabled={fetchingMetals}
-                        className="rounded-lg border px-3 py-2 text-xs font-semibold disabled:opacity-50"
+                        className="rounded-lg border px-3 py-2 text-xs font-semibold"
                         style={{ borderColor: 'var(--border-strong)', background: 'var(--card-bg)', color: 'var(--text)' }}
                       >
                         {fetchingMetals ? 'Fetching live rate…' : '↻ Refresh live price'}
@@ -1837,14 +1835,19 @@ export default function HoldingsTab({
                   Live preview: {Number(units).toLocaleString('en-IN')} units × ₹{Number(mfNav).toLocaleString('en-IN')} = {inr(Number(units) * Number(mfNav))}
                 </p>
               )}
-              <div className="flex items-end sm:col-span-3">
+              <div className="flex flex-col items-stretch justify-end sm:col-span-3">
                 <button
                   onClick={submitAdd}
                   disabled={!units || (!invested && !(Number(units) > 0 && Number(mfNav) > 0))}
-                  className="w-full rounded-lg px-4 py-2 text-sm font-semibold disabled:opacity-50" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+                  className="w-full rounded-lg px-4 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                 >
                   Add holding
                 </button>
+                {(!units || (!invested && !(Number(units) > 0 && Number(mfNav) > 0))) && (
+                  <p className="mt-2 text-xs" style={{ color: 'var(--muted)' }}>
+                    Enter units, plus either the invested amount or a NAV, to turn Add holding on.
+                  </p>
+                )}
               </div>
               <p className="text-xs text-[var(--muted)] sm:col-span-3">
                 XIRR shows after 7 days — a holding younger than that shows XIRR —.
@@ -1998,7 +2001,7 @@ export default function HoldingsTab({
                       const rect = e.currentTarget.getBoundingClientRect()
                       const scroller = document.getElementById('gt-app-body')
                       const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
-                      setHoldingMenuUp(rect.bottom + 240 > bottomLimit)
+                      setHoldingMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 330))
                       setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
                     }}
                   >
@@ -2188,8 +2191,12 @@ export default function HoldingsTab({
                           aria-label={`More actions for ${shortName(h.name)}`}
                           aria-haspopup="menu"
                           aria-expanded={openMenuHoldingId === h.id}
-                          onClick={() => {
+                          onClick={(ev) => {
                             haptics.tap()
+                            const rect = ev.currentTarget.getBoundingClientRect()
+                            const scroller = document.getElementById('gt-app-body')
+                            const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
+                            setHoldingMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 160))
                             setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
                           }}
                         >
@@ -2200,7 +2207,7 @@ export default function HoldingsTab({
                           </svg>
                         </button>
                         {openMenuHoldingId === h.id && (
-                          <div className="gt-goal-menu up" role="menu">
+                          <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu">
                             <button
                               type="button"
                               role="menuitem"
@@ -2325,8 +2332,14 @@ export default function HoldingsTab({
                     aria-label={`More actions for ${e.name}`}
                     aria-haspopup="menu"
                     aria-expanded={openMenuEntryId === e.id}
-                    onClick={() => {
+                    onClick={(ev) => {
                       haptics.tap()
+                      const rect = ev.currentTarget.getBoundingClientRect()
+                      const scroller = document.getElementById('gt-app-body')
+                      const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
+                      // Menu is 3 rows x 44px + padding; flip up if it would
+                      // run under the bottom nav.
+                      setEntryMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 150))
                       setOpenMenuEntryId((cur) => (cur === e.id ? null : e.id))
                     }}
                   >
@@ -2337,7 +2350,7 @@ export default function HoldingsTab({
                     </svg>
                   </button>
                   {openMenuEntryId === e.id && (
-                    <div className="gt-goal-menu" role="menu" aria-label={`${e.name} actions`}>
+                    <div className={`gt-goal-menu${entryMenuUp ? ' up' : ''}`} role="menu" aria-label={`${e.name} actions`}>
 <button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuEntryId(null); const src = holdings.find((x) => x.id === e.id); if (src) openEditFor(src) }}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
                         Edit
@@ -2952,6 +2965,9 @@ export default function HoldingsTab({
                 Remove {asset.name}
               </button>
             </div>
+            {asset.balance <= 0 && (
+              <p className="gt-sub" style={{ marginTop: 8 }}>Withdraw is off because the balance is ₹0 — add a transaction first.</p>
+            )}
 
             <div className="gt-sec-head">
               <h3>Entries</h3>
@@ -3242,6 +3258,13 @@ export default function HoldingsTab({
               >
                 Withdraw
               </button>
+              {!canWithdraw && (
+                <p className="gt-sub" style={{ marginTop: 8 }}>
+                  {parsedWdAmt > asset.balance
+                    ? `That is more than the ${inr(asset.balance)} available — lower the amount to turn Withdraw on.`
+                    : 'Enter an amount above ₹0 (and a date) to turn Withdraw on.'}
+                </p>
+              )}
               <button
                 type="button"
                 className="gt-btn ghost"
@@ -3994,6 +4017,9 @@ export default function HoldingsTab({
                   >
                     {activeOption.label.replace('Add ', 'Save ')}
                   </button>
+                  {parsedTxnAmt <= 0 && (
+                    <p className="gt-sub" style={{ marginTop: 8 }}>Enter an amount above ₹0 to turn Save on.</p>
+                  )}
                   <button
                     type="button"
                     className="gt-btn ghost"

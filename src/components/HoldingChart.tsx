@@ -116,7 +116,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
           series={[
             {
               label: 'Value',
-              color: 'var(--primary)',
+              color: 'var(--chart-value)',
               area: true,
               points: growthSeries.map((p) => ({ x: toMs(p.date), y: p.value })),
             },
@@ -124,7 +124,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
               ? [
                   {
                     label: 'Invested',
-                    color: 'var(--muted)',
+                    color: 'var(--chart-muted-line)',
                     dashed: true,
                     points: growthSeries
                       .filter((p) => p.invested != null)
@@ -143,7 +143,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
           series={[
             {
               label: shortHoldingName(holding.name),
-              color: 'var(--primary)',
+              color: 'var(--chart-value)',
               area: true,
               points: year.map((p) => ({ x: toMs(p.date), y: p.nav })),
             },

@@ -163,9 +163,9 @@ function TypeDonut({
 }) {
   const total = equity + debt + gold
   const segs = [
-    { label: 'Equity', value: equity, color: 'var(--primary)' },
-    { label: 'Liquid / Debt', value: debt, color: 'var(--amber)' },
-    { label: 'Gold', value: gold, color: 'var(--success)' },
+    { label: 'Equity', value: equity, color: 'var(--chart-equity)' },
+    { label: 'Liquid / Debt', value: debt, color: 'var(--chart-invested)' },
+    { label: 'Gold', value: gold, color: 'var(--chart-gold)' },
   ].filter((s) => s.value > 0)
   // Largest-remainder rounding so integer slice percentages always sum to 100%.
   const roundedPcts = (() => {
@@ -818,7 +818,7 @@ export default function Dashboard({
               series={[
                 {
                   label: 'Value',
-                  color: 'var(--primary)',
+                  color: 'var(--chart-value)',
                   area: true,
                   points: ranged.map((p) => ({ x: toMs(p.date), y: p.value })),
                 },
@@ -826,7 +826,7 @@ export default function Dashboard({
                   ? [
                       {
                         label: 'You put in',
-                        color: '#9ca3af',
+                        color: 'var(--chart-muted-line)',
                         dashed: true,
                         points: ranged
                           .filter((p) => p.invested != null)
@@ -901,8 +901,8 @@ export default function Dashboard({
         }
       />
       <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-        Invested <strong style={{ color: 'var(--success)' }}>{inr(cashflowTotals.invested)}</strong> · Withdrawn{' '}
-        <strong style={{ color: 'var(--error)' }}>{inr(cashflowTotals.withdrawn)}</strong>
+        Invested <strong style={{ color: 'var(--chart-invested)' }}>{inr(cashflowTotals.invested)}</strong> · Withdrawn{' '}
+        <strong style={{ color: 'var(--chart-withdrawn)' }}>{inr(cashflowTotals.withdrawn)}</strong>
       </p>
       {cashflowSeries.length === 0 ? (
         <p className="mt-4 text-sm" style={{ color: 'var(--text-secondary)' }}>
@@ -919,8 +919,8 @@ export default function Dashboard({
               groups={cashflowSeries.map((r) => ({
                 label: r.label,
                 bars: [
-                  ...(showFlowInvested ? [{ label: 'Invested', value: r.invested, color: 'var(--success)' }] : []),
-                  ...(showFlowWithdrawn ? [{ label: 'Withdrawn', value: r.withdrawn, color: 'var(--error)' }] : []),
+                  ...(showFlowInvested ? [{ label: 'Invested', value: r.invested, color: 'var(--chart-invested)' }] : []),
+                  ...(showFlowWithdrawn ? [{ label: 'Withdrawn', value: r.withdrawn, color: 'var(--chart-withdrawn)', pattern: 'stripes' as const }] : []),
                 ],
               }))}
             />
@@ -936,7 +936,7 @@ export default function Dashboard({
                   ? [
                       {
                         label: 'Invested',
-                        color: 'var(--success)',
+                        color: 'var(--chart-invested)',
                         points: cashflowSeries.map((r, i) => ({ x: i, y: r.invested })),
                       },
                     ]
@@ -945,7 +945,7 @@ export default function Dashboard({
                   ? [
                       {
                         label: 'Withdrawn',
-                        color: 'var(--error)',
+                        color: 'var(--chart-withdrawn)',
                         points: cashflowSeries.map((r, i) => ({ x: i, y: r.withdrawn })),
                       },
                     ]
@@ -967,11 +967,11 @@ export default function Dashboard({
               className="min-h-0 flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition"
               style={
                 showFlowInvested
-                  ? { borderColor: 'var(--success)', background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--text-primary)' }
+                  ? { borderColor: 'var(--chart-invested)', background: 'color-mix(in srgb, var(--chart-invested) 12%, transparent)', color: 'var(--text-primary)' }
                   : { borderColor: 'var(--card-border)', color: 'var(--text-muted)', opacity: 0.6 }
               }
             >
-              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--success)' }} />
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--chart-invested)' }} />
               Invested
             </button>
             <button
@@ -987,11 +987,11 @@ export default function Dashboard({
               className="min-h-0 flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition"
               style={
                 showFlowWithdrawn
-                  ? { borderColor: 'var(--error)', background: 'color-mix(in srgb, var(--error) 12%, transparent)', color: 'var(--text-primary)' }
+                  ? { borderColor: 'var(--chart-withdrawn)', background: 'color-mix(in srgb, var(--chart-withdrawn) 12%, transparent)', color: 'var(--text-primary)' }
                   : { borderColor: 'var(--card-border)', color: 'var(--text-muted)', opacity: 0.6 }
               }
             >
-              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--error)' }} />
+              <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--chart-withdrawn)' }} />
               Withdrawn
             </button>
           </div>
@@ -1034,8 +1034,8 @@ export default function Dashboard({
               <div key={r.ym} className="flex items-center justify-between gap-3 px-3 py-2 text-xs">
                 <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{r.label}</span>
                 <span className="flex items-center gap-3 tabular-nums">
-                  <span style={{ color: 'var(--success)' }}>+{inr(r.invested)}</span>
-                  <span style={{ color: r.withdrawn > 0 ? 'var(--error)' : 'var(--text-muted)' }}>−{inr(r.withdrawn)}</span>
+                  <span style={{ color: 'var(--chart-invested)' }}>+{inr(r.invested)}</span>
+                  <span style={{ color: r.withdrawn > 0 ? 'var(--chart-withdrawn)' : 'var(--text-muted)' }}>−{inr(r.withdrawn)}</span>
                 </span>
               </div>
             ))}
@@ -1631,7 +1631,7 @@ export default function Dashboard({
             type="button"
             disabled={refreshing}
             onClick={onRefreshNav}
-            className="min-h-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition disabled:opacity-60"
+            className="min-h-0 rounded-full px-3.5 py-1.5 text-xs font-semibold transition"
             style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
           >
             {refreshing ? 'Refreshing…' : 'Refresh live prices'}

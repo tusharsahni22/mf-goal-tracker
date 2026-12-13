@@ -178,8 +178,8 @@ export function LineChart({
         >
           <defs>
             <linearGradient id={`${gid}-area`} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={series[0]?.color ?? 'var(--primary)'} stopOpacity="0.25" />
-              <stop offset="100%" stopColor={series[0]?.color ?? 'var(--primary)'} stopOpacity="0" />
+              <stop offset="0%" stopColor={series[0]?.color ?? 'var(--chart-value)'} stopOpacity="0.25" />
+              <stop offset="100%" stopColor={series[0]?.color ?? 'var(--chart-value)'} stopOpacity="0" />
             </linearGradient>
           </defs>
           {ticks.map((t) => (
@@ -204,9 +204,9 @@ export function LineChart({
           ))}
           {target != null && (
             <g>
-              <line x1={padL} x2={w - padR} y1={Y(target)} y2={Y(target)} stroke="var(--primary)" strokeWidth="1.5" strokeDasharray="6 4" />
+              <line x1={padL} x2={w - padR} y1={Y(target)} y2={Y(target)} stroke="var(--chart-benchmark)" strokeWidth="1.5" strokeDasharray="6 4" />
               {targetLabel && (
-                <text x={w - padR} y={Y(target) - 5} textAnchor="end" fontSize="10" fontWeight="700" fill="var(--primary)">
+                <text x={w - padR} y={Y(target) - 5} textAnchor="end" fontSize="10" fontWeight="700" fill="var(--chart-benchmark)">
                   {targetLabel}
                 </text>
               )}
@@ -400,7 +400,7 @@ export function ProgressRing({
   size = 120,
   label,
   sub,
-  color = 'var(--primary)',
+  color = 'var(--chart-value)',
 }: {
   pct: number
   size?: number
@@ -457,7 +457,7 @@ export function ProgressRing({
 
 export interface BarGroup {
   label: string
-  bars: { label: string; value: number; color: string }[]
+  bars: { label: string; value: number; color: string; pattern?: 'stripes' }[]
 }
 
 /** Grouped vertical bars, with a zero line so negative values read clearly. */
@@ -475,6 +475,7 @@ export function GroupedBars({
   hideLegend?: boolean
 }) {
   const { ref, w } = useWidth()
+  const patternId = useId().replace(/[^a-zA-Z0-9]/g, '')
   const [sel, setSel] = useState<number | null>(null)
   const padL = 46
   const padR = 12
@@ -513,6 +514,12 @@ export function GroupedBars({
           aria-label="Bar chart — hover or tap a month to see values"
           style={{ display: 'block' }}
         >
+          <defs>
+            <pattern id={patternId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+              <rect width="6" height="6" fill="transparent" />
+              <rect width="3" height="6" fill="var(--surface)" opacity="0.45" />
+            </pattern>
+          </defs>
           {ticks.map((t) => (
             <g key={t}>
               <line x1={padL} x2={w - padR} y1={Y(t)} y2={Y(t)} stroke="var(--card-border)" strokeWidth="1" />
@@ -541,16 +548,28 @@ export function GroupedBars({
                   const y = b.value >= 0 ? Y(b.value) : zeroY
                   const h = Math.abs(Y(b.value) - zeroY)
                   return (
-                    <rect
-                      key={b.label}
-                      x={x}
-                      y={y}
-                      width={barW}
-                      height={Math.max(h, 1.5)}
-                      rx="3"
-                      fill={b.color}
-                      opacity={sel === null || sel === gi ? 1 : 0.35}
-                    />
+                    <g key={b.label}>
+                      <rect
+                        x={x}
+                        y={y}
+                        width={barW}
+                        height={Math.max(h, 1.5)}
+                        rx="3"
+                        fill={b.color}
+                        opacity={sel === null || sel === gi ? 1 : 0.35}
+                      />
+                      {b.pattern === 'stripes' && (
+                        <rect
+                          x={x}
+                          y={y}
+                          width={barW}
+                          height={Math.max(h, 1.5)}
+                          rx="3"
+                          fill={`url(#${patternId})`}
+                          opacity={sel === null || sel === gi ? 1 : 0.35}
+                        />
+                      )}
+                    </g>
                   )
                 })}
                 {(groups.length <= maxLabels || gi % labelStep === 0) && (
@@ -707,7 +726,7 @@ export function PrototypeLineChart({
               x={w - padR}
               y={Y(targetValue) - 7}
               textAnchor="end"
-              fill="var(--blue)"
+              fill="var(--chart-benchmark)"
               fontSize="11"
               fontWeight="800"
             >
@@ -746,7 +765,7 @@ export function PrototypeLineChart({
               x={w - padR}
               y={Y(series[0].data[series[0].data.length - 1]) - 9}
               textAnchor="end"
-              fill="var(--primary)"
+              fill="var(--chart-value)"
               fontSize="11.5"
               fontWeight="800"
             >

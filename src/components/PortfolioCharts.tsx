@@ -168,7 +168,7 @@ export default function PortfolioCharts({
       const sums: Record<string, number> = { equity: 0, debt: 0, gold: 0 }
       for (const h of holdings) if (!h.valuePending) sums[classifyHolding(h)] += h.currentValue
       const labels: Record<string, string> = { equity: 'Equity', debt: 'Debt / Liquid', gold: 'Gold' }
-      const colors: Record<string, string> = { equity: '#3b82f6', debt: '#22c55e', gold: '#f59e0b' }
+      const colors: Record<string, string> = { equity: 'var(--chart-equity)', debt: 'var(--chart-invested)', gold: 'var(--chart-gold)' }
       segs = Object.entries(sums)
         .filter(([, v]) => v > 0)
         .map(([k, v]) => ({ label: labels[k], value: v, color: colors[k] }))
@@ -233,7 +233,7 @@ export default function PortfolioCharts({
               series={[
                 {
                   label: 'Value',
-                  color: 'var(--primary)',
+                  color: 'var(--chart-value)',
                   area: true,
                   points: ranged.map((p) => ({ x: toMs(p.date), y: p.value })),
                 },
@@ -241,7 +241,7 @@ export default function PortfolioCharts({
                   ? [
                       {
                         label: 'You put in',
-                        color: '#9ca3af',
+                        color: 'var(--chart-muted-line)',
                         dashed: true,
                         points: ranged.filter((p) => p.invested != null).map((p) => ({ x: toMs(p.date), y: p.invested as number })),
                       },

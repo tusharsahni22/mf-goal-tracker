@@ -40,7 +40,7 @@ export default function GoalSelector({
   return (
     <div
       ref={listRef}
-      className="mb-5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1"
+      className="gt-chip-scroll mb-5 flex flex-nowrap items-center gap-2 overflow-x-auto pb-1"
       role="tablist"
       aria-label="Select a goal"
       style={{ scrollbarWidth: 'none' }}

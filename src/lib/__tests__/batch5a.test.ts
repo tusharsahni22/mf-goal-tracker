@@ -123,7 +123,9 @@ describe('fault 36 — one goal form, example placeholders, muted disabled Creat
     expect(goals).toContain(
       'disabled={!draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate}',
     )
-    expect(goals).toContain("background: '#192840'")
+    // Batch 6A (fault 50): muted disabled is the global button:disabled
+    // style now — the inline #192840 (wrong in light theme) is gone.
+    expect(goals).not.toContain("background: '#192840'")
     // Only one form sheet renders (the Batch 1 inline form stays gone).
     expect(goals.match(/aria-label=\{creating \? 'Add goal' : 'Edit goal'\}/g)).toHaveLength(1)
   })

@@ -236,10 +236,12 @@ export default function CasTab({
             disabled={!file || parsing}
             title={!file ? 'Choose a file first' : undefined}
             className="gt-btn"
-            style={{ opacity: !file || parsing ? 0.5 : 1 }}
           >
             {parsing ? 'Parsing in your browser…' : 'Parse CAS'}
           </button>
+          {!file && !parsing && (
+            <p className="gt-sub" style={{ marginTop: 8 }}>Choose your CAS PDF above first — then Parse turns on.</p>
+          )}
           {error && (
             <div className="gt-banner red">
               <b>Could not parse PDF</b>

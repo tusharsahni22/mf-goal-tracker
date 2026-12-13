@@ -109,9 +109,9 @@ export default function GoalCharts({
               target={goal.targetAmount}
               targetLabel={`Target ${inrShort(goal.targetAmount)}`}
               series={[
-                { label: 'At 8%', color: '#3b82f6', points: rateLine(0.08) },
-                { label: 'At 11%', color: 'var(--primary)', points: rateLine(0.11) },
-                { label: 'At 14%', color: '#22c55e', points: rateLine(0.14) },
+                { label: 'At 8%', color: 'var(--chart-low)', dashed: true, points: rateLine(0.08) },
+                { label: 'At 11%', color: 'var(--chart-value)', points: rateLine(0.11) },
+                { label: 'At 14%', color: 'var(--chart-high)', points: rateLine(0.14) },
               ]}
             />
             <p className="mt-2 text-sm leading-relaxed text-slate-500">
@@ -150,8 +150,8 @@ export default function GoalCharts({
             return useMonthsGlide ? `${rem}m left` : `${rem}y left`
           }}
           series={[
-            { label: 'Equity', color: 'var(--primary)', points: equityLine },
-            { label: 'Liquid / safe', color: '#22c55e', points: liquidLine },
+            { label: 'Equity', color: 'var(--chart-equity)', points: equityLine },
+            { label: 'Liquid / safe', color: 'var(--chart-safe)', dashed: true, points: liquidLine },
           ]}
         />
         <p className="mt-2 text-sm leading-relaxed text-slate-500">

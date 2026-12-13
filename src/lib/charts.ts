@@ -415,18 +415,20 @@ export function drawdownSeries(points: SeriesPoint[]): SeriesPoint[] {
   })
 }
 
-/** Categorical palette for funds/goals — fixed hexes, readable in both themes. */
+/** Categorical palette for funds/goals — theme tokens (index.css), each
+ *  >=4.5:1 against the card surface in both themes. Fixed hexes failed
+ *  this in light theme (gold/green/amber on white were ~2-3:1). */
 export const CHART_COLORS = [
-  '#D4AF37',
-  '#3b82f6',
-  '#22c55e',
-  '#f59e0b',
-  '#8b5cf6',
-  '#ec4899',
-  '#14b8a6',
-  '#f97316',
-  '#64748b',
-  '#a855f7',
+  'var(--chart-cat-1)',
+  'var(--chart-cat-2)',
+  'var(--chart-cat-3)',
+  'var(--chart-cat-4)',
+  'var(--chart-cat-5)',
+  'var(--chart-cat-6)',
+  'var(--chart-cat-7)',
+  'var(--chart-cat-8)',
+  'var(--chart-cat-9)',
+  'var(--chart-cat-10)',
 ]
 
 export function toMs(date: string): number {

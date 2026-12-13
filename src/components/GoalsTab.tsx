@@ -13,6 +13,7 @@ import { glideEquityPct, monthsToReach, projectValue } from '../lib/analysis'
 import { computeGoalDayChange, dayChangeScopeLabel, signedInr, signedPct } from '../lib/dayChange'
 import { displayMonths, finishDateISO, fmtDate, inr, inrShort, pct, uid } from '../lib/format'
 import { haptics } from '../lib/haptics'
+import { menuShouldFlipUp } from '../lib/uiGuards'
 import {
   DEFAULT_MC_ASSUMPTIONS,
   goalMonteCarloInputs,
@@ -462,7 +463,7 @@ export default function GoalsTab({
           type="button"
           onClick={() => setExpandedGoalId(null)}
           className="flex items-center gap-1.5 text-xs font-bold"
-          style={{ color: 'var(--primary)', minHeight: 32 }}
+          style={{ color: 'var(--primary)', minHeight: 44, padding: '0 8px' }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <path d="M15 5l-7 7 7 7" />
@@ -648,14 +649,14 @@ export default function GoalsTab({
                       {
                         name: `Projected value at ${assumedPct}% (with current SIP)`,
                         legend: `Projected at ${assumedPct}%`,
-                        color: 'var(--primary)',
+                        color: 'var(--chart-value)',
                         width: 3.2,
                         data: projData,
                       },
                       {
                         name: 'Target',
                         legend: `Target ${inrShort(g.targetAmount)}`,
-                        color: 'var(--blue)',
+                        color: 'var(--chart-benchmark)',
                         dash: true,
                         data: targetData,
                       },
@@ -828,7 +829,7 @@ export default function GoalsTab({
             type="button"
             onClick={() => setConfirmDeleteId(g.id)}
             className="text-xs font-semibold"
-            style={{ color: 'var(--red)', minHeight: 36 }}
+            style={{ color: 'var(--red)', minHeight: 44, padding: '0 8px' }}
           >
             Delete {g.name}
           </button>
@@ -888,7 +889,7 @@ export default function GoalsTab({
                 const rect = e.currentTarget.getBoundingClientRect()
                 const scroller = document.getElementById('gt-app-body')
                 const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
-                setMenuUp(rect.bottom + 110 > bottomLimit)
+                setMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 110))
                 setOpenMenuId((cur) => (cur === g.id ? null : g.id))
               }}
             >
@@ -1069,7 +1070,7 @@ export default function GoalsTab({
               <div className="gt-row">
                 <span className="main">
                   <b>Retirement goal</b>
-                  <span>Drives the Retirement tab</span>
+                  <span>Drives the Retirement tab — currently {draft.isRetirement ? 'On' : 'Off'}</span>
                 </span>
                 <button
                   type="button"
@@ -1085,7 +1086,7 @@ export default function GoalsTab({
               <div className="gt-row">
                 <span className="main">
                   <b>Safe goal</b>
-                  <span>Keep this goal in liquid / safe funds</span>
+                  <span>Keep this goal in liquid / safe funds — currently {draft.safe ? 'On' : 'Off'}</span>
                 </span>
                 <button
                   type="button"
@@ -1111,14 +1112,14 @@ export default function GoalsTab({
               className="gt-btn"
               onClick={saveEdit}
               disabled={!draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate}
-              style={
-                !draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate
-                  ? { background: '#192840', color: 'var(--text-muted)', boxShadow: 'none', cursor: 'not-allowed' }
-                  : undefined
-              }
             >
               {creating ? 'Create goal' : 'Save changes'}
             </button>
+            {(!draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate) && (
+              <p className="gt-sub" style={{ marginTop: 8 }}>
+                Add {!draft.name.trim() ? 'a goal name' : draft.targetAmount <= 0 ? 'a target amount above ₹0' : 'a target date'} to turn this on.
+              </p>
+            )}
             <button type="button" className="gt-btn ghost" onClick={cancelForm}>
               Cancel
             </button>

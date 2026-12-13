@@ -5,6 +5,7 @@ import { classifyHolding, fifoGains, knownCurrentValue, rebalanceRecommendation,
 import { riskVerdict } from '../lib/riskVerdict'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
+import { menuShouldFlipUp } from '../lib/uiGuards'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats, isSafeGoal } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
@@ -983,7 +984,7 @@ export default function AnalysisTab({
                                 const rect = e.currentTarget.getBoundingClientRect()
                                 const scroller = document.getElementById('gt-app-body')
                                 const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
-                                setBucketMenuUp(rect.bottom + 110 > bottomLimit)
+                                setBucketMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 110))
                                 setOpenBucketMenuId((cur) => (cur === b.id ? null : b.id))
                               }}
                             >
@@ -1179,7 +1180,6 @@ export default function AnalysisTab({
               key={r}
               type="button"
               className={cashflowRange === r ? 'on' : ''}
-              style={{ padding: '6px 12px', fontSize: 12 }}
               onClick={() => {
                 setCashflowRange(r)
                 setHoveredFlowMonth(null)
@@ -1276,11 +1276,11 @@ export default function AnalysisTab({
                 {activeItem && (
                   <p className="mb-2 text-xs font-semibold" style={{ color: 'var(--text)' }}>
                     {activeItem.fullLabel}:{' '}
-                    <span style={{ color: 'var(--primary)' }}>+{inr(activeItem.invested)}</span>
+                    <span style={{ color: 'var(--chart-invested)' }}>+{inr(activeItem.invested)}</span>
                     {activeItem.withdrawn > 0 && (
                       <>
                         {' · '}
-                        <span style={{ color: 'var(--red)' }}>−{inr(activeItem.withdrawn)}</span>
+                        <span style={{ color: 'var(--chart-withdrawn)' }}>−{inr(activeItem.withdrawn)}</span>
                       </>
                     )}
                   </p>
@@ -1313,7 +1313,7 @@ export default function AnalysisTab({
                               display: 'block',
                               width: barWidth,
                               borderRadius: 6,
-                              background: 'var(--primary)',
+                              background: 'var(--chart-invested)',
                               opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
                               height: Math.max(m.invested > 0 ? 4 : 0, Math.round((m.invested / max) * 92)),
                             }}
@@ -1321,11 +1321,12 @@ export default function AnalysisTab({
                         )}
                         {cashflowMode !== 'in' && (
                           <i
+                            className="gt-bar-withdrawn"
                             style={{
                               display: 'block',
                               width: barWidth,
                               borderRadius: 6,
-                              background: 'var(--red)',
+                              background: 'var(--chart-withdrawn)',
                               opacity: hoveredFlowMonth && hoveredFlowMonth !== m.key ? 0.45 : 1,
                               height: Math.max(m.withdrawn > 0 ? 4 : 0, Math.round((m.withdrawn / max) * 92)),
                             }}
@@ -1339,8 +1340,8 @@ export default function AnalysisTab({
                   ))}
                 </div>
                 <div className="gt-legend">
-                  <span><i style={{ background: 'var(--primary)' }} />Invested {inrShort(totalInv)}</span>
-                  <span><i style={{ background: 'var(--red)' }} />Withdrawn {inrShort(totalOut)}</span>
+                  <span><i style={{ background: 'var(--chart-invested)' }} />Invested {inrShort(totalInv)}</span>
+                  <span><i className="gt-bar-withdrawn" style={{ background: 'var(--chart-withdrawn)' }} />Withdrawn {inrShort(totalOut)}</span>
                   <span style={{ marginLeft: 'auto' }}>Net {net >= 0 ? '+' : '−'}{inr(Math.abs(net))}</span>
                 </div>
                 <p className="gt-sub" style={{ marginTop: 6 }}>
@@ -1358,7 +1359,7 @@ export default function AnalysisTab({
             onClick={() => void loadHistories()}
             disabled={loading}
             className="text-xs font-bold"
-            style={{ color: 'var(--primary)', minHeight: 28 }}
+            style={{ color: 'var(--primary)', minHeight: 44, padding: '0 8px' }}
           >
             {loading ? 'Loading…' : 'Refresh'}
           </button>
@@ -1442,8 +1443,8 @@ export default function AnalysisTab({
             return (
               <PrototypeLineChart
                 series={[
-                  { name: 'Your portfolio', color: 'var(--primary)', width: 3, data: sVals },
-                  ...(sNifty ? [{ name: 'Nifty 50 (same cashflows)', color: 'var(--blue)', data: sNifty }] : []),
+                  { name: 'Your portfolio', color: 'var(--chart-value)', width: 3, data: sVals },
+                  ...(sNifty ? [{ name: 'Nifty 50 (same cashflows)', color: 'var(--chart-benchmark)', dash: true, data: sNifty }] : []),
                 ]}
                 rightLabel={analysisRange}
                 xLabels={sXLabels}
@@ -2480,12 +2481,12 @@ export default function AnalysisTab({
                   aria-hidden
                   style={{ display: 'flex', height: 14, borderRadius: 999, overflow: 'hidden', background: 'var(--highlight)', margin: '14px 0 8px' }}
                 >
-                  <i style={{ display: 'block', height: '100%', background: '#2fbf71', width: `${preview.units > 0 ? (preview.ltcgUnits / preview.units) * 100 : 0}%` }} />
-                  <i style={{ display: 'block', height: '100%', background: '#f5a623', width: `${preview.units > 0 ? (preview.stcgUnits / preview.units) * 100 : 0}%` }} />
+                  <i style={{ display: 'block', height: '100%', background: 'var(--chart-safe)', width: `${preview.units > 0 ? (preview.ltcgUnits / preview.units) * 100 : 0}%` }} />
+                  <i style={{ display: 'block', height: '100%', background: 'var(--chart-withdrawn)', width: `${preview.units > 0 ? (preview.stcgUnits / preview.units) * 100 : 0}%` }} />
                 </div>
                 <div className="gt-row">
                   <span className="main">
-                    <b style={{ color: '#2fbf71' }}>LTCG · held over 1 year</b>
+                    <b style={{ color: 'var(--chart-safe)' }}>LTCG · held over 1 year</b>
                     <span>
                       {preview.ltcgUnits.toFixed(2)} units · {inr(preview.ltcgUnits * navPrice)}
                       {preview.type === 'equity' ? ` · under ${inr(exemptionRemaining)} exemption` : ` · ${preview.ltcgRateLabel}`}
@@ -2498,7 +2499,7 @@ export default function AnalysisTab({
                 </div>
                 <div className="gt-row">
                   <span className="main">
-                    <b style={{ color: '#f5a623' }}>STCG · held under 1 year</b>
+                    <b style={{ color: 'var(--chart-withdrawn)' }}>STCG · held under 1 year</b>
                     <span>
                       {preview.stcgUnits > 0
                         ? `${preview.stcgUnits.toFixed(2)} units · ${inr(preview.stcgUnits * navPrice)} · ${preview.stcgRateLabel}, no exemption`

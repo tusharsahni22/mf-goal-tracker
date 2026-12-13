@@ -1483,7 +1483,7 @@ export default function App() {
   return (
     <div className="gt-stage">
       <div className="gt-phone">
-        <header className="gt-app-head sticky top-0 z-40">
+        <header className={`gt-app-head sticky top-0 z-40${tabStack.length > 1 ? ' has-back' : ''}`}>
           {tabStack.length > 1 && (
             <button
               type="button"

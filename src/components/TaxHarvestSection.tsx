@@ -78,7 +78,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
         </p>
         <div className="gt-progress" style={{ display: 'flex', overflow: 'hidden' }}>
           <i style={{ width: `${usedPct}%`, background: 'var(--gold, #f5c542)' }} />
-          <i style={{ width: `${planPct}%`, background: '#2fbf71' }} />
+          <i style={{ width: `${planPct}%`, background: 'var(--chart-safe)' }} />
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1" style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
           <span>Already used {inr(summary.exemptionUsed)}</span>

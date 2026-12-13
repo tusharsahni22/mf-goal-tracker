@@ -30,7 +30,35 @@
   --elev: #16294A;
   --overlay: #1D3358;
   --highlight: #192840;
-  --toggle-on: #2563eb;
+  --toggle-on: #1D3358;
+  --toggle-off-bg: #141f33;
+  --toggle-off-knob: #8A94A8;
+  --disabled-bg: #18263f;
+  --disabled-text: #8b9bb4;
+  --disabled-border: rgba(242,239,230,.12);
+  /* Chart series tokens (Batch 6A): distinct in BOTH themes, never the
+     brand primary for a series that could read as gain/loss. Light theme
+     primary is red, so series colours must not come from --primary. */
+  --chart-invested: #2dd4bf;
+  --chart-withdrawn: #fbbf24;
+  --chart-value: #D4AF37;
+  --chart-benchmark: #a78bfa;
+  --chart-equity: #c4b5fd;
+  --chart-safe: #4ade80;
+  --chart-gold: #D4AF37;
+  --chart-low: #60a5fa;
+  --chart-high: #4ade80;
+  --chart-muted-line: #9AA7BD;
+  --chart-cat-1: #60a5fa;
+  --chart-cat-2: #2dd4bf;
+  --chart-cat-3: #fbbf24;
+  --chart-cat-4: #a78bfa;
+  --chart-cat-5: #f472b6;
+  --chart-cat-6: #4ade80;
+  --chart-cat-7: #fb923c;
+  --chart-cat-8: #38bdf8;
+  --chart-cat-9: #e879f9;
+  --chart-cat-10: #a3e635;
   --seg-on: #1D3358;
   --text: #F2EFE6;
   --text2: #9AA7BD;
@@ -103,7 +131,32 @@
   --elev: #f9eeed;
   --overlay: #f3e4e2;
   --highlight: #f3e4e2;
-  --toggle-on: #d52b1e;
+  --toggle-on: #1D3358;
+  --toggle-off-bg: #e7e2e1;
+  --toggle-off-knob: #78716c;
+  --disabled-bg: #eae6e5;
+  --disabled-text: #625d5d;
+  --disabled-border: rgba(25,25,25,.14);
+  --chart-invested: #0f766e;
+  --chart-withdrawn: #b45309;
+  --chart-value: #1d4ed8;
+  --chart-benchmark: #7c3aed;
+  --chart-equity: #6d28d9;
+  --chart-safe: #15803d;
+  --chart-gold: #92400e;
+  --chart-low: #2563eb;
+  --chart-high: #15803d;
+  --chart-muted-line: #6b7280;
+  --chart-cat-1: #1d4ed8;
+  --chart-cat-2: #0f766e;
+  --chart-cat-3: #b45309;
+  --chart-cat-4: #7c3aed;
+  --chart-cat-5: #be185d;
+  --chart-cat-6: #15803d;
+  --chart-cat-7: #c2410c;
+  --chart-cat-8: #0369a1;
+  --chart-cat-9: #a21caf;
+  --chart-cat-10: #4d7c0f;
   --seg-on: #ffffff;
   --text: #191919;
   --text2: #3d3d3d;
@@ -3752,3 +3805,262 @@ nav.bottom-nav,
 /* Prototype .goal-emoji tile: 46px, 16px radius, gold tint, 22px emoji */
 .gt-goal-tile{width:46px;height:46px;border-radius:16px;background:rgba(212,175,55,.14);display:grid;place-items:center;flex:0 0 auto;font-size:22px;line-height:1}
 .gt-goal-tile.sm{width:32px;height:32px;border-radius:10px;font-size:16px}
+
+/* ================================================================== */
+/* Batch 6A — Tier 4 misleading-UI: faults 49, 50, 56, 57, 59 +      */
+/* chart series colours. One place, measured at 390px in both themes. */
+/* ================================================================== */
+
+/* --- Chart pattern: Withdrawn bars are striped as well as amber, so   */
+/* Invested vs Withdrawn differ by pattern + colour + label.           */
+.gt-bar-withdrawn {
+  background-image: repeating-linear-gradient(
+    45deg,
+    transparent 0,
+    transparent 3px,
+    color-mix(in srgb, var(--surface) 45%, transparent) 3px,
+    color-mix(in srgb, var(--surface) 45%, transparent) 6px
+  ) !important;
+}
+
+/* --- Fault 49: date (and every) input obeys its box everywhere, not  */
+/* only inside .gt-field. iOS Safari gives native date inputs an       */
+/* intrinsic minimum width and ignores width/max-width unless the      */
+/* native appearance is removed; tapping still opens the picker.       */
+input,
+select,
+textarea {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-width: 0;
+}
+label {
+  min-width: 0;
+}
+input[type='date'] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+}
+input[type='date']::-webkit-date-and-time-value {
+  text-align: left;
+}
+
+/* --- Fault 50: one muted disabled style everywhere. Opacity over     */
+/* gold/red still read as the primary action; disabled now has its own */
+/* surface + text + border, no gradient, no glow, full opacity.        */
+/* !important so inline gradient styles cannot resurrect gold.         */
+button:disabled {
+  background: var(--disabled-bg) !important;
+  background-image: none !important;
+  color: var(--disabled-text) !important;
+  border-color: var(--disabled-border) !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+  cursor: not-allowed;
+}
+/* Toggles keep their track/knob language when disabled (fault 57). */
+button.gt-toggle:disabled {
+  background: transparent !important;
+  border-color: transparent !important;
+  opacity: 0.55 !important;
+}
+
+/* --- Fault 57: toggle OFF must not look ON. One OFF style (muted      */
+/* track, grey knob) vs ON (navy #1D3358 track, white knob) in both    */
+/* themes. The button is the 44px touch target; the track is ::before. */
+.gt-toggle {
+  width: 60px;
+  height: 44px;
+  min-height: 44px;
+  min-width: 60px;
+  background: transparent;
+  border: 0;
+}
+.gt-toggle::before {
+  content: '';
+  position: absolute;
+  inset: 4px 0;
+  border-radius: 999px;
+  background: var(--toggle-off-bg);
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+  transition: background-color 0.2s var(--ease);
+}
+.gt-toggle::after {
+  top: 8px;
+  left: 5px;
+  width: 28px;
+  height: 28px;
+  background: var(--toggle-off-knob);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+  transition: left 0.2s var(--ease), background-color 0.2s var(--ease);
+}
+.gt-toggle.on {
+  background: transparent;
+  border-color: transparent;
+}
+.gt-toggle.on::before {
+  background: var(--toggle-on);
+  border-color: var(--toggle-on);
+}
+.gt-toggle.on::after {
+  left: 27px;
+  background: #ffffff;
+}
+
+/* --- Fault 56: chip-row scroll hint on the rows that actually exist  */
+/* (the old mask targeted .gt-chip-row/.gt-filters, used nowhere).     */
+/* End spacer lets the last chip scroll clear of the fade instead of   */
+/* being sheared by it. Quick-amount chips are a grid, not a scroller: */
+/* .gt-chips flex was overriding .gt-ppf-quick grid (same specificity, */
+/* later in file), clipping the last chip at the sheet edge.           */
+.gt-chips:not(.gt-ppf-quick),
+.gt-analysis-nav,
+.gt-chip-scroll {
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+}
+.gt-chips:not(.gt-ppf-quick)::after,
+.gt-analysis-nav::after {
+  content: '';
+  flex: 0 0 20px;
+}
+.gt-chips.gt-ppf-quick {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  overflow: visible;
+  mask-image: none;
+  -webkit-mask-image: none;
+}
+.gt-chips.gt-ppf-quick button {
+  min-width: 0;
+  padding: 9px 2px;
+  font-size: 12.5px;
+}
+/* Menus clamp inside the viewport horizontally; flip-up is handled in
+   the components (asset-entry menu included, Batch 6A). */
+.gt-goal-menu {
+  max-width: calc(100vw - 32px);
+}
+/* Sheets: last row always clears the home indicator / bottom edge. */
+.gt-sheet-panel {
+  padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+/* Fund filter row: filters + sort stay on one row at 390px with the
+   "Gold fund" chip in full (no scrolling, no shear). */
+@media (max-width: 430px) {
+  .gt-fund-controls { gap: 4px; }
+  .gt-fund-filters { gap: 4px; }
+  .gt-fund-filters button { padding: 0 8px; font-size: 12.5px; }
+  .gt-fund-sort-wrap select { width: 82px; padding: 0 19px 0 25px; font-size: 12.5px; }
+}
+
+/* --- Fault 59: touch targets >= 44px at phone widths, unconditionally */
+/* (the old rule needed a coarse pointer, and explicit 32-40px heights */
+/* won on many controls). Visual circles that must stay small get a    */
+/* 44px hit area instead (info-tip).                                   */
+@media (max-width: 768px) {
+  button,
+  input:not([type='file']),
+  select,
+  textarea {
+    min-height: 44px !important;
+  }
+  .info-tip {
+    min-height: 20px !important;
+  }
+}
+.gt-kebab-btn,
+.gt-goal-row-wrap .gt-kebab-btn,
+.gt-fund-row-wrap .gt-kebab-btn {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.gt-icon-btn,
+.gt-avatar {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.gt-refresh-btn,
+.gt-chips button,
+.gt-analysis-nav button,
+.gt-fund-filters button,
+.gt-seg button,
+.gt-btn.small,
+.gt-mini-btn,
+.gt-day-sort,
+.gt-ppf-back,
+.gt-insight .insight-toggle {
+  min-height: 44px;
+}
+.gt-fund-filters button,
+.gt-fund-sort-wrap select {
+  height: 44px;
+}
+.gt-asset-dot {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.gt-feed-x {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.info-tip {
+  position: relative;
+}
+.info-tip::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
+}
+
+/* Header with 44px icon buttons: title shrinks/truncates instead of the
+   avatar wrapping to a second row on subpages (back + title + 4 buttons). */
+@media (max-width: 430px) {
+  .gt-app-head {
+    flex-wrap: nowrap;
+    gap: 4px;
+  }
+  .gt-app-head .titles {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .gt-app-head .screen-name {
+    font-size: 17px;
+  }
+}
+
+/* On subpages the back button takes Help's slot at phone width so the
+   screen title fits in full; Help stays on every top-level tab. */
+@media (max-width: 430px) {
+  .gt-app-head.has-back .gt-help-btn {
+    display: none;
+  }
+}
+
+/* Kebab menus: never taller than the visible area above the bottom nav —
+   a long menu scrolls inside itself instead of running underneath it,
+   and items stay on one line. */
+.gt-goal-menu {
+  min-width: 200px;
+  max-height: calc(100dvh - 190px);
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+.gt-goal-menu button {
+  white-space: nowrap;
+}
