@@ -35,6 +35,10 @@ export const handler: Handler = async (event) => {
         navError: portfolio?.navError ?? null,
         navFailedFunds: portfolio?.navFailedFunds ?? [],
         buckets: portfolio?.buckets ?? [],
+        bucketsInitialized: portfolio?.bucketsInitialized === true,
+        dateOfBirth: portfolio?.dateOfBirth,
+        interestRates: portfolio?.interestRates,
+        fdTdsPref: portfolio?.fdTdsPref,
         expenses: portfolio?.expenses ?? [],
         expenseBudgets: portfolio?.expenseBudgets ?? {},
         goalEvents: portfolio?.goalEvents ?? [],
@@ -43,7 +47,7 @@ export const handler: Handler = async (event) => {
         nominees: portfolio?.nominees ?? {},
       }
 
-      return json(200, { exists: true, state })
+      return json(200, { exists: true, state, updatedAt: portfolio?.updatedAt ?? null })
     }
 
     if (event.httpMethod === 'PUT') {
@@ -66,6 +70,10 @@ export const handler: Handler = async (event) => {
             navError: s.navError ?? null,
             navFailedFunds: Array.isArray(s.navFailedFunds) ? s.navFailedFunds : [],
             buckets: Array.isArray(s.buckets) ? s.buckets : [],
+            bucketsInitialized: s.bucketsInitialized === true,
+            dateOfBirth: typeof s.dateOfBirth === 'string' ? s.dateOfBirth : undefined,
+            interestRates: s.interestRates ?? undefined,
+            fdTdsPref: s.fdTdsPref ?? undefined,
             expenses: Array.isArray(s.expenses) ? s.expenses : [],
             expenseBudgets: s.expenseBudgets ?? {},
             goalEvents: Array.isArray(s.goalEvents) ? s.goalEvents : [],
@@ -96,6 +104,7 @@ export const handler: Handler = async (event) => {
                   note: typeof g.note === 'string' ? g.note : '',
                   ...(g.isRetirement ? { isRetirement: true } : { isRetirement: false }),
                   ...(g.safe ? { safe: true } : { safe: false }),
+                  ...(typeof g.icon === 'string' && g.icon ? { icon: g.icon } : { icon: null }),
                   userId: user.uid,
                   updatedAt: now,
                 },

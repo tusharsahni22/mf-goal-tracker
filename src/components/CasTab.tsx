@@ -20,7 +20,6 @@ export default function CasTab({
   onOpenAuth,
   casRefreshKey = 0,
   isCombined = false,
-  onUndoCombine,
 }: {
   holdings: Holding[]
   onApplyParsed: (parsed: ParsedCas, mode: 'replace' | 'merge') => void
@@ -28,7 +27,6 @@ export default function CasTab({
   onOpenAuth?: () => void
   casRefreshKey?: number
   isCombined?: boolean
-  onUndoCombine?: () => void
 }) {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
@@ -318,7 +316,7 @@ export default function CasTab({
                   onClick={() => apply('replace')}
                   className="btn-ghost text-sm font-semibold"
                 >
-                  Replace everything with CAS
+                  Replace mutual funds with CAS
                 </button>
               </>
             ) : (
@@ -338,11 +336,12 @@ export default function CasTab({
             </button>
           </div>
           <p className="mt-3 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-            Replace: your current holdings are swapped for the CAS ones (allocations reset to 100%
-            Retirement for equity funds, Emergency for liquid, Gold Reserve for gold — re-link them on the
-            Holdings tab). Merge: CAS schemes not already present are added; existing ones are updated with
-            CAS units and transactions. Either way, your old data is only replaced after you click one of
-            these buttons — a failed parse changes nothing.
+            Replace: only mutual funds from an earlier CAS import are swapped for this CAS. Your PPF, EPF,
+            FD, RD, gold, stocks and manually added holdings stay. Funds that match an existing CAS fund keep
+            their goal links; genuinely new funds are linked by type where a matching goal exists, and any
+            that cannot be linked are left unassigned and named in the result message. Merge: CAS schemes not
+            already present are added; existing ones are updated with CAS units and transactions. Either way,
+            nothing changes until you tap one of these buttons — a failed parse changes nothing.
           </p>
         </div>
       )}

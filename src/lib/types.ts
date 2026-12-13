@@ -231,6 +231,8 @@ export interface AppState {
   /** Fund names whose NAV fetch failed on the last refresh (for the status line). */
   navFailedFunds?: string[]
   buckets?: Bucket[]
+  /** True once buckets have been explicitly created/deleted; empty buckets must stay empty. */
+  bucketsInitialized?: boolean
   /** Expense Tracker entries (local only). Empty until the user adds some. */
   expenses?: Expense[]
   /** Monthly budget per expense category (₹/month). */

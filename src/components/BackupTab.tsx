@@ -115,13 +115,13 @@ export default function BackupTab({
     if (!confirm) return
     if (confirm.kind === 'demo') {
       onLoadDemo()
-      setMessage('Loaded demo data (29 Nov 2026 snapshot).')
+      setMessage('Demo data loaded — sample only, not saved to this device or your account. Use Exit demo to return to your real data.')
     } else if (confirm.kind === 'goals') {
       onDeleteGoalsOnly?.()
-      setMessage('Deleted all goals.')
+      setMessage(user ? 'Deleted all goals. This deletion will sync to your cloud account.' : 'Deleted all goals on this device.')
     } else if (confirm.kind === 'holdings') {
       onDeleteHoldingsOnly?.()
-      setMessage('Deleted all holdings.')
+      setMessage(user ? 'Deleted all holdings. This deletion will sync to your cloud account.' : 'Deleted all holdings on this device.')
     } else if (confirm.kind === 'cas') {
       setConfirm(null)
       setBusyCasDelete(true)
@@ -132,14 +132,14 @@ export default function BackupTab({
       return
     } else if (confirm.kind === 'buckets') {
       onDeleteBucketsOnly?.()
-      setMessage('Deleted all buckets & activity.')
+      setMessage(user ? 'Deleted all buckets & activity. This deletion will sync to your cloud account.' : 'Deleted all buckets & activity on this device.')
     } else if (confirm.kind === 'restore') {
       const parsed = confirm.parsed
       onImport(parsed)
       setMessage(`Backup restored: ${parsed.holdings.length} holdings, ${parsed.goals.length} goals, ${(parsed.buckets ?? []).length} buckets.`)
     } else {
       onReset()
-      setMessage('Reset to empty.')
+      setMessage(user ? 'Reset done — this device and your cloud account are now empty.' : 'Reset to empty on this device.')
     }
     setConfirm(null)
   }
@@ -150,17 +150,17 @@ export default function BackupTab({
   > = {
     demo: {
       title: 'Load 29 Nov 2026 demo data?',
-      body: 'This replaces your current holdings and goals with the 7-holding, 7-goal sample.',
+      body: 'Sample data only. Your real holdings and goals stay untouched and come back when you tap Exit demo. Demo changes are not saved to this device or your account.',
       confirmLabel: 'Load demo data',
     },
     goals: {
       title: 'Delete all goals?',
-      body: 'Your holdings and saved CAS history stay intact.',
+      body: `Your holdings and saved CAS history stay intact. Money linked to goals becomes unassigned.${user ? ' This deletion will sync to your cloud account.' : ''}`,
       confirmLabel: 'Delete goals',
     },
     holdings: {
       title: 'Delete all holdings?',
-      body: 'Your goals and saved CAS history stay intact.',
+      body: `Your goals and saved CAS history stay intact.${user ? ' This deletion will sync to your cloud account.' : ''}`,
       confirmLabel: 'Delete holdings',
     },
     cas: {
@@ -170,12 +170,14 @@ export default function BackupTab({
     },
     buckets: {
       title: 'Delete buckets & activity?',
-      body: 'Delete all buckets and activity log? Holdings and goals stay intact.',
+      body: `Delete all buckets and activity log? Holdings and goals stay intact; linked money becomes unassigned.${user ? ' This deletion will sync to your cloud account.' : ''}`,
       confirmLabel: 'Delete buckets',
     },
     reset: {
       title: 'Reset app data?',
-      body: 'Clears holdings, goals, buckets and settings on this device. Your CAS can rebuild holdings any time.',
+      body: user
+        ? 'Clears holdings, goals, buckets and settings on this device AND replaces your cloud account with empty data on every device. Download a backup first if you may need this data. Your CAS can rebuild mutual-fund holdings.'
+        : 'Clears holdings, goals, buckets and settings on this device. Download a backup first if you may need this data. Your CAS can rebuild mutual-fund holdings.',
       confirmLabel: 'Reset everything',
     },
   }
@@ -541,7 +543,7 @@ export default function BackupTab({
         <ConfirmSheet
           open
           title="Restore this backup?"
-          body={`This backup has ${confirm.parsed.holdings.length} holding${confirm.parsed.holdings.length === 1 ? '' : 's'}, ${confirm.parsed.goals.length} goal${confirm.parsed.goals.length === 1 ? '' : 's'}, ${(confirm.parsed.buckets ?? []).length} bucket${(confirm.parsed.buckets ?? []).length === 1 ? '' : 's'}${confirm.savedAt ? `, saved ${confirm.savedAt}` : ''}. Restore will replace what's here now.`}
+          body={`This backup has ${confirm.parsed.holdings.length} holding${confirm.parsed.holdings.length === 1 ? '' : 's'}, ${confirm.parsed.goals.length} goal${confirm.parsed.goals.length === 1 ? '' : 's'}, ${(confirm.parsed.buckets ?? []).length} bucket${(confirm.parsed.buckets ?? []).length === 1 ? '' : 's'}${confirm.savedAt ? `, saved ${confirm.savedAt}` : ''}. Restore will replace what is here now${user ? ' and sync to your cloud account' : ''}.`}
           confirmLabel="Restore"
           onConfirm={runConfirm}
           onCancel={() => setConfirm(null)}

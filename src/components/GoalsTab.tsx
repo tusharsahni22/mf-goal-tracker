@@ -19,6 +19,7 @@ import {
   type MonteCarloAssumptions,
 } from '../lib/montecarlo'
 import ConfirmSheet from './ConfirmSheet'
+import { cloneGoalDraft } from '../lib/dataSafety'
 import { SegmentedSelect } from './StyledSelect'
 
 function ProgressBar({ value }: { value: number }) {
@@ -54,139 +55,6 @@ function Rowline({ label, value }: { label: string; value: React.ReactNode }) {
     <div className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
       <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
       <span className="shrink-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</span>
-    </div>
-  )
-}
-
-function GoalForm({
-  draft,
-  setDraft,
-  error,
-  onSave,
-  onCancel,
-  saveLabel,
-}: {
-  draft: Goal
-  setDraft: (g: Goal) => void
-  error: string
-  onSave: () => void
-  onCancel: () => void
-  saveLabel: string
-}) {
-  const inputCls =
-    'mt-1 w-full rounded-lg border px-3 py-2 text-sm font-semibold'
-  const inputStyle = {
-    borderColor: 'var(--card-border)',
-    background: 'var(--card-bg)',
-    color: 'var(--text-primary)',
-  } as React.CSSProperties
-  const labelCls = 'block text-xs font-medium'
-  const labelStyle = { color: 'var(--text-secondary)' } as React.CSSProperties
-  return (
-    <div className="space-y-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className={labelCls} style={labelStyle}>
-          Goal name
-          <input
-            value={draft.name}
-            onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            placeholder="e.g. Marriage, New car, Emergency fund"
-            className={inputCls}
-            style={inputStyle}
-            aria-label="Goal name"
-          />
-        </label>
-        <label className={labelCls} style={labelStyle}>
-          Target amount (₹)
-          <input
-            type="number"
-            value={draft.targetAmount || ''}
-            placeholder="1500000"
-            onChange={(e) => setDraft({ ...draft, targetAmount: Number(e.target.value) })}
-            className={inputCls}
-            style={inputStyle}
-          />
-        </label>
-        <label className={labelCls} style={labelStyle}>
-          Target date
-          <input
-            type="date"
-            value={draft.targetDate}
-            onChange={(e) => setDraft({ ...draft, targetDate: e.target.value })}
-            className={inputCls}
-            style={inputStyle}
-          />
-        </label>
-        <label className={labelCls} style={labelStyle}>
-          Monthly SIP (₹) — used for projections &amp; finish date
-          <input
-            type="number"
-            placeholder="0"
-            value={draft.monthlySip ? String(draft.monthlySip) : ''}
-            onFocus={(e) => e.currentTarget.select()}
-            onChange={(e) => {
-              const cleaned = e.target.value.replace(/^0+(?=\d)/, '')
-              setDraft({ ...draft, monthlySip: Number(cleaned) || 0 })
-            }}
-            className={inputCls}
-            style={inputStyle}
-          />
-        </label>
-      </div>
-      <label className={labelCls} style={labelStyle}>
-        Note
-        <input
-          value={draft.note ?? ''}
-          onChange={(e) => setDraft({ ...draft, note: e.target.value })}
-          className={inputCls}
-          style={inputStyle}
-        />
-      </label>
-      <label className="flex items-center gap-2 text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-        <input
-          type="checkbox"
-          checked={draft.isRetirement === true}
-          onChange={(e) => setDraft({ ...draft, isRetirement: e.target.checked || undefined })}
-          className="h-4 w-4"
-          style={{ accentColor: 'var(--primary)' }}
-        />
-        This is my retirement goal (drives the Retirement tab)
-      </label>
-      <label className="flex items-start gap-2 text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-        <input
-          type="checkbox"
-          checked={draft.safe === true}
-          onChange={(e) => setDraft({ ...draft, safe: e.target.checked || undefined })}
-          className="mt-0.5 h-4 w-4 shrink-0"
-          style={{ accentColor: 'var(--primary)' }}
-        />
-        <span>
-          Safe goal — never move money into equity
-          <span className="block font-normal" style={{ color: 'var(--text-secondary)' }}>
-            Stays in liquid / safe funds; rebalancing never moves its money into equity.
-          </span>
-        </span>
-      </label>
-      {error && <p className="text-xs font-medium" style={{ color: 'var(--error)' }}>{error}</p>}
-      <div className="flex gap-2">
-        <button
-          onClick={() => {
-            haptics.success()
-            onSave()
-          }}
-          className="rounded-lg px-4 py-2 text-sm font-semibold"
-          style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
-        >
-          {saveLabel}
-        </button>
-        <button
-          onClick={onCancel}
-          className="rounded-lg border px-4 py-2 text-sm font-medium"
-          style={{ borderColor: 'var(--card-border)', color: 'var(--text-secondary)', background: 'var(--card-bg)' }}
-        >
-          Cancel — creates nothing
-        </button>
-      </div>
     </div>
   )
 }
@@ -263,20 +131,6 @@ export default function GoalsTab({
       document.removeEventListener('keydown', onKey)
     }
   }, [openMenuId])
-  const formRef = useRef<HTMLDivElement>(null)
-  // When the form OPENS (add or edit), scroll it into view and focus the
-  // name field. Only on the open transition — never while the user is typing
-  // (draft changes on every keystroke).
-  const formOpen = creating || editingId !== null
-  const prevFormOpen = useRef(formOpen)
-  useEffect(() => {
-    if (formOpen && !prevFormOpen.current) {
-      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-      const input = formRef.current?.querySelector('input')
-      input?.focus({ preventScroll: true })
-    }
-    prevFormOpen.current = formOpen
-  }, [formOpen])
   // Dedicated Goal Detail screen (null = show Goals list).
   const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null)
   // Scroll to top when entering or leaving Goal Detail.
@@ -337,7 +191,7 @@ export default function GoalsTab({
   const startEdit = (g: Goal) => {
     setEditingId(g.id)
     setCreating(false)
-    setDraft({ ...g })
+    setDraft(cloneGoalDraft(g))
     setEditError('')
   }
   const cancelForm = () => {
@@ -461,19 +315,6 @@ export default function GoalsTab({
   // Edit/Delete and its GoalCharts.
   const renderGoalDetail = (s: GoalStats) => {
     const g = s.goal
-    const isEditing = editingId === g.id && draft
-    if (isEditing && draft) {
-      return (
-        <GoalForm
-          draft={draft}
-          setDraft={setDraft}
-          error={editError}
-          onSave={saveEdit}
-          onCancel={cancelForm}
-          saveLabel="Save"
-        />
-      )
-    }
     // 1-day change for this goal, from the holdings allocated to it.
     let dayChange = 0
     let dayChangeKnown = false
@@ -1057,7 +898,7 @@ export default function GoalsTab({
               <input
                 id="gfTarget"
                 inputMode="numeric"
-                placeholder="10,00,000"
+                placeholder="e.g. 10,00,000"
                 value={draft.targetAmount > 0 ? draft.targetAmount.toLocaleString('en-IN') : ''}
                 onChange={(e) => {
                   const n = parseInt(e.target.value.replace(/[^0-9]/g, ''), 10) || 0
@@ -1079,7 +920,7 @@ export default function GoalsTab({
               <input
                 id="gfSip"
                 inputMode="numeric"
-                placeholder="10,000"
+                placeholder="e.g. 5,000"
                 value={draft.monthlySip && draft.monthlySip > 0 ? draft.monthlySip.toLocaleString('en-IN') : ''}
                 onChange={(e) => {
                   const n = parseInt(e.target.value.replace(/[^0-9]/g, ''), 10) || 0
@@ -1087,7 +928,33 @@ export default function GoalsTab({
                 }}
               />
             </div>
+            <div className="gt-field">
+              <label htmlFor="gfNote">Note</label>
+              <input
+                id="gfNote"
+                placeholder="Optional note"
+                value={draft.note ?? ''}
+                onChange={(e) => setDraft({ ...draft, note: e.target.value })}
+                autoComplete="off"
+              />
+            </div>
             <div className="gt-rows" style={{ marginTop: 8 }}>
+              <div className="gt-row">
+                <span className="main">
+                  <b>Retirement goal</b>
+                  <span>Drives the Retirement tab</span>
+                </span>
+                <button
+                  type="button"
+                  className={`gt-toggle ${draft.isRetirement ? 'on' : ''}`}
+                  aria-label="Retirement goal"
+                  aria-pressed={Boolean(draft.isRetirement)}
+                  onClick={() => {
+                    haptics.tap()
+                    setDraft({ ...draft, isRetirement: draft.isRetirement ? undefined : true })
+                  }}
+                />
+              </div>
               <div className="gt-row">
                 <span className="main">
                   <b>Safe goal</b>
@@ -1111,7 +978,17 @@ export default function GoalsTab({
                 {editError}
               </p>
             )}
-            <button type="button" className="gt-btn" onClick={saveEdit}>
+            <button
+              type="button"
+              className="gt-btn"
+              onClick={saveEdit}
+              disabled={!draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate}
+              style={
+                !draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate
+                  ? { background: '#192840', color: 'var(--text-muted)', boxShadow: 'none', cursor: 'not-allowed' }
+                  : undefined
+              }
+            >
               {creating ? 'Create goal' : 'Save changes'}
             </button>
             <button type="button" className="gt-btn ghost" onClick={cancelForm}>
@@ -1127,7 +1004,7 @@ export default function GoalsTab({
     <ConfirmSheet
       open
       title="Delete this goal?"
-      body={`${goals.find((g) => g.id === confirmDeleteId)?.name ?? 'This goal'} will be removed from your goals. Your holdings stay untouched.`}
+      body={`${goals.find((g) => g.id === confirmDeleteId)?.name ?? 'This goal'} will be removed from your goals. Your holdings stay untouched, and money linked to this goal becomes unassigned.`}
       confirmLabel="Delete"
       danger
       onConfirm={() => deleteGoal(confirmDeleteId)}
@@ -1177,28 +1054,9 @@ export default function GoalsTab({
             + Create your first goal
           </button>
         </div>
-        <div ref={formRef} className="rounded-3xl border p-5 shadow-sm" style={{ background: 'var(--card-bg)', borderColor: 'var(--card-border)' }}>
-          <b className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>Add a goal</b>
-          <p className="mt-1 text-[13px]" style={{ color: 'var(--text-secondary)' }}>
-            The form comes first — nothing is created until you tap Save. No blank goals.
-          </p>
-          <div className="mt-4">
-            {draft ? (
-              <GoalForm
-                draft={draft}
-                setDraft={setDraft}
-                error={editError}
-                onSave={saveEdit}
-                onCancel={cancelForm}
-                saveLabel="Create goal"
-              />
-            ) : (
-              <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                Tap “Create your first goal” above to fill in the details.
-              </p>
-            )}
-          </div>
-        </div>
+        {goalFormSheet}
+        {deleteConfirmSheet}
+        {toastPortal}
       </div>
     )
   }

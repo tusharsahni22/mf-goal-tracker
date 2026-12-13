@@ -1,22 +1,30 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas, Tx } from './lib/types'
-import { clearState, loadState, saveState } from './lib/store'
-import { emptyState, seedAllocations, seedState } from './lib/seed'
+import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateResult, type LoadStateResult } from './lib/store'
+import { emptyState, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
 import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
-import { metalCurrentValue } from './lib/assets'
 import { completeCashflowsForXirr, xirr } from './lib/xirr'
 import { classifyHolding, dayChangeForHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
 import { computeGoalStats, withSafeGoalDefaults } from './lib/goals'
+import { addHoldingToGoalBucket, allocationsFromBuckets } from './lib/buckets'
 import {
-  addHoldingToGoalBucket,
-  allocationsFromBuckets,
-  bucketsFromAllocations,
-  migrateBucketShapes,
-  remapBucketHoldingIds,
-} from './lib/buckets'
+  canPushCloud,
+  decideForegroundSync,
+  decideSignInSync,
+  deleteAllBucketsCascade,
+  deleteAllGoalsCascade,
+  deleteGoalCascade,
+  hasMeaningfulState,
+  mergeNavUpdates,
+  removeHoldingsCascade,
+  replaceCasHoldings,
+  routeGoalForCasHolding,
+  stateFingerprint,
+  type NavUpdate,
+} from './lib/dataSafety'
 import { DEFAULT_MC_ASSUMPTIONS, type MonteCarloAssumptions } from './lib/montecarlo'
 import { allocationMoveEvents } from './lib/activity'
 import { computeHeaderDayChange } from './lib/dayChange'
@@ -55,6 +63,7 @@ import FamilyView from './components/FamilyView'
 import YearReview from './components/YearReview'
 import InterestRatesTab from './components/InterestRatesTab'
 import MoneySaverTab from './components/MoneySaverTab'
+import ConfirmSheet from './components/ConfirmSheet'
 import { extractSipsFromHoldings } from './lib/sips'
 import { useDismissedBanner } from './lib/useDismissedBanner'
 
@@ -111,7 +120,20 @@ function loadTheme(): Theme {
 }
 
 export default function App() {
-  const [state, setState] = useState<AppState>(() => loadState())
+  const [initialLoad] = useState<LoadStateResult>(() => loadStateResult())
+  const [state, setState] = useState<AppState>(initialLoad.state)
+  const [recovery, setRecovery] = useState<LoadStateResult | null>(
+    initialLoad.recoveryMessage ? initialLoad : null,
+  )
+  const [storageError, setStorageError] = useState('')
+  const [demoMode, setDemoMode] = useState(false)
+  const [syncConflict, setSyncConflict] = useState<{
+    cloud: AppState
+    updatedAt: string | null
+    source: 'signin' | 'foreground'
+  } | null>(null)
+  const [cloudPullFailed, setCloudPullFailed] = useState(false)
+  const [signOutConfirm, setSignOutConfirm] = useState(false)
   const [tab, setTab] = useState<Tab>(() => {
     try {
       const q = new URLSearchParams(window.location.search).get('tab') as Tab | null
@@ -318,6 +340,16 @@ export default function App() {
   }, [])
   const [casRefreshKey, setCasRefreshKey] = useState(0)
   const cloudHydratedRef = useRef(false)
+  const stateRef = useRef(state)
+  const userRef = useRef<User | null>(null)
+  const demoModeRef = useRef(false)
+  const syncConflictRef = useRef<typeof syncConflict>(null)
+  const preDemoStateRef = useRef<AppState | null>(null)
+  const dirtyRef = useRef(false)
+  const localModifiedAtRef = useRef<string | null>(null)
+  const lastSyncedFingerprintRef = useRef<string | null>(null)
+  const lastCloudUpdatedAtRef = useRef<string | null>(null)
+  const refreshNavRef = useRef<((holdings: Holding[], quiet?: boolean) => Promise<void>) | null>(null)
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevStateRef = useRef<AppState | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -424,69 +456,188 @@ export default function App() {
     }
   }, [dateOfBirth])
 
+  // --- Data-safety sync layer -------------------------------------------------
+  // Cloud pushes are allowed only after a successful pull (or an explicit
+  // conflict choice), never in demo mode, and never while a conflict prompt
+  // is open. Local edits are tracked dirty until a push succeeds.
+  const cloudPushAllowed = () =>
+    canPushCloud({
+      signedIn: Boolean(userRef.current),
+      cloudReady: cloudHydratedRef.current,
+      demoMode: demoModeRef.current,
+      conflict: Boolean(syncConflictRef.current),
+    })
+
+  const pushCloudState = async (snapshot: AppState = stateRef.current): Promise<boolean> => {
+    if (!cloudPushAllowed()) return false
+    setSyncStatus('syncing')
+    try {
+      const res = await saveCloudState(snapshot)
+      lastCloudUpdatedAtRef.current = res.updatedAt
+      const fp = stateFingerprint(snapshot)
+      if (fp === stateFingerprint(stateRef.current)) {
+        lastSyncedFingerprintRef.current = fp
+        dirtyRef.current = false
+        localModifiedAtRef.current = null
+        setSyncStatus('synced')
+      } else {
+        dirtyRef.current = true
+        setSyncStatus('syncing')
+      }
+      setCloudPullFailed(false)
+      return true
+    } catch {
+      dirtyRef.current = true
+      setSyncStatus('error')
+      return false
+    }
+  }
+
+  const applyCloudState = (cloud: AppState, updatedAt: string | null) => {
+    const normalized = normalizeAppState(cloud) ?? cloud
+    const mergedNominees = { ...getNominees(), ...(normalized.nominees ?? {}) }
+    for (const [folio, name] of Object.entries(mergedNominees)) saveNominee(folio, name)
+    const applied: AppState = {
+      ...normalized,
+      nominees: mergedNominees,
+      navError: null,
+      navFailedFunds: [],
+      preCombine: null,
+    }
+    lastSyncedFingerprintRef.current = stateFingerprint(applied)
+    lastCloudUpdatedAtRef.current = updatedAt
+    dirtyRef.current = false
+    localModifiedAtRef.current = null
+    cloudHydratedRef.current = true
+    syncConflictRef.current = null
+    setSyncConflict(null)
+    setCloudPullFailed(false)
+    setState(applied)
+    setSyncStatus('synced')
+    void refreshNavRef.current?.(applied.holdings, true)
+  }
+
+  const pullCloudState = async (source: 'signin' | 'foreground') => {
+    if (demoModeRef.current || syncConflictRef.current) return
+    setSyncStatus('syncing')
+    try {
+      const { exists, state: cloud, updatedAt } = await fetchCloudState()
+      const local = stateRef.current
+      if (!exists || !cloud) {
+        cloudHydratedRef.current = true
+        setCloudPullFailed(false)
+        if (hasMeaningfulState(local)) {
+          dirtyRef.current = true
+          await pushCloudState(local)
+        } else {
+          lastSyncedFingerprintRef.current = stateFingerprint(local)
+          dirtyRef.current = false
+          setSyncStatus('synced')
+        }
+        return
+      }
+      const normalizedCloud = normalizeAppState(cloud) ?? cloud
+      const decision =
+        source === 'signin'
+          ? decideSignInSync({ local, cloudExists: true, cloud: normalizedCloud })
+          : decideForegroundSync({
+              local,
+              cloud: normalizedCloud,
+              dirty: dirtyRef.current,
+              lastSyncedFingerprint: lastSyncedFingerprintRef.current,
+              lastCloudUpdatedAt: lastCloudUpdatedAtRef.current,
+              cloudUpdatedAt: updatedAt ?? null,
+            })
+      if (decision === 'use-cloud' || decision === 'apply-cloud' || decision === 'in-sync') {
+        applyCloudState(normalizedCloud, updatedAt ?? null)
+      } else if (decision === 'push-local') {
+        cloudHydratedRef.current = true
+        setCloudPullFailed(false)
+        dirtyRef.current = true
+        await pushCloudState(local)
+      } else {
+        // Divergence: keep this device visible, block every cloud write, and
+        // let the user choose. Neither copy is silently destroyed.
+        cloudHydratedRef.current = false
+        const conflict = { cloud: normalizedCloud, updatedAt: updatedAt ?? null, source }
+        syncConflictRef.current = conflict
+        setSyncConflict(conflict)
+        setSyncStatus('error')
+        setNotice('This device and your cloud account have different data. Choose which copy to keep — nothing has been overwritten.')
+      }
+    } catch {
+      // A failed pull must never arm pushes: this device may be stale.
+      cloudHydratedRef.current = false
+      setCloudPullFailed(true)
+      setSyncStatus('error')
+      setNotice("Couldn't load your cloud data. Changes stay on this device and will not overwrite the cloud until sync succeeds.")
+    }
+  }
+
+  const exitDemo = () => {
+    const real = preDemoStateRef.current
+    preDemoStateRef.current = null
+    demoModeRef.current = false
+    setDemoMode(false)
+    if (real) {
+      stateRef.current = real
+      setState(real)
+    }
+    setNotice('Demo closed — your real data is back. Demo changes were not saved.')
+  }
+
   useEffect(() => {
-    saveState(state)
-    if (!user || !cloudHydratedRef.current) return
+    stateRef.current = state
+  }, [state])
+  useEffect(() => {
+    demoModeRef.current = demoMode
+  }, [demoMode])
+  useEffect(() => {
+    syncConflictRef.current = syncConflict
+  }, [syncConflict])
+
+  useEffect(() => {
+    if (demoMode) return // Demo is in-memory only: no local save, no cloud push.
+    const recoveryBlocksSave = Boolean(recovery?.corruptRaw && !recovery.quarantinedKey)
+    if (!recoveryBlocksSave) {
+      const saved = saveStateResult(state)
+      if (!saved.ok) setStorageError(saved.error ?? 'Changes could not be saved on this device.')
+      else if (storageError) setStorageError('')
+    }
+    const fp = stateFingerprint(state)
+    if (lastSyncedFingerprintRef.current && fp === lastSyncedFingerprintRef.current) {
+      dirtyRef.current = false
+      localModifiedAtRef.current = null
+    } else if (user) {
+      dirtyRef.current = true
+      localModifiedAtRef.current = new Date().toISOString()
+    }
+    if (!user || !dirtyRef.current || !cloudPushAllowed()) return
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
     setSyncStatus('syncing')
     syncTimerRef.current = setTimeout(() => {
       syncTimerRef.current = null
-      saveCloudState(state)
-        .then(() => setSyncStatus('synced'))
-        .catch(() => setSyncStatus('error'))
+      void pushCloudState(state)
     }, 350)
     return () => {
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
     }
-  }, [state, user])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state, user, demoMode, syncConflict])
 
-  // Flush pending cloud save on background/close, and pull latest cloud state when PWA returns to foreground.
+  // Flush a pending dirty push on background/close; pull on foreground only
+  // through the guarded decision path (dirty local data is never overwritten).
   useEffect(() => {
     if (!user) return
     const flushNow = () => {
-      if (!cloudHydratedRef.current || !syncTimerRef.current) return
-      clearTimeout(syncTimerRef.current)
+      if (!dirtyRef.current || !cloudPushAllowed()) return
+      if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
       syncTimerRef.current = null
-      void saveCloudState(state)
-        .then(() => setSyncStatus('synced'))
-        .catch(() => setSyncStatus('error'))
+      void pushCloudState(stateRef.current)
     }
     const onVis = () => {
-      if (document.visibilityState === 'hidden') {
-        flushNow()
-      } else if (document.visibilityState === 'visible' && cloudHydratedRef.current && !syncTimerRef.current) {
-        fetchCloudState()
-          .then(({ exists, state: cloud }) => {
-            if (!exists || !cloud || syncTimerRef.current) return
-            const migratedBuckets = Array.isArray(cloud.buckets) ? migrateBucketShapes(cloud.buckets) : []
-            const hydratedBuckets =
-              migratedBuckets.length === 0 && (cloud.holdings?.length ?? 0) > 0 && (cloud.goals?.length ?? 0) > 0
-                ? bucketsFromAllocations(cloud.allocations ?? {}, cloud.holdings, cloud.goals)
-                : migratedBuckets
-            const syncedAllocations =
-              hydratedBuckets.length > 0
-                ? allocationsFromBuckets(hydratedBuckets, cloud.holdings ?? [], cloud.goals ?? [])
-                : (cloud.allocations ?? {})
-            const cloudNominees = cloud.nominees && typeof cloud.nominees === 'object' ? cloud.nominees : {}
-            const mergedNominees = { ...getNominees(), ...cloudNominees }
-            for (const [folio, name] of Object.entries(mergedNominees)) {
-              saveNominee(folio, name)
-            }
-            setState({
-              ...cloud,
-              goals: withSafeGoalDefaults(cloud.goals ?? []),
-              buckets: hydratedBuckets,
-              allocations: syncedAllocations,
-              nominees: mergedNominees,
-              navError: null,
-              navFailedFunds: [],
-            })
-            setSyncStatus('synced')
-          })
-          .catch(() => {
-            // Keep local state if background refresh fails
-          })
-      }
+      if (document.visibilityState === 'hidden') flushNow()
+      else if (document.visibilityState === 'visible') void pullCloudState('foreground')
     }
     document.addEventListener('visibilitychange', onVis)
     window.addEventListener('pagehide', flushNow)
@@ -494,76 +645,31 @@ export default function App() {
       document.removeEventListener('visibilitychange', onVis)
       window.removeEventListener('pagehide', flushNow)
     }
-  }, [user, state])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user])
 
-  // Firebase Auth listener + initial MongoDB hydration
+  // Firebase Auth listener + guarded cloud hydration.
   useEffect(() => {
     const unsub = subscribeAuth((nextUser) => {
+      userRef.current = nextUser
       setUser(nextUser)
       if (!nextUser) {
         cloudHydratedRef.current = false
+        syncConflictRef.current = null
+        setSyncConflict(null)
+        setCloudPullFailed(false)
+        dirtyRef.current = false
+        lastSyncedFingerprintRef.current = null
+        lastCloudUpdatedAtRef.current = null
         setSyncStatus('idle')
         return
       }
       setNotice('')
       setUndoable(false)
-      setSyncStatus('syncing')
-      fetchCloudState()
-        .then(({ exists, state: cloud }) => {
-          if (exists && cloud) {
-            const migratedBuckets = Array.isArray(cloud.buckets)
-              ? migrateBucketShapes(cloud.buckets)
-              : []
-            const hydratedBuckets =
-              migratedBuckets.length === 0 &&
-              (cloud.holdings?.length ?? 0) > 0 &&
-              (cloud.goals?.length ?? 0) > 0
-                ? bucketsFromAllocations(cloud.allocations ?? {}, cloud.holdings, cloud.goals)
-                : migratedBuckets
-            const syncedAllocations =
-              hydratedBuckets.length > 0
-                ? allocationsFromBuckets(hydratedBuckets, cloud.holdings ?? [], cloud.goals ?? [])
-                : (cloud.allocations ?? {})
-            const cloudNominees =
-              cloud.nominees && typeof cloud.nominees === 'object' ? cloud.nominees : {}
-            const localNominees = getNominees()
-            const mergedNominees = { ...localNominees, ...cloudNominees }
-            for (const [folio, name] of Object.entries(mergedNominees)) {
-              saveNominee(folio, name)
-            }
-            setState({
-              ...cloud,
-              goals: withSafeGoalDefaults(cloud.goals ?? []),
-              buckets: hydratedBuckets,
-              allocations: syncedAllocations,
-              nominees: mergedNominees,
-              navError: null,
-              navFailedFunds: [],
-            })
-            cloudHydratedRef.current = true
-            setSyncStatus('synced')
-            if (needsDailyNavRefresh(cloud.lastNavRefresh, cloud.holdings)) {
-              void refreshNav(cloud.holdings, true)
-            }
-          } else {
-            // First-time cloud login: push existing local state if non-empty
-            cloudHydratedRef.current = true
-            const current = loadState()
-            if (current.holdings.length > 0 || current.goals.length > 0) {
-              saveCloudState(current)
-                .then(() => setSyncStatus('synced'))
-                .catch(() => setSyncStatus('error'))
-            } else {
-              setSyncStatus('synced')
-            }
-          }
-        })
-        .catch(() => {
-          cloudHydratedRef.current = true
-          setSyncStatus('error')
-        })
+      void pullCloudState('signin')
     })
     return unsub
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   useEffect(() => {
@@ -670,19 +776,20 @@ export default function App() {
         errors.push(`Precious metals: ${e instanceof Error ? e.message : 'Live price fetch failed'}`)
       }
     }
-    const updated = await Promise.all(
+    // Collect price updates only. They are merged by id into CURRENT state
+    // below, so edits/hides/deletes made while fetching survive.
+    const updates: NavUpdate[] = []
+    let succeeded = 0
+    await Promise.all(
       holdings.map(async (h) => {
         const at = h.assetType ?? 'mf'
         if ((at === 'gold' || at === 'silver') && metalPrices && (h.metalGrams ?? 0) > 0) {
           const spot = at === 'gold' ? metalPrices.goldPerGramInr : metalPrices.silverPerGramInr
-          return {
-            ...h,
-            metalPricePerGram: spot,
-            metalPriceUpdatedAt: metalPrices.updatedAt,
-            currentValue: metalCurrentValue(h.metalGrams!, spot, at, h.metalPurity),
-          }
+          updates.push({ id: h.id, metalPricePerGram: spot, metalPriceUpdatedAt: metalPrices.updatedAt })
+          succeeded += 1
+          return
         }
-        if (at !== 'mf') return h
+        if (at !== 'mf') return
         let code = h.schemeCode ?? null
         if (code == null) {
           const key = h.name.trim().toLowerCase()
@@ -693,20 +800,20 @@ export default function App() {
             codeCache.set(key, code)
           }
         }
-        if (code == null) return h
+        if (code == null) return
         try {
           const r = await fetchLatestNav(code)
-          const currentValue = h.units != null ? h.units * r.nav : h.currentValue
-          // A successful refresh clears the pending flag too — otherwise a
-          // holding revalued by the bulk refresh would stay "pending" (and
-          // excluded from totals) even though it now has a fresh NAV. Only
-          // when units exist: without units the value still cannot be
-          // computed from the NAV, so it stays pending.
-          return { ...h, schemeCode: code, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue, valuePending: h.units != null ? false : h.valuePending }
+          updates.push({
+            id: h.id,
+            schemeCode: code,
+            nav: r.nav,
+            navDate: r.date,
+            prevNav: r.prevNav ?? null,
+            prevNavDate: r.prevDate ?? null,
+          })
+          succeeded += 1
         } catch (e) {
           failedFunds.push(h.name.split(' — ')[0])
-          // Safari reports a dropped download as a bare "Load failed" — say
-          // what it means and what to do, instead of showing the raw text.
           const raw = e instanceof Error ? e.message : 'NAV fetch failed'
           const networkish = /load failed|failed to fetch|network|timed out/i.test(raw)
           errors.push(
@@ -716,26 +823,22 @@ export default function App() {
                 : raw
             }`,
           )
-          return { ...h, schemeCode: code }
+          updates.push({ id: h.id, schemeCode: code })
         }
       }),
     )
-    // Check-in streak: a day counts when the app was opened and at least one
-    // fund's NAV refreshed successfully. Local only, never leaves the device.
-    const succeeded = updated.filter((h) => h.schemeCode != null).length - failedFunds.length
     const today = localToday()
-    const checkIns =
-      succeeded > 0 && !(state.checkIns ?? []).includes(today)
-        ? [...(state.checkIns ?? []), today].slice(-365)
-        : state.checkIns
-    update({
-      holdings: updated,
-      // Stamp the refresh only when at least one fund actually refreshed.
-      lastNavRefresh: succeeded > 0 ? new Date().toISOString() : state.lastNavRefresh,
+    setState((current) => ({
+      ...current,
+      holdings: mergeNavUpdates(current.holdings, updates),
+      lastNavRefresh: succeeded > 0 ? new Date().toISOString() : current.lastNavRefresh,
       navError: errors.length > 0 ? errors.join(' · ') : null,
       navFailedFunds: failedFunds,
-      checkIns,
-    })
+      checkIns:
+        succeeded > 0 && !(current.checkIns ?? []).includes(today)
+          ? [...(current.checkIns ?? []), today].slice(-365)
+          : current.checkIns,
+    }))
     if (!quiet) {
       setNotice(
         succeeded === 0
@@ -747,6 +850,7 @@ export default function App() {
     }
     setRefreshing(false)
   }
+  refreshNavRef.current = refreshNav
 
   /** True when NAV has not been refreshed since the latest 11:00 PM IST publish, or any MF holding lacks a NAV. */
   const needsDailyNavRefresh = (lastIso: string | null | undefined, list: Holding[]): boolean => {
@@ -815,17 +919,25 @@ export default function App() {
   // has a NAV + previous NAV (complete). Falls back to the date chip otherwise.
   const headerDayChange = useMemo(() => computeHeaderDayChange(visibleHoldings), [visibleHoldings])
 
-  const handleSignOut = async () => {
+  const handleSignOut = async (force = false) => {
+    if (demoModeRef.current) exitDemo()
+    if (!force && user && (syncConflictRef.current || (dirtyRef.current && !cloudPushAllowed()))) {
+      setSignOutConfirm(true)
+      return
+    }
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
-    if (user && cloudHydratedRef.current) {
-      try {
-        await saveCloudState(state)
-      } catch {
-        // best-effort flush before sign out
-      }
+    if (user && dirtyRef.current && cloudPushAllowed()) {
+      await pushCloudState(stateRef.current)
     }
     cloudHydratedRef.current = false
+    syncConflictRef.current = null
+    setSyncConflict(null)
+    setCloudPullFailed(false)
+    dirtyRef.current = false
+    lastSyncedFingerprintRef.current = null
+    lastCloudUpdatedAtRef.current = null
     setUserMenuOpen(false)
+    setSignOutConfirm(false)
     clearState()
     try {
       localStorage.removeItem('mf-goal-tracker-selected-goal')
@@ -840,64 +952,72 @@ export default function App() {
     setProfileOpen(false)
     setState(emptyState())
     await logout()
-    setNotice('Signed out — local data cleared.')
+    setNotice('Signed out — local data cleared. Your cloud copy was not changed by signing out.')
     goTab('dashboard', 'none', true)
   }
 
   const applyParsed = (parsed: ParsedCas, mode: 'replace' | 'merge') => {
+    if (demoModeRef.current) {
+      setNotice('Exit demo first — CAS import is blocked in demo so sample data can never mix with your real data.')
+      return
+    }
     let mergedNominees = state.nominees ? { ...state.nominees } : undefined
     if (parsed.nominees && Object.keys(parsed.nominees).length > 0) {
       mergedNominees = { ...(state.nominees ?? {}), ...parsed.nominees }
-      for (const [folio, name] of Object.entries(parsed.nominees)) {
-        saveNominee(folio, name)
-      }
+      for (const [folio, name] of Object.entries(parsed.nominees)) saveNominee(folio, name)
     }
     const incoming = parsedToHoldings(parsed)
     let holdings: Holding[]
+    let buckets = state.buckets ?? []
+    let replaceReport = ''
     if (mode === 'replace') {
-      holdings = incoming
+      const result = replaceCasHoldings({
+        holdings: state.holdings,
+        buckets,
+        goals: state.goals,
+        incoming,
+      })
+      holdings = result.holdings
+      buckets = result.buckets
+      replaceReport =
+        ` ${result.preservedCount} non-CAS holding${result.preservedCount === 1 ? '' : 's'} kept; ` +
+        `${result.matchedCount} CAS fund${result.matchedCount === 1 ? '' : 's'} kept their goal links; ` +
+        `${result.routedNewCount} new fund${result.routedNewCount === 1 ? '' : 's'} linked by type` +
+        (result.unroutedNames.length > 0
+          ? `; ${result.unroutedNames.length} left unassigned (${result.unroutedNames.join(', ')})`
+          : '') +
+        '.'
     } else {
       holdings = mergeCasHoldings(state.holdings, incoming)
-    }
-    // Buckets are the single routing layer: CAS-imported funds reach goals
-    // through buckets, and allocations are derived from them.
-    let buckets = state.buckets ?? []
-    if (mode === 'replace') {
-      // Fresh start: rebuild buckets from the seed allocations.
-      const rebuilt = seedAllocations(holdings, state.goals)
-      buckets = bucketsFromAllocations(rebuilt, holdings, state.goals)
-    } else {
-      // Merge: existing holdings keep their buckets; fresh holdings get the
-      // default routing (equity → Retirement, debt → Emergency, gold → Gold Reserve).
       for (const h of holdings) {
         if (state.holdings.some((x) => x.id === h.id)) continue
-        const cls = classifyHolding(h)
-        const goalId =
-          cls === 'equity' ? 'goal-retirement' : cls === 'debt' ? 'goal-emergency' : cls === 'gold' ? 'goal-gold' : null
-        const goal = state.goals.find((g) => g.id === goalId)
+        const goal = routeGoalForCasHolding(h, state.goals)
         if (goal) buckets = addHoldingToGoalBucket(buckets, h.id, goal.id, 100, state.goals)
       }
     }
     const allocations = allocationsFromBuckets(buckets, holdings, state.goals)
     snapshot()
-    if (mode === 'replace') {
-      try {
-        localStorage.removeItem('mf-goal-tracker-pre-combine')
-      } catch {
-        // ignore
-      }
-      update({ holdings, allocations, buckets, preCombine: null, ...(mergedNominees ? { nominees: mergedNominees } : {}) })
-    } else {
-      update({ holdings, allocations, buckets, ...(mergedNominees ? { nominees: mergedNominees } : {}) })
+    try {
+      localStorage.removeItem('mf-goal-tracker-pre-combine')
+    } catch {
+      // ignore
     }
+    update({
+      holdings,
+      allocations,
+      buckets,
+      bucketsInitialized: true,
+      preCombine: null,
+      ...(mergedNominees ? { nominees: mergedNominees } : {}),
+    })
     showNotice(
       mode === 'replace'
-        ? `Done — ${incoming.length} funds from your CAS are now in your tracker. Check the goal links on the Holdings tab.`
+        ? `Done — CAS mutual funds replaced.${replaceReport}`
         : `Done — ${incoming.length} CAS funds merged in: new ones added, existing ones updated with units and transactions.`,
       true,
     )
     setTab('holdings')
-    if (user) {
+    if (user && !demoModeRef.current) {
       void saveCasSnapshot({
         parsedHoldings: parsed.holdings,
         previousHoldings: state.holdings,
@@ -910,19 +1030,23 @@ export default function App() {
           // Non-blocking: local state is already updated
         })
     }
-    // Fresh NAVs right after import (quiet — keeps the import notice + Undo).
-    // This is what gives every holding its previous-day NAV, so the header
-    // chip can show today's change without an extra tap.
     void refreshNav(holdings, true)
   }
 
   const setGoals = (goals: Goal[]) => {
-    // At most one goal may be the retirement goal: the first flagged one wins.
     const firstRetirement = goals.find((g) => g.isRetirement)
     if (firstRetirement) {
       goals = goals.map((g) => (g === firstRetirement ? g : { ...g, isRetirement: undefined }))
     }
     const prev = state.goals
+    const removed = prev.filter((g) => !goals.some((x) => x.id === g.id))
+    let buckets = state.buckets ?? []
+    let allocations = state.allocations
+    for (const g of removed) {
+      const cascaded = deleteGoalCascade({ goals, buckets, holdings: state.holdings, goalId: g.id })
+      buckets = cascaded.buckets
+      allocations = cascaded.allocations
+    }
     if (goals.length > prev.length) {
       const added = goals.find((g) => !prev.some((p) => p.id === g.id))
       snapshot()
@@ -932,11 +1056,11 @@ export default function App() {
           : 'Done — goal added.',
         true,
       )
-    } else if (goals.length < prev.length) {
+    } else if (removed.length > 0) {
       snapshot()
-      showNotice('Goal deleted.', true)
+      showNotice('Goal deleted. Its linked money is now unassigned; holdings were not touched.', true)
     }
-    if (user) {
+    if (user && cloudPushAllowed()) {
       const prevMap = new Map(prev.map((g) => [g.id, g]))
       const nextMap = new Map(goals.map((g) => [g.id, g]))
       for (const g of goals) {
@@ -946,18 +1070,12 @@ export default function App() {
         }
       }
       for (const old of prev) {
-        if (!nextMap.has(old.id)) {
-          void deleteIndividualGoal(old.id).catch(() => {})
-        }
+        if (!nextMap.has(old.id)) void deleteIndividualGoal(old.id).catch(() => {})
       }
     }
-    update({ goals })
+    update({ goals, buckets, allocations, bucketsInitialized: true })
   }
 
-  // Issue 2: a newly added MF holding starts pending — its stored currentValue
-  // is only an invested placeholder, never shown as a value — and the app
-  // fetches its latest NAV immediately so it gets a real value without the
-  // user tapping Refresh. Non-MF assets keep the user's entered value.
   const handleAddHolding = (h: Holding, goalId?: string | null) => {
     snapshot()
     const holdings = [...state.holdings, h]
@@ -967,37 +1085,37 @@ export default function App() {
       if (goal) buckets = addHoldingToGoalBucket(buckets, h.id, goal.id, 100, state.goals)
     }
     const allocations = allocationsFromBuckets(buckets, holdings, state.goals)
-    update({ holdings, buckets, allocations })
+    update({ holdings, buckets, allocations, bucketsInitialized: true })
     showNotice(`Done — ${h.name.split(' — ')[0]} is now in your holdings.`, true)
-    // Fetch the NAV right away (unless the holding already carries one).
     if ((h.assetType ?? 'mf') === 'mf' && h.schemeCode != null && h.units != null && h.valuePending) {
-      void refreshHoldingNav(h.id)
+      void refreshHoldingNav(h)
     }
   }
 
-  /** Fetch the latest NAV for one holding and clear its pending flag on success. */
-  const refreshHoldingNav = async (holdingId: string) => {
-    const h = state.holdings.find((x) => x.id === holdingId)
-    if (!h || h.schemeCode == null) return
+  /** Fetch the latest NAV for one holding; merge by id into current state. */
+  const refreshHoldingNav = async (holding: Holding) => {
+    if (holding.schemeCode == null) return
     try {
-      const r = await fetchLatestNav(h.schemeCode)
-      const currentValue = h.units != null ? h.units * r.nav : h.currentValue
-      update({
-        holdings: state.holdings.map((x) =>
-          x.id === holdingId
-            ? { ...x, nav: r.nav, navDate: r.date, prevNav: r.prevNav ?? null, prevNavDate: r.prevDate ?? null, currentValue, valuePending: h.units != null ? false : h.valuePending }
-            : x,
-        ),
+      const r = await fetchLatestNav(holding.schemeCode)
+      setState((current) => ({
+        ...current,
+        holdings: mergeNavUpdates(current.holdings, [
+          {
+            id: holding.id,
+            schemeCode: holding.schemeCode,
+            nav: r.nav,
+            navDate: r.date,
+            prevNav: r.prevNav ?? null,
+            prevNavDate: r.prevDate ?? null,
+          },
+        ]),
         lastNavRefresh: new Date().toISOString(),
-      })
+      }))
     } catch {
       // Stays pending — the Holdings tab shows a Retry button.
     }
   }
 
-  // Issue 3: buckets are the single write path for goal routing. A bucket edit
-  // writes through to the stored allocations (derived) and logs a goal event,
-  // so the two can never disagree.
   const setBuckets = (buckets: Bucket[]) => {
     const allocations = allocationsFromBuckets(buckets, state.holdings, state.goals)
     const events = allocationMoveEvents(state.allocations, allocations, state.holdings, state.goals)
@@ -1005,6 +1123,7 @@ export default function App() {
     update({
       buckets,
       allocations,
+      bucketsInitialized: true,
       goalEvents: events.length > 0 ? [...events, ...(state.goalEvents ?? [])].slice(0, 20) : state.goalEvents,
     })
   }
@@ -1347,29 +1466,9 @@ export default function App() {
                     <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
                     <button
                       type="button"
-                      onClick={async () => {
+                      onClick={() => {
                         setUserMenuOpen(false)
-                        if (syncTimerRef.current) {
-                          clearTimeout(syncTimerRef.current)
-                          syncTimerRef.current = null
-                          try {
-                            await saveCloudState(state)
-                          } catch {
-                            // best-effort flush before sign out
-                          }
-                        }
-                        cloudHydratedRef.current = false
-                        clearState()
-                        try {
-                          localStorage.removeItem('mf-goal-tracker-selected-goal')
-                          localStorage.removeItem('mf-goal-tracker-pre-combine')
-                        } catch {
-                          // ignore
-                        }
-                        setSelectedGoalId(null)
-                        setState(emptyState())
-                        await logout()
-                        setNotice('Signed out — local data cleared.')
+                        void handleSignOut()
                       }}
                       className="header-popover-btn w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:opacity-80"
                       style={{ background: 'var(--rose-soft)', color: 'var(--rose)' }}
@@ -1398,6 +1497,91 @@ export default function App() {
       </header>
 
       <main id="gt-app-body" className="gt-app-body">
+        {demoMode && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'var(--accent-border)', background: '#192840', color: 'var(--text)' }} role="status">
+            <span><b>Demo data — not saved to your account.</b> Explore freely; your real data is untouched.</span>
+            <button type="button" onClick={exitDemo} className="rounded-full px-4 py-2 text-xs font-bold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)', minHeight: 44 }}>
+              Exit demo
+            </button>
+          </div>
+        )}
+        {recovery?.recoveryMessage && (
+          <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--amber-soft)', color: 'var(--text)' }} role="alert">
+            <p>{recovery.recoveryMessage}</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {recovery.corruptRaw && (
+                <button type="button" className="rounded-full border px-4 py-2 text-xs font-bold" style={{ minHeight: 44, borderColor: 'var(--accent-border)' }} onClick={() => {
+                  const blob = new Blob([recovery.corruptRaw ?? ''], { type: 'application/json' })
+                  const url = URL.createObjectURL(blob)
+                  const a = document.createElement('a')
+                  a.href = url
+                  a.download = 'mf-goal-tracker-recovery.json'
+                  a.click()
+                  URL.revokeObjectURL(url)
+                }}>
+                  Download recovery file
+                </button>
+              )}
+              <button type="button" className="rounded-full border px-4 py-2 text-xs font-bold" style={{ minHeight: 44, borderColor: 'var(--accent-border)' }} onClick={() => {
+                clearState()
+                setRecovery(null)
+                setState(emptyState())
+                setNotice('Started fresh on this device. Your cloud copy, if any, was not overwritten.')
+              }}>
+                Start fresh on this device
+              </button>
+              {recovery.quarantinedKey && (
+                <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44 }} onClick={() => setRecovery(null)}>
+                  Dismiss
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+        {syncConflict && (
+          <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: '#192840', color: 'var(--text)' }} role="alert">
+            <p><b>This device and your cloud account have different data.</b> Nothing has been overwritten. This device: {state.holdings.length} holdings, {state.goals.length} goals. Cloud: {syncConflict.cloud.holdings.length} holdings, {syncConflict.cloud.goals.length} goals{syncConflict.updatedAt ? `, saved ${fmtLocalDate(syncConflict.updatedAt)}` : ''}.</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44, background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => applyCloudState(syncConflict.cloud, syncConflict.updatedAt)}>
+                Use cloud copy
+              </button>
+              <button type="button" className="rounded-full border px-4 py-2 text-xs font-bold" style={{ minHeight: 44, borderColor: 'var(--accent-border)' }} onClick={() => {
+                const local = stateRef.current
+                syncConflictRef.current = null
+                setSyncConflict(null)
+                cloudHydratedRef.current = true
+                dirtyRef.current = true
+                void pushCloudState(local)
+              }}>
+                Keep this device
+              </button>
+              <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44 }} onClick={() => {
+                const blob = new Blob([exportJson(stateRef.current)], { type: 'application/json' })
+                const url = URL.createObjectURL(blob)
+                const a = document.createElement('a')
+                a.href = url
+                a.download = `mf-goal-tracker-backup-${localDateString()}.json`
+                a.click()
+                URL.revokeObjectURL(url)
+              }}>
+                Download this device backup
+              </button>
+            </div>
+          </div>
+        )}
+        {cloudPullFailed && user && !syncConflict && (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--amber-soft)', color: 'var(--text)' }} role="alert">
+            <span>Cloud sync is paused because your cloud data could not be loaded. Changes stay on this device and will not overwrite the cloud.</span>
+            <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44, background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => void pullCloudState('signin')}>
+              Retry sync
+            </button>
+          </div>
+        )}
+        {storageError && (
+          <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--amber-soft)', color: 'var(--text)' }} role="alert">
+            {storageError}
+          </div>
+        )}
         {notice && !(tab === 'analysis' && notice === 'NAV refreshed from mfapi.in (AMFI data).') && (
           <div
             className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-sm"
@@ -1491,21 +1675,27 @@ export default function App() {
             goals={state.goals}
             allocations={state.allocations}
             buckets={state.buckets ?? []}
-            onUpdateHoldings={(h) => update({ holdings: h })}
-            onCombineHoldings={(nextHoldings, nextAllocations, preCombine, idMap, restoreBuckets) => {
-              snapshot()
-              // Remap bucket members onto the merged holdings (via idMap) so
-              // bucket slices survive the combine; undo restores the snapshot.
-              const buckets = preCombine
-                ? remapBucketHoldingIds(state.buckets ?? [], idMap ?? {})
-                : (restoreBuckets ?? state.preCombine?.buckets ?? state.buckets ?? [])
-              update({ holdings: nextHoldings, allocations: nextAllocations, buckets, preCombine: preCombine ?? null })
-              showNotice(
-                preCombine
-                  ? `Combined duplicate folios — now ${nextHoldings.length} holdings.`
-                  : `Separated combined folios — now ${nextHoldings.length} holdings.`,
-                true,
-              )
+            onUpdateHoldings={(nextHoldings) => {
+              const nextIds = new Set(nextHoldings.map((h) => h.id))
+              const removedIds = new Set(state.holdings.filter((h) => !nextIds.has(h.id)).map((h) => h.id))
+              if (removedIds.size === 0) {
+                update({ holdings: nextHoldings, preCombine: null })
+                return
+              }
+              const cascaded = removeHoldingsCascade({
+                holdings: state.holdings,
+                buckets: state.buckets ?? [],
+                goals: state.goals,
+                removedIds,
+              })
+              // Keep any edits in nextHoldings; cascade only the routing.
+              update({
+                holdings: nextHoldings,
+                buckets: cascaded.buckets,
+                allocations: allocationsFromBuckets(cascaded.buckets, nextHoldings, state.goals),
+                bucketsInitialized: true,
+                preCombine: null,
+              })
             }}
             onAddHolding={handleAddHolding}
             onRefreshHoldingNav={refreshHoldingNav}
@@ -1520,7 +1710,6 @@ export default function App() {
             onForceAddConsumed={() => setHoldingsForceAdd(false)}
             focusHoldingId={focusHoldingId}
             onFocusConsumed={() => setFocusHoldingId(null)}
-            cloudPreCombine={state.preCombine ?? null}
             onPreviewTax={(id) => {
               pendingFocusScrollRef.current = true
               setRedeemHoldingId(id)
@@ -1541,22 +1730,7 @@ export default function App() {
             user={user}
             onOpenAuth={() => setAuthModalOpen(true)}
             casRefreshKey={casRefreshKey}
-            isCombined={Boolean(state.preCombine) || state.holdings.some((h) => (h.folio ?? '').includes(','))}
-            onUndoCombine={
-              state.preCombine
-                ? () => {
-                    const prev = state.preCombine!
-                    snapshot()
-                    update({ holdings: prev.holdings, allocations: prev.allocations, buckets: prev.buckets ?? state.buckets ?? [], preCombine: null })
-                    try {
-                      localStorage.removeItem('mf-goal-tracker-pre-combine')
-                    } catch {
-                      // ignore
-                    }
-                    showNotice(`Separated combined folios — now ${prev.holdings.length} holdings.`, true)
-                  }
-                : undefined
-            }
+            isCombined={state.holdings.some((h) => (h.folio ?? '').includes(','))}
           />
         )}
         {tab === 'analysis' && (
@@ -1618,38 +1792,77 @@ export default function App() {
             onOpenAuth={() => setAuthModalOpen(true)}
             onSignOut={() => void handleSignOut()}
             onImport={(s) => {
-              const migratedBuckets = Array.isArray(s.buckets) ? migrateBucketShapes(s.buckets) : []
-              const hydratedBuckets =
-                migratedBuckets.length === 0 && (s.holdings?.length ?? 0) > 0 && (s.goals?.length ?? 0) > 0
-                  ? bucketsFromAllocations(s.allocations ?? {}, s.holdings, s.goals)
-                  : migratedBuckets
-              const syncedAllocations =
-                hydratedBuckets.length > 0
-                  ? allocationsFromBuckets(hydratedBuckets, s.holdings ?? [], s.goals ?? [])
-                  : (s.allocations ?? {})
-              update({ ...s, goals: withSafeGoalDefaults(s.goals ?? []), buckets: hydratedBuckets, allocations: syncedAllocations })
+              if (demoModeRef.current) {
+                setNotice('Exit demo first — backup restore is blocked in demo so sample data can never mix with your real data.')
+                return
+              }
+              const normalized = normalizeAppState(s) ?? s
+              snapshot()
+              update({ ...normalized, preCombine: null })
               showNotice(
-                `Backup restored — ${s.holdings.length} holdings, ${s.goals.length} goals, ${hydratedBuckets.length} buckets.`,
+                `Backup restored — ${normalized.holdings.length} holdings, ${normalized.goals.length} goals, ${(normalized.buckets ?? []).length} buckets.`,
+                true,
               )
             }}
             onReset={() => {
+              if (demoModeRef.current) {
+                setNotice('Exit demo first — reset is blocked in demo.')
+                return
+              }
+              snapshot()
               clearState()
+              try {
+                localStorage.removeItem('mf-goal-tracker-pre-combine')
+              } catch {
+                // ignore
+              }
+              if (user) {
+                // The confirmation copy says this replaces the cloud account
+                // too, so this explicit destructive choice may push empty.
+                syncConflictRef.current = null
+                setSyncConflict(null)
+                setCloudPullFailed(false)
+                cloudHydratedRef.current = true
+                dirtyRef.current = true
+              }
               setState(emptyState())
-              setNotice('Reset to empty — no holdings, no goals. Import a CAS or add a fund to start again.')
+              setNotice(user
+                ? 'Reset done — this device and your cloud account are now empty. Import a CAS or add a fund to start again.'
+                : 'Reset to empty — no holdings, no goals. Import a CAS or add a fund to start again.')
             }}
             onLoadDemo={() => {
+              if (demoModeRef.current) return
+              preDemoStateRef.current = stateRef.current
+              demoModeRef.current = true
+              setDemoMode(true)
               setState(seedState())
-              setNotice('Demo data loaded (29 Nov 2026 snapshot — sample data, not your data). Reset to empty any time from this tab.')
+              setNotice('Demo data loaded — sample data only. It is not saved to this device or your account.')
             }}
             onDeleteGoalsOnly={() => {
-              setGoals([])
-              update({ allocations: {} })
+              if (demoModeRef.current) { setNotice('Exit demo first — deletes are blocked in demo.'); return }
+              snapshot()
+              const cascaded = deleteAllGoalsCascade({ buckets: state.buckets ?? [], holdings: state.holdings })
+              update({ goals: cascaded.goals, buckets: cascaded.buckets, allocations: cascaded.allocations, bucketsInitialized: true })
+              showNotice('All goals deleted. Linked money is now unassigned; holdings were not touched.', true)
             }}
             onDeleteHoldingsOnly={() => {
-              update({ holdings: [], allocations: {}, lastNavRefresh: null, navError: null, navFailedFunds: [] })
+              if (demoModeRef.current) { setNotice('Exit demo first — deletes are blocked in demo.'); return }
+              snapshot()
+              const cascaded = removeHoldingsCascade({
+                holdings: state.holdings,
+                buckets: state.buckets ?? [],
+                goals: state.goals,
+                removedIds: new Set(state.holdings.map((h) => h.id)),
+              })
+              update({ holdings: cascaded.holdings, buckets: cascaded.buckets, allocations: cascaded.allocations, bucketsInitialized: true, preCombine: null, lastNavRefresh: null, navError: null, navFailedFunds: [] })
+              showNotice('All holdings deleted. Goals were not touched.', true)
             }}
             onDeleteBucketsOnly={() => {
-              update({ buckets: [], fundGroups: [], goalEvents: [] })
+              if (demoModeRef.current) { setNotice('Exit demo first — deletes are blocked in demo.'); return }
+              snapshot()
+              const cascaded = deleteAllBucketsCascade()
+              update({ buckets: cascaded.buckets, allocations: cascaded.allocations, bucketsInitialized: true, fundGroups: [], goalEvents: [] })
+              showNotice('All buckets deleted. Holdings and goals stay; linked money is now unassigned.', true)
             }}
             onDeleteCasHistoryOnly={async () => {
               await deleteAllCasHistory()
@@ -1909,6 +2122,15 @@ export default function App() {
         }}
       />
 
+      <ConfirmSheet
+        open={signOutConfirm}
+        title="Sign out with unsynced changes?"
+        body="This device has changes that have not synced to your cloud account. Signing out clears this device and those unsynced changes will be lost. Your cloud copy will not be changed."
+        confirmLabel="Sign out anyway"
+        danger
+        onConfirm={() => void handleSignOut(true)}
+        onCancel={() => setSignOutConfirm(false)}
+      />
       <AuthModal
         open={authModalOpen}
         onClose={() => setAuthModalOpen(false)}

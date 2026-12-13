@@ -50,7 +50,7 @@ async function authedFetch<T>(path: string, init: RequestInit = {}): Promise<T> 
   return data as T
 }
 
-export async function fetchCloudState(): Promise<{ exists: boolean; state: AppState | null }> {
+export async function fetchCloudState(): Promise<{ exists: boolean; state: AppState | null; updatedAt?: string | null }> {
   return authedFetch('/api/state', { method: 'GET' })
 }
 

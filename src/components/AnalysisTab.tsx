@@ -23,6 +23,7 @@ import {
 import { GroupedBars, LineChart, PrototypeLineChart } from './charts'
 import { signedInr } from '../lib/dayChange'
 import ConfirmSheet from './ConfirmSheet'
+import { deleteBucketCascade } from '../lib/dataSafety'
 import {
   bucketPercentTotals,
   bucketValue,
@@ -561,8 +562,24 @@ export default function AnalysisTab({
     borderColor: 'var(--border)',
   }
 
+  const deleteBucketSheet = deleteBucketId ? (
+    <ConfirmSheet
+      open
+      title="Delete this bucket?"
+      body={`${buckets.find((b) => b.id === deleteBucketId)?.name ?? 'This bucket'} will be removed. Your holdings and goals stay untouched; money linked through this bucket becomes unassigned.`}
+      confirmLabel="Delete bucket"
+      danger
+      onConfirm={() => {
+        onUpdateBuckets(deleteBucketCascade({ buckets, holdings, goals, bucketId: deleteBucketId }).buckets)
+        setDeleteBucketId(null)
+      }}
+      onCancel={() => setDeleteBucketId(null)}
+    />
+  ) : null
+
   return (
     <div className="w-full space-y-4">
+      {deleteBucketSheet}
       {false && showNavStrip && (
         <div
           className="flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5"

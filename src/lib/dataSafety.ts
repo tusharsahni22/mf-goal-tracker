@@ -1,0 +1,385 @@
+import { classifyHolding } from './analysis'
+import { metalCurrentValue } from './assets'
+import {
+  addHoldingToGoalBucket,
+  allocationsFromBuckets,
+  bucketPercentTotals,
+} from './buckets'
+import type { Allocations, AppState, Bucket, Goal, Holding } from './types'
+
+/**
+ * Data-safety primitives for sync, CAS replace, NAV refresh and deletes.
+ *
+ * These helpers are deliberately pure: App.tsx owns effects and prompts, while
+ * the decisions that can destroy or preserve a portfolio are unit-tested here.
+ */
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical)
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {}
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      const v = (value as Record<string, unknown>)[key]
+      if (v !== undefined) out[key] = canonical(v)
+    }
+    return out
+  }
+  return value
+}
+
+function fingerprintHolding(h: Holding): Record<string, unknown> {
+  const {
+    nav: _nav,
+    navDate: _navDate,
+    prevNav: _prevNav,
+    prevNavDate: _prevNavDate,
+    metalPricePerGram: _metalPricePerGram,
+    metalPriceUpdatedAt: _metalPriceUpdatedAt,
+    ...rest
+  } = h
+  // For an MF with units, currentValue is derived from units × NAV. A routine
+  // NAV refresh must not look like a divergent portfolio edit. For every
+  // other asset the entered current value is real user data and stays in.
+  if ((h.assetType ?? 'mf') === 'mf' && h.units != null) {
+    const { currentValue: _currentValue, ...withoutDerivedValue } = rest
+    return withoutDerivedValue
+  }
+  return rest
+}
+
+/** Stable fingerprint of the user data that sync must never silently replace. */
+export function stateFingerprint(state: AppState): string {
+  return JSON.stringify(
+    canonical({
+      holdings: (state.holdings ?? []).map(fingerprintHolding),
+      goals: state.goals ?? [],
+      allocations: state.allocations ?? {},
+      buckets: state.buckets ?? [],
+      bucketsInitialized: state.bucketsInitialized === true,
+      expenses: state.expenses ?? [],
+      expenseBudgets: state.expenseBudgets ?? {},
+      goalEvents: state.goalEvents ?? [],
+      nominees: state.nominees ?? {},
+      dateOfBirth: state.dateOfBirth,
+      interestRates: state.interestRates,
+      fdTdsPref: state.fdTdsPref,
+    }),
+  )
+}
+
+export function hasMeaningfulState(state: AppState | null | undefined): boolean {
+  if (!state) return false
+  return (
+    (state.holdings?.length ?? 0) > 0 ||
+    (state.goals?.length ?? 0) > 0 ||
+    (state.buckets?.length ?? 0) > 0 ||
+    (state.expenses?.length ?? 0) > 0 ||
+    Object.keys(state.nominees ?? {}).length > 0
+  )
+}
+
+export function canPushCloud(input: {
+  signedIn: boolean
+  cloudReady: boolean
+  demoMode: boolean
+  conflict: boolean
+}): boolean {
+  return input.signedIn && input.cloudReady && !input.demoMode && !input.conflict
+}
+
+export type SignInSyncDecision = 'use-cloud' | 'push-local' | 'prompt' | 'in-sync'
+
+export function decideSignInSync(input: {
+  local: AppState
+  cloudExists: boolean
+  cloud: AppState | null
+}): SignInSyncDecision {
+  if (!input.cloudExists || !input.cloud) {
+    return hasMeaningfulState(input.local) ? 'push-local' : 'in-sync'
+  }
+  if (stateFingerprint(input.local) === stateFingerprint(input.cloud)) return 'in-sync'
+  if (!hasMeaningfulState(input.local)) return 'use-cloud'
+  if (!hasMeaningfulState(input.cloud)) return 'prompt'
+  return 'prompt'
+}
+
+export type ForegroundSyncDecision = 'apply-cloud' | 'push-local' | 'prompt' | 'in-sync'
+
+export function decideForegroundSync(input: {
+  local: AppState
+  cloud: AppState
+  dirty: boolean
+  lastSyncedFingerprint: string | null
+  lastCloudUpdatedAt: string | null
+  cloudUpdatedAt: string | null
+}): ForegroundSyncDecision {
+  const localFp = stateFingerprint(input.local)
+  const cloudFp = stateFingerprint(input.cloud)
+  if (localFp === cloudFp) return 'in-sync'
+  if (!input.dirty) return 'apply-cloud'
+  if (input.lastSyncedFingerprint && cloudFp === input.lastSyncedFingerprint) return 'push-local'
+  if (
+    input.lastCloudUpdatedAt &&
+    input.cloudUpdatedAt &&
+    input.cloudUpdatedAt === input.lastCloudUpdatedAt
+  ) {
+    return 'push-local'
+  }
+  return 'prompt'
+}
+
+/** Clone a goal for editing; cancelling must be a pure no-op on the list. */
+export function cloneGoalDraft(goal: Goal): Goal {
+  return { ...goal }
+}
+
+export function cancelGoalEdit(goals: Goal[]): Goal[] {
+  return goals
+}
+
+// ---------------------------------------------------------------------------
+// CAS replace: replace CAS mutual funds only, preserve everything else
+// ---------------------------------------------------------------------------
+
+export interface CasReplaceResult {
+  holdings: Holding[]
+  buckets: Bucket[]
+  allocations: Allocations
+  preservedCount: number
+  matchedCount: number
+  routedNewCount: number
+  unroutedNames: string[]
+  removedCasCount: number
+}
+
+const normFolio = (f?: string | null) =>
+  (f ?? '').replace(/\s+/g, '').replace(/\/0+$/, '').toLowerCase()
+const normName = (n: string) =>
+  n.toLowerCase().replace(/\s*\(non\s*demat\)\s*/gi, '').replace(/[^a-z0-9]/g, '')
+const normIsin = (i?: string | null) => (i ?? '').trim().toLowerCase()
+
+function casMatchScore(existing: Holding, incoming: Holding): number {
+  const sameFolio = Boolean(normFolio(existing.folio) && normFolio(existing.folio) === normFolio(incoming.folio))
+  const sameIsin = Boolean(normIsin(existing.isin) && normIsin(existing.isin) === normIsin(incoming.isin))
+  const sameScheme =
+    existing.schemeCode != null && incoming.schemeCode != null && existing.schemeCode === incoming.schemeCode
+  const sameName = normName(existing.name) === normName(incoming.name)
+  if (sameFolio && (sameIsin || sameScheme || sameName)) return 100
+  if (!existing.folio && !incoming.folio && sameIsin && sameName) return 80
+  if (!existing.folio && !incoming.folio && sameScheme && sameName) return 70
+  return 0
+}
+
+export function routeGoalForCasHolding(holding: Holding, goals: Goal[]): Goal | null {
+  const cls = classifyHolding(holding)
+  if (cls === 'equity') {
+    return goals.find((g) => g.isRetirement) ?? goals.find((g) => /retire/i.test(g.name)) ?? null
+  }
+  if (cls === 'debt') {
+    return goals.find((g) => /emerg/i.test(g.name)) ?? null
+  }
+  return goals.find((g) => /gold/i.test(g.name)) ?? null
+}
+
+export function replaceCasHoldings(input: {
+  holdings: Holding[]
+  buckets: Bucket[]
+  goals: Goal[]
+  incoming: Holding[]
+}): CasReplaceResult {
+  const { holdings, buckets, goals, incoming } = input
+  const isPreserved = (h: Holding) => (h.assetType ?? 'mf') !== 'mf' || h.source === 'manual'
+  const replaceable = holdings.filter((h) => !isPreserved(h))
+  const preserved = holdings.filter(isPreserved)
+
+  const candidates: { existing: Holding; incoming: Holding; score: number }[] = []
+  for (const existing of replaceable) {
+    for (const inc of incoming) {
+      const score = casMatchScore(existing, inc)
+      if (score > 0) candidates.push({ existing, incoming: inc, score })
+    }
+  }
+  candidates.sort((a, b) => b.score - a.score)
+  const matchedExisting = new Map<string, Holding>()
+  const matchedIncoming = new Set<string>()
+  for (const c of candidates) {
+    if (matchedExisting.has(c.existing.id) || matchedIncoming.has(c.incoming.id)) continue
+    matchedExisting.set(c.existing.id, c.incoming)
+    matchedIncoming.add(c.incoming.id)
+  }
+
+  const nextHoldings: Holding[] = []
+  for (const existing of holdings) {
+    if (isPreserved(existing)) {
+      nextHoldings.push(existing)
+      continue
+    }
+    const inc = matchedExisting.get(existing.id)
+    if (!inc) continue // CAS fund no longer in the statement: replaced away.
+    nextHoldings.push({
+      ...inc,
+      // Reusing the existing id is what preserves every bucket slice exactly.
+      id: existing.id,
+      broker: inc.broker ?? existing.broker,
+      nominee: existing.nominee,
+      hidden: existing.hidden,
+      memberId: existing.memberId,
+      schemeCode: inc.schemeCode ?? existing.schemeCode,
+      valuePending: inc.units != null ? false : inc.valuePending,
+    })
+  }
+
+  const fresh = incoming.filter((h) => !matchedIncoming.has(h.id))
+  nextHoldings.push(...fresh)
+
+  const survivingIds = new Set(nextHoldings.map((h) => h.id))
+  const goalIds = new Set(goals.map((g) => g.id))
+  let nextBuckets: Bucket[] = buckets.map((b) => ({
+    ...b,
+    goalId: b.goalId && goalIds.has(b.goalId) ? b.goalId : null,
+    members: (Array.isArray(b.members) ? b.members : []).filter((m) => survivingIds.has(m.holdingId)),
+  }))
+
+  let routedNewCount = 0
+  const unroutedNames: string[] = []
+  for (const h of fresh) {
+    const goal = routeGoalForCasHolding(h, goals)
+    const used = bucketPercentTotals(nextBuckets)[h.id] ?? 0
+    const free = Math.max(0, 100 - used)
+    if (!goal || free <= 0) {
+      unroutedNames.push(h.name)
+      continue
+    }
+    nextBuckets = addHoldingToGoalBucket(nextBuckets, h.id, goal.id, Math.min(100, free), goals)
+    routedNewCount += 1
+  }
+
+  return {
+    holdings: nextHoldings,
+    buckets: nextBuckets,
+    allocations: allocationsFromBuckets(nextBuckets, nextHoldings, goals),
+    preservedCount: preserved.length,
+    matchedCount: matchedExisting.size,
+    routedNewCount,
+    unroutedNames,
+    removedCasCount: replaceable.length - matchedExisting.size,
+  }
+}
+
+// ---------------------------------------------------------------------------
+// NAV refresh merge: update prices by id into CURRENT holdings
+// ---------------------------------------------------------------------------
+
+export interface NavUpdate {
+  id: string
+  schemeCode?: number | null
+  nav?: number
+  navDate?: string
+  prevNav?: number | null
+  prevNavDate?: string | null
+  metalPricePerGram?: number
+  metalPriceUpdatedAt?: string
+}
+
+export function mergeNavUpdates(current: Holding[], updates: NavUpdate[]): Holding[] {
+  const byId = new Map(updates.map((u) => [u.id, u]))
+  return current.map((h) => {
+    const u = byId.get(h.id)
+    if (!u) return h
+    const at = h.assetType ?? 'mf'
+    if ((at === 'gold' || at === 'silver') && u.metalPricePerGram != null) {
+      return {
+        ...h,
+        metalPricePerGram: u.metalPricePerGram,
+        metalPriceUpdatedAt: u.metalPriceUpdatedAt ?? h.metalPriceUpdatedAt,
+        currentValue:
+          (h.metalGrams ?? 0) > 0
+            ? metalCurrentValue(h.metalGrams!, u.metalPricePerGram, at, h.metalPurity)
+            : h.currentValue,
+      }
+    }
+    if (at !== 'mf') return h
+    const next: Holding = { ...h }
+    if (u.schemeCode != null && (h.schemeCode == null || h.schemeCode === u.schemeCode)) {
+      next.schemeCode = u.schemeCode
+    }
+    if (u.nav != null) {
+      next.nav = u.nav
+      next.navDate = u.navDate ?? h.navDate
+      next.prevNav = u.prevNav ?? null
+      next.prevNavDate = u.prevNavDate ?? null
+      if (h.units != null) {
+        // Use the CURRENT units: an edit made during the refresh survives.
+        next.currentValue = h.units * u.nav
+        next.valuePending = false
+      }
+    }
+    return next
+  })
+}
+
+// ---------------------------------------------------------------------------
+// Delete cascades
+// ---------------------------------------------------------------------------
+
+export function deleteGoalCascade(input: {
+  goals: Goal[]
+  buckets: Bucket[]
+  holdings: Holding[]
+  goalId: string
+}): { goals: Goal[]; buckets: Bucket[]; allocations: Allocations } {
+  const goals = input.goals.filter((g) => g.id !== input.goalId)
+  const buckets = input.buckets.map((b) =>
+    b.goalId === input.goalId ? { ...b, goalId: null, members: [] } : b,
+  )
+  return {
+    goals,
+    buckets,
+    allocations: allocationsFromBuckets(buckets, input.holdings, goals),
+  }
+}
+
+export function deleteAllGoalsCascade(input: {
+  buckets: Bucket[]
+  holdings: Holding[]
+}): { goals: Goal[]; buckets: Bucket[]; allocations: Allocations } {
+  const buckets = input.buckets.map((b) => (b.goalId ? { ...b, goalId: null, members: [] } : b))
+  return { goals: [], buckets, allocations: {} }
+}
+
+export function deleteBucketCascade(input: {
+  buckets: Bucket[]
+  holdings: Holding[]
+  goals: Goal[]
+  bucketId: string
+}): { buckets: Bucket[]; allocations: Allocations } {
+  const buckets = input.buckets.filter((b) => b.id !== input.bucketId)
+  return {
+    buckets,
+    allocations: allocationsFromBuckets(buckets, input.holdings, input.goals),
+  }
+}
+
+export function deleteAllBucketsCascade(): { buckets: Bucket[]; allocations: Allocations } {
+  return { buckets: [], allocations: {} }
+}
+
+export function removeHoldingsCascade(input: {
+  holdings: Holding[]
+  buckets: Bucket[]
+  goals: Goal[]
+  removedIds: Set<string>
+}): { holdings: Holding[]; buckets: Bucket[]; allocations: Allocations } {
+  const holdings = input.holdings.filter((h) => !input.removedIds.has(h.id))
+  const buckets = input.buckets.map((b) => ({
+    ...b,
+    members: (Array.isArray(b.members) ? b.members : []).filter(
+      (m) => !input.removedIds.has(m.holdingId),
+    ),
+  }))
+  return {
+    holdings,
+    buckets,
+    allocations: allocationsFromBuckets(buckets, holdings, input.goals),
+  }
+}

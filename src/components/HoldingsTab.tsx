@@ -175,7 +175,6 @@ export default function HoldingsTab({
   buckets,
   onUpdateAllocations,
   onUpdateHoldings,
-  onCombineHoldings,
   onAddHolding,
   onRefreshHoldingNav,
   onManageBuckets,
@@ -185,7 +184,6 @@ export default function HoldingsTab({
   onForceAddConsumed,
   focusHoldingId,
   onFocusConsumed,
-  cloudPreCombine,
   showZeroValue: showZeroValueProp,
   onToggleZeroValue,
   interestRates,
@@ -199,22 +197,15 @@ export default function HoldingsTab({
   nominees?: Record<string, string>
   goals: Goal[]
   allocations: Allocations
-  /** Current buckets — snapshotted with the combine so undo restores the slices. */
+  /** Current buckets — the routing layer. */
   buckets: Bucket[]
   /** Only used by the combine-fallback path (App always passes onCombineHoldings). Goal splits live in buckets now. */
   onUpdateAllocations?: (a: Allocations) => void
   onUpdateHoldings: (h: Holding[]) => void
-  onCombineHoldings?: (
-    h: Holding[],
-    a: Allocations,
-    preCombine: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null,
-    idMap?: Record<string, string>,
-    restoreBuckets?: Bucket[],
-  ) => void
   /** Add a holding; the app routes it into the chosen goal's bucket and fetches its NAV. */
   onAddHolding: (h: Holding, goalId?: string | null) => void
   /** Re-fetch the latest NAV for one holding (used for the pending-NAV retry and after linking a scheme). */
-  onRefreshHoldingNav?: (holdingId: string) => void
+  onRefreshHoldingNav?: (holding: Holding) => void
   /** Jump to the Analysis tab's buckets — funds reach goals through buckets now. */
   onManageBuckets?: () => void
   onPreviewTax?: (holdingId: string) => void
@@ -224,7 +215,6 @@ export default function HoldingsTab({
   onForceAddConsumed?: () => void
   focusHoldingId?: string | null
   onFocusConsumed?: () => void
-  cloudPreCombine?: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null
   showZeroValue?: boolean
   onToggleZeroValue?: () => void
   interestRates?: InterestRatesConfig
@@ -334,13 +324,6 @@ export default function HoldingsTab({
       void loadMetalPrices(false)
     }
   }, [showAdd, assetType])
-  const [hasPreCombine, setHasPreCombine] = useState<boolean>(() => {
-    try {
-      return Boolean(localStorage.getItem('mf-goal-tracker-pre-combine'))
-    } catch {
-      return false
-    }
-  })
   const [listSearch, setListSearch] = useState('')
   const [listType, setListType] = useState<'all' | 'equity' | 'debt' | 'metal' | 'bank'>('all')
   const [listLink, setListLink] = useState<'all' | 'linked' | 'unassigned'>('all')
@@ -1223,38 +1206,6 @@ export default function HoldingsTab({
               style={{ opacity: zeroValueCount === 0 ? 0.45 : 1 }}
             />
           </div>
-          {(cloudPreCombine || hasPreCombine) && (
-            <div className="gt-row">
-              <span className="main">
-                <b>Combined folios saved</b>
-                <span>Restore separate folio rows</span>
-              </span>
-              <button
-                type="button"
-                className="gt-btn small ghost"
-                onClick={() => {
-                  try {
-                    const raw = localStorage.getItem('mf-goal-tracker-pre-combine')
-                    const prev = cloudPreCombine ?? (raw ? (JSON.parse(raw) as { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] }) : null)
-                    if (!prev) return
-                    if (onCombineHoldings) {
-                      onCombineHoldings(prev.holdings, prev.allocations, null, undefined, prev.buckets)
-                    } else {
-                      onUpdateHoldings(prev.holdings)
-                      onUpdateAllocations?.(prev.allocations)
-                    }
-                    localStorage.removeItem('mf-goal-tracker-pre-combine')
-                    setHasPreCombine(false)
-                    haptics.tap()
-                  } catch {
-                    // ignore
-                  }
-                }}
-              >
-                Separate
-              </button>
-            </div>
-          )}
         </div>
         </>
       )}

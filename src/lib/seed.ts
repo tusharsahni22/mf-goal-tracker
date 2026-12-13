@@ -136,6 +136,8 @@ export function seedState(): AppState {
     allocations,
     // Demo buckets mirror the seed allocations (equity → Retirement, liquid → Emergency, gold → Gold Reserve).
     buckets: bucketsFromAllocations(allocations, holdings, goals),
+    bucketsInitialized: true,
+    preCombine: null,
     snapshotXirr: SNAPSHOT_XIRR,
     lastNavRefresh: null,
     navError: null,
@@ -156,6 +158,8 @@ export function emptyState(): AppState {
     goals: [],
     allocations: {},
     buckets: [],
+    bucketsInitialized: true,
+    preCombine: null,
     snapshotXirr: 0,
     lastNavRefresh: null,
     navError: null,

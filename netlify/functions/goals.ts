@@ -12,6 +12,7 @@ interface GoalPayload {
   note?: string
   isRetirement?: boolean
   safe?: boolean
+  icon?: string | null
 }
 
 function sanitizeGoal(raw: unknown): GoalPayload | null {
@@ -28,6 +29,7 @@ function sanitizeGoal(raw: unknown): GoalPayload | null {
     note: typeof g.note === 'string' ? g.note : '',
     isRetirement: Boolean(g.isRetirement),
     safe: Boolean(g.safe),
+    icon: typeof g.icon === 'string' && g.icon ? g.icon : null,
   }
 }
 
