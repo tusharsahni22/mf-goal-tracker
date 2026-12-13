@@ -10,6 +10,7 @@ import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
 import { getNominees, normalizeFolioKey } from '../lib/nominees'
 import { combineSameHoldings, countDuplicateGroups, normalizeFundKey } from '../lib/holdingsMerge'
+import { combinedLinkShares } from '../lib/linkShares'
 import { rateStale, resolveInterestRates, updateRateEntry } from '../lib/rates'
 import { ppfMaturityFromOpened, projectEpfValue, projectPpfValue } from './InterestRatesTab'
 import {
@@ -403,10 +404,13 @@ export default function HoldingsTab({
       }
       if (listLink !== 'all') {
         const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
-        const linkedPct = buckets.reduce(
-          (s, b) => s + b.members.filter((m) => sourceIds.includes(m.holdingId)).reduce((ms, m) => ms + m.percent, 0),
-          0,
-        )
+        const sourceHoldings = sourceIds
+          .map((id) => holdings.find((x) => x.id === id))
+          .filter((x): x is Holding => Boolean(x))
+        const linkedPct = combinedLinkShares(
+          sourceHoldings.length > 0 ? sourceHoldings : [h],
+          buckets,
+        ).assignedPct
         if (listLink === 'linked' && linkedPct <= 0) return false
         if (listLink === 'unassigned' && linkedPct >= 100) return false
       }
@@ -430,7 +434,7 @@ export default function HoldingsTab({
       }
       return b.currentValue - a.currentValue
     })
-  }, [displayHoldings, sourceIdsByPrimaryId, buckets, listSearch, listType, listLink, listSort])
+  }, [displayHoldings, sourceIdsByPrimaryId, buckets, holdings, listSearch, listType, listLink, listSort])
 
   const [activeAssetIdx, setActiveAssetIdx] = useState(0)
   const [openFundId, setOpenFundId] = useState<string | null>(null)
@@ -778,12 +782,25 @@ export default function HoldingsTab({
               : []
         const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
         const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
-        const slices = buckets.flatMap((b) =>
-          b.members.filter((m) => sourceIds.includes(m.holdingId)).map((m) => ({ bucket: b, percent: m.percent })),
+        const sourceHoldings = sourceIds
+          .map((id) => holdings.find((x) => x.id === id))
+          .filter((x): x is Holding => Boolean(x))
+        // Member percents are per-folio, so combined shares are value-weighted
+        // (two folios at 100% to one goal = 100% of the combined holding).
+        const { shares: linkShares, assignedPct } = combinedLinkShares(
+          sourceHoldings.length > 0 ? sourceHoldings : [h],
+          buckets,
         )
-        const assignedPct = slices.reduce((s, x) => s + x.percent, 0)
+        const goalLabel = (share: (typeof linkShares)[number]) =>
+          goals.find((g) => g.id === share.goalId)?.name ?? share.bucketName
         const via = brokerDisplayName(h.broker)
-        const primaryGoal = slices[0] ? goals.find((g) => g.id === slices[0].bucket.goalId)?.name ?? slices[0].bucket.name : 'Unlinked'
+        const primaryGoal = linkShares[0] ? goalLabel(linkShares[0]) : 'Unlinked'
+        const linkedDetail =
+          linkShares.length === 0
+            ? 'In Unassigned'
+            : linkShares.length === 1
+              ? `${Math.round(assignedPct)}% of this holding`
+              : `${linkShares.map((share) => `${goalLabel(share)} ${Math.round(share.sharePct)}%`).join(' · ')} of this holding`
         const txList = [...(h.transactions ?? [])].sort((a, b) => b.date.localeCompare(a.date))
 
         return (
@@ -869,7 +886,7 @@ export default function HoldingsTab({
               <div className="gt-kpi">
                 <span>Linked goal</span>
                 <b style={{ fontSize: 16 }}>{primaryGoal}</b>
-                <small>{assignedPct > 0 ? `${Math.round(assignedPct)}% of this holding` : 'In Unassigned'}</small>
+                <small>{linkedDetail}</small>
               </div>
               {(() => {
                 const nomMap = nomineesProp ?? getNominees()
@@ -897,7 +914,7 @@ export default function HoldingsTab({
                 </button>
               )}
             </div>
-            {slices.length === 0 ? (
+            {linkShares.length === 0 ? (
               <div className="gt-bar-row">
                 <span className="bl">Unassigned</span>
                 <span className="bt"><i style={{ width: '100%', background: 'var(--blue)' }} /></span>
@@ -905,16 +922,13 @@ export default function HoldingsTab({
               </div>
             ) : (
               <>
-                {slices.map(({ bucket, percent }) => {
-                  const goalName = goals.find((g) => g.id === bucket.goalId)?.name ?? bucket.name
-                  return (
-                    <div key={bucket.id} className="gt-bar-row">
-                      <span className="bl">{goalName}</span>
-                      <span className="bt"><i style={{ width: `${Math.min(100, percent)}%`, background: 'var(--primary)' }} /></span>
-                      <span className="bv">{Math.round(percent)}%</span>
-                    </div>
-                  )
-                })}
+                {linkShares.map((share) => (
+                  <div key={share.key} className="gt-bar-row">
+                    <span className="bl">{goalLabel(share)}</span>
+                    <span className="bt"><i style={{ width: `${Math.min(100, share.sharePct)}%`, background: 'var(--primary)' }} /></span>
+                    <span className="bv">{Math.round(share.sharePct)}%</span>
+                  </div>
+                ))}
                 {assignedPct < 100 && (
                   <div className="gt-bar-row">
                     <span className="bl">Unassigned</span>
