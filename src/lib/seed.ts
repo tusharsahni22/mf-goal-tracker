@@ -142,7 +142,6 @@ export function seedState(): AppState {
     lastNavRefresh: null,
     navError: null,
     expenses: [],
-    expenseBudgets: {},
   }
 }
 
@@ -164,7 +163,6 @@ export function emptyState(): AppState {
     lastNavRefresh: null,
     navError: null,
     expenses: [],
-    expenseBudgets: {},
     dateOfBirth: '2000-07-22',
   }
 }

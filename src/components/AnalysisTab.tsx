@@ -3,25 +3,15 @@ import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { classifyHolding, fifoGains, knownCurrentValue, rebalanceRecommendation, riskFromNavHistory, rollingReturnRows, vsNiftyHeadline, windowReturnPct, type RebalanceAction } from '../lib/analysis'
 import { riskVerdict } from '../lib/riskVerdict'
-import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp } from '../lib/uiGuards'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats, isSafeGoal } from '../lib/goals'
 import { inr, inrShort, pct, uid } from '../lib/format'
-import { buildLots, exemptionUsedFromRealised, holdingLotSummary, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
+import { buildLots, exemptionUsedFromRealised, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
 import { fetchSchemeExitLoad, type ExitLoadRule } from '../lib/exitLoad'
-import {
-  dailyChangeSeries,
-  drawdownSeries,
-  monthlyFlowSeries,
-  normalizeTo100,
-  portfolioValueSeries,
-  rollingReturns,
-  toMs,
-  twrSeries,
-} from '../lib/charts'
-import { GroupedBars, LineChart, PrototypeLineChart } from './charts'
+import { portfolioValueSeries, twrSeries } from '../lib/charts'
+import { PrototypeLineChart } from './charts'
 import SlabSelector, { TaxBasisNote } from './SlabSelector'
 import { computeDayChange, dayChangeScopeLabel, signedInr } from '../lib/dayChange'
 import { countedHoldings } from '../lib/holdingsSet'
@@ -35,58 +25,12 @@ import {
   overCapHoldings,
   unassignedValue,
 } from '../lib/buckets'
-import Explain from './Explain'
-import InfoTip from './InfoTip'
-import FundPicker from './FundPicker'
 import TaxHarvestSection from './TaxHarvestSection'
-import { Collapsible } from './Accordion'
-import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
 import { resolveBucketFocus, type BucketFocus } from '../lib/bucketFocus'
 import { goalSelectLabel, holdingPickerLabel, holdingPickerSub } from '../lib/pickerLabels'
 
 const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmark proxy)
-
-function Section({ title, sub, info, children }: { title: React.ReactNode; sub?: string; info?: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="pt-3">
-      <div className="gt-sub-head" style={{ marginTop: 0 }}>
-        {title} {info}
-      </div>
-      {sub && <p className="gt-sub" style={{ marginTop: 2 }}>{sub}</p>}
-      <div className="mt-2">{children}</div>
-    </div>
-  )
-}
-
-function Pill({ tone, children }: { tone: 'primary' | 'rose' | 'grey' | 'mint' | 'amber'; children: React.ReactNode }) {
-  const style: React.CSSProperties =
-    tone === 'primary'
-      ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' }
-      : tone === 'rose'
-        ? { background: 'color-mix(in srgb, var(--error) 12%, transparent)', color: 'var(--error)' }
-        : tone === 'mint'
-          ? { background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--success)' }
-          : tone === 'amber'
-            ? { background: 'color-mix(in srgb, var(--warning) 14%, transparent)', color: 'var(--warning)' }
-            : { background: 'var(--bg-surface)', color: 'var(--text-secondary)' }
-  return (
-    <span className="inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold" style={style}>
-      {children}
-    </span>
-  )
-}
-
-function Rowline({ label, value, info }: { label: string; value: React.ReactNode; info?: React.ReactNode }) {
-  return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-1.5 text-sm">
-      <span className="min-w-0 flex-1" style={{ color: 'var(--text-secondary)' }}>
-        {label} {info}
-      </span>
-      <span className="min-w-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</span>
-    </div>
-  )
-}
 
 /** One wording for a rebalance recommendation, used by the single rowline
  *  list on mobile and desktop so they can never drift apart. The pill
@@ -113,41 +57,6 @@ function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
         tone: 'amber',
       }
   }
-}
-
-function driftText(r: { action: RebalanceAction; drift: number }): string {
-  if (r.action === 'no-holdings') return 'No holdings'
-  if (r.action === 'on-track') return 'On target'
-  if (r.action === 'due-soon') return 'Due soon — keep in safe'
-  return r.drift > 0
-    ? `Equity +${pct(Math.abs(r.drift), 0)} over`
-    : `Equity −${pct(Math.abs(r.drift), 0)} under`
-}
-
-/** Plain words for an exit-load rule: the fetched schedule when the rule
- *  has one, else the SEBI 7-day graded liquid-fund schedule (the draft's
- *  static text) as the fallback. */
-function exitLoadScheduleText(rule: ExitLoadRule | null): string {
-  if (!rule) {
-    return 'Exit load of 0.0070% if redeemed within 1 day, 0.0065% within 2 days, 0.0060% within 3 days, 0.0055% within 4 days, 0.0050% within 5 days, 0.0045% within 6 days. Units held over 6 days pay no exit load.'
-  }
-  if (rule.isLiquidGraded) {
-    return 'SEBI graded exit load for liquid funds: 0.0070% if redeemed within 1 day, 0.0065% within 2 days, 0.0060% within 3 days, 0.0055% within 4 days, 0.0050% within 5 days, 0.0045% within 6 days. Units held over 6 days pay no exit load.'
-  }
-  if (rule.tiers.length > 0) {
-    const parts = rule.tiers.map((t) => {
-      const when = t.minDays > 0 ? `after ${t.minDays} days and within ${t.maxDays} days` : `within ${t.maxDays} days`
-      return `${t.pct}% if redeemed ${when}`
-    })
-    return `Exit load: ${parts.join('; ')}.${rule.freePct > 0 ? ` First ${rule.freePct}% of the redemption is exempt.` : ''}`
-  }
-  return rule.text
-}
-
-/** "Parag Parikh Flexi Cap Fund" from either "… — Direct Growth" (demo) or
- *  "… - Direct Plan Growth" (CAS) names. */
-function shortFundName(name: string): string {
-  return name.split(' — ')[0].split(' - ')[0].trim()
 }
 
 export default function AnalysisTab({
@@ -213,20 +122,10 @@ export default function AnalysisTab({
   const [detailBucketId, setDetailBucketId] = useState<string | null>(null)
   const [showUnassignedDetail, setShowUnassignedDetail] = useState(false)
   const [bucketPickId, setBucketPickId] = useState<string>('')
-  const [bucketSearch, setBucketSearch] = useState('')
-  const [bucketFilter, setBucketFilter] = useState<'all' | 'selected'>('all')
   const [bucketListSearch, setBucketListSearch] = useState('')
-  const [bucketListFilter, setBucketListFilter] = useState<'all' | 'linked' | 'unlinked'>('all')
-  const [bucketListSort, setBucketListSort] = useState<'value' | 'name'>('value')
   const [protoBucketFilter, setProtoBucketFilter] = useState<'all' | 'custom' | 'auto' | 'unassigned'>('all')
   const [protoBucketSort, setProtoBucketSort] = useState<'value' | 'valueAsc' | 'name' | 'goal'>('value')
-  const [hoveredDrawdownId, setHoveredDrawdownId] = useState<string | null>(null)
   const [deleteBucketId, setDeleteBucketId] = useState<string | null>(null)
-  // Hide-and-see groups: one open at a time; Actions open by default (or Tax & buckets when jumped from Goals/Funds).
-  const [openGroup, setOpenGroup] = useState<'buckets' | 'actions' | 'performance' | 'tax' | null>(
-    bucketFocus ? 'buckets' : 'actions',
-  )
-  const [expandedBuckets, setExpandedBuckets] = useState<Record<string, boolean>>({})
   const [highlightedBucketId, setHighlightedBucketId] = useState<string | null>(null)
   // Active scoped-editor context (fault 35): banner + filtered bucket
   // list until the user taps "Show all buckets" or leaves the tab.
@@ -248,7 +147,6 @@ export default function AnalysisTab({
     if (!bucketFocus || consumedBucketNonceRef.current === bucketFocus.nonce) return
     consumedBucketNonceRef.current = bucketFocus.nonce
     const resolved = resolveBucketFocus(bucketFocus.focus, buckets, goals, holdings)
-    setOpenGroup('buckets')
     const hasScope = Boolean(
       bucketFocus.focus.goalId || bucketFocus.focus.holdingId || bucketFocus.focus.bucketId,
     )
@@ -262,7 +160,6 @@ export default function AnalysisTab({
         : null,
     )
     if (resolved.scopedBuckets[0]) {
-      setExpandedBuckets({ [resolved.scopedBuckets[0].id]: true })
       setHighlightedBucketId(resolved.scopedBuckets[0].id)
     }
     if (resolved.draft) {
@@ -270,13 +167,11 @@ export default function AnalysisTab({
       setBucketPickId('')
       setBucketDraft(resolved.draft)
     }
-    const scrollTimer = window.setTimeout(() => {
+    window.setTimeout(() => {
       const target = bucketsSectionRef.current ?? document.getElementById('bucketsSection')
       target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, 180)
-    const clearTimer = window.setTimeout(() => setHighlightedBucketId(null), 3000)
-    void scrollTimer
-    void clearTimer
+    window.setTimeout(() => setHighlightedBucketId(null), 3000)
     onBucketFocusConsumed?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bucketFocus])
@@ -284,12 +179,10 @@ export default function AnalysisTab({
   useEffect(() => {
     if (!focusTaxNonce || consumedTaxNonceRef.current === focusTaxNonce) return
     consumedTaxNonceRef.current = focusTaxNonce
-    setOpenGroup('tax')
-    const scrollTimer = window.setTimeout(() => {
+    window.setTimeout(() => {
       const target = taxSectionRef.current ?? document.getElementById('taxSection')
       target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, 180)
-    void scrollTimer
     onTaxFocusConsumed?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTaxNonce])
@@ -297,28 +190,18 @@ export default function AnalysisTab({
   useEffect(() => {
     if (!focusRedeemNonce || consumedRedeemNonceRef.current === focusRedeemNonce) return
     consumedRedeemNonceRef.current = focusRedeemNonce
-    setOpenGroup('tax')
     setRedeemMode('amount')
     setRedeemCapped(false)
-    const scrollTimer = window.setTimeout(() => {
+    window.setTimeout(() => {
       const target = redeemBtnRef.current ?? document.getElementById('redeemPreviewBtn')
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       setRedeemSheetOpen(true)
     }, 180)
-    void scrollTimer
     onRedeemFocusConsumed?.()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRedeemNonce])
-  const toggleGroup = (g: 'buckets' | 'actions' | 'performance' | 'tax') =>
-    setOpenGroup((cur) => (cur === g ? null : g))
-  // Redeem preview: the summary rowline is always visible; the full editor
-  // (fund / slab / amount) opens only when the rowline is tapped.
-  const [showRedeem, setShowRedeem] = useState(false)
-  // NAV strip (one line + ⓘ + dismiss), rebalance "+1 more move" expander,
-  // and the tax-saver split rowline — all collapsed by default.
-  const [showNavStrip, setShowNavStrip] = useState(true)
+  // Redeem preview: summary rowline in Tax lots opens the full editor sheet.
   const [vvRect, setVvRect] = useState<{ top: number; height: number } | null>(null)
-  const [showAllMoves, setShowAllMoves] = useState(false)
   const [showSplit, setShowSplit] = useState(false)
   const [redeemSheetOpen, setRedeemSheetOpen] = useState(false)
   const [redeemCapped, setRedeemCapped] = useState(false)
@@ -326,8 +209,6 @@ export default function AnalysisTab({
 
   useEffect(() => {
     if (!bucketDraft) return
-    setBucketSearch('')
-    setBucketFilter('all')
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         haptics.tap()
@@ -385,7 +266,6 @@ export default function AnalysisTab({
   const [redeemId, setRedeemId] = useState<string | null>(null)
   const [redeemMode, setRedeemMode] = useState<'amount' | 'units'>('amount')
   const [redeemInput, setRedeemInput] = useState('50000')
-  const [vsRange, setVsRange] = useState<'6M' | '1Y' | 'All'>('1Y')
   const [analysisRange, setAnalysisRange] = useState<'1M' | '6M' | '1Y' | 'All'>('1Y')
   const [cashflowMode, setCashflowMode] = useState<'both' | 'in' | 'out'>('both')
   const [cashflowRange, setCashflowRange] = useState<'3M' | '6M' | '1Y' | '3Y' | '5Y' | 'All'>('6M')
@@ -454,7 +334,6 @@ export default function AnalysisTab({
       exemptionRemaining,
     })
   }, [redeemHolding, slabRate, exemptionRemaining])
-  void defaultRedeemPreview
 
   // Fault 34: whenever the sheet opens or the fund changes (including the
   // deep-link path), the field must never read more than the holding is
@@ -505,22 +384,7 @@ export default function AnalysisTab({
   // --- Charts from NAV history (portfolio value needs units; else "needs CAS") ---
   const valueSeries = useMemo(() => portfolioValueSeries(holdings, histories), [holdings, histories])
   const hasUnits = holdings.some((h) => h.units != null && h.units > 0)
-  const valuePoints = useMemo(() => valueSeries.map((p) => ({ x: toMs(p.date), y: p.value })), [valueSeries])
   const twrPoints = useMemo(() => twrSeries(holdings, histories), [holdings, histories])
-  const niftyPoints = useMemo(() => (nifty ?? []).map((p) => ({ x: toMs(p.date), y: p.nav })), [nifty])
-  const vsCutoff = vsRange === '6M' ? Date.now() - 182 * 86400000 : vsRange === '1Y' ? Date.now() - 365 * 86400000 : 0
-  const vsPortfolio = useMemo(
-    () => normalizeTo100((twrPoints.length > 0 ? twrPoints : valuePoints).filter((p) => p.x >= vsCutoff)),
-    [twrPoints, valuePoints, vsCutoff],
-  )
-  const vsNifty = useMemo(
-    () => normalizeTo100(niftyPoints.filter((p) => p.x >= vsCutoff)),
-    [niftyPoints, vsCutoff],
-  )
-  const rolling = useMemo(() => rollingReturns(twrPoints), [twrPoints])
-  const drawdown = useMemo(() => drawdownSeries(twrPoints), [twrPoints])
-  const monthlyFlows = useMemo(() => monthlyFlowSeries(holdings, histories, 12), [holdings, histories])
-  const dayChanges = useMemo(() => dailyChangeSeries(holdings, histories, 30), [holdings, histories])
 
   const loadHistories = async () => {
     setLoading(true)
@@ -600,8 +464,6 @@ export default function AnalysisTab({
   const gains = mfOnlyForTax.map((h) => ({ holding: h, g: fifoGains(h) }))
   const anyTxns = gains.some((x) => x.g.hasTransactions)
   const totalLtcg = gains.reduce((s, x) => s + x.g.ltcg, 0)
-  const totalStcg = gains.reduce((s, x) => s + x.g.stcg, 0)
-  const totalTaxableLtcg = Math.max(0, totalLtcg - 125000)
 
   // --- Risk + vs Nifty, from NAV history ---
   // Portfolio volatility is a value-weighted average of holding volatilities —
@@ -609,49 +471,7 @@ export default function AnalysisTab({
   // Cleaned-series window return (fault 29) — see windowReturnPct.
   const windowReturn = (hist: NavPoint[] | undefined, tradingDays: number): number | null =>
     windowReturnPct(hist, tradingDays)
-  const portfolioWindowReturn = (tradingDays: number): number | null => {
-    const total = totalCurrent
-    if (total <= 0) return null
-    let sum = 0
-    let covered = 0
-    for (const h of holdings) {
-      if (h.schemeCode == null || h.valuePending) continue
-      const r = windowReturn(histories[h.schemeCode], tradingDays)
-      if (r == null) continue
-      sum += (h.currentValue / total) * r
-      covered += h.currentValue / total
-    }
-    return covered > 0 ? sum / covered : null
-  }
-  const windows: { label: string; days: number }[] = [
-    { label: '1m', days: 21 },
-    { label: '3m', days: 63 },
-    { label: '6m', days: 126 },
-    { label: '1y', days: 252 },
-    { label: '3y', days: 756 },
-  ]
-  // Summary-rowline numbers for Performance: portfolio-level volatility
-  // (value-weighted average of the per-holding volatilities) and the worst
-  // drawdown from the value series.
-  const portfolioVol = useMemo(() => {
-    if (totalCurrent <= 0) return null
-    let sum = 0
-    let covered = 0
-    for (const h of holdings) {
-      if (h.schemeCode == null || h.valuePending) continue
-      const hist = histories[h.schemeCode]
-      if (!hist) continue
-      const r = riskFromNavHistory(hist)
-      if (r.volatilityPct == null) continue
-      sum += (h.currentValue / totalCurrent) * r.volatilityPct
-      covered += h.currentValue / totalCurrent
-    }
-    return covered > 0 ? sum / covered : null
-  }, [holdings, histories, totalCurrent])
-  const worstDrawdown = useMemo(
-    () => (drawdown.length > 0 ? Math.min(...drawdown.map((p) => p.y)) : null),
-    [drawdown],
-  )
+
   // Fault 32: rolling rows come from the user's own TWR index, gated on
   // recorded history (earliest transaction) — 3Y/5Y are unavailable, with
   // the actual span labelled, until that much history exists. They are
@@ -663,20 +483,11 @@ export default function AnalysisTab({
   const rollingRows = rollingReturnRows(twrPoints, { historyStart: earliestTxnDate ?? null })
   const rolling1y = rollingRows[0].returnPct
   const vs1yNifty = windowReturn(nifty ?? undefined, 252)
-  const vs1mPortfolio = portfolioWindowReturn(21)
-  const vs1mNifty = windowReturn(nifty ?? undefined, 21)
-  const growth12m = monthlyFlows.reduce((s, m) => s + m.growth, 0)
 
   // --- Group summary numbers (the one number that matters per group) ---
-  const movesNeeded = rebalance.filter((r) => r.action === 'equity-to-safe' || r.action === 'safe-to-equity')
   // Single "Needs your CAS" banner: shown when holdings, transactions or
   // units are missing. The Upload button jumps to the Import tab.
   const needsCas = holdings.length === 0 || !anyTxns || !hasUnits
-
-  const groupCardStyle: React.CSSProperties = {
-    background: 'var(--row)',
-    borderColor: 'var(--border)',
-  }
 
   const deleteBucketSheet = deleteBucketId ? (
     <ConfirmSheet
@@ -696,33 +507,6 @@ export default function AnalysisTab({
   return (
     <div className="w-full space-y-4">
       {deleteBucketSheet}
-      {false && showNavStrip && (
-        <div
-          className="flex flex-wrap items-center gap-2 rounded-xl border px-4 py-2.5"
-          style={{
-            background: 'var(--bg-surface)',
-            borderColor: 'var(--card-border)',
-          }}
-        >
-          <span className="min-w-0 flex-1 text-sm" style={{ color: 'var(--text-primary)' }}>
-            <b style={{ color: 'var(--warning)' }}>NAV refreshes overnight, ~11pm IST</b>
-            {' — not live intraday. '}
-            <InfoTip label="Why NAV is not live">
-              MF NAV is published once a day by ~11pm IST — values refresh overnight, not intraday live.
-              NAV data is AMFI&apos;s own, via mfapi.in. This is a tracking tool, not investment advice.
-            </InfoTip>
-          </span>
-          <button
-            type="button"
-            onClick={() => setShowNavStrip(false)}
-            aria-label="Dismiss NAV note"
-            className="ml-auto rounded-full px-2 py-0.5 text-base font-bold leading-none"
-            style={{ color: 'var(--text-secondary)' }}
-          >
-            ×
-          </button>
-        </div>
-      )}
       {needsCas && (
         <button type="button" className="gt-banner amber" style={{ marginTop: 0 }} onClick={onImportCas}>
           <b>Needs your CAS</b>
@@ -774,6 +558,17 @@ export default function AnalysisTab({
           Is every rupee assigned to a goal? Each bucket holds % slices of holdings and links to one goal.
           Slices per fund must total 100% or less — the rest stays Unassigned.
         </p>
+        {overCap.length > 0 && (
+          <div className="gt-banner amber" role="alert" style={{ marginTop: 10 }}>
+            <b>Bucket slices over 100% — money is double-counted</b>
+            <p>
+              {overCap
+                .map((o) => `${holdings.find((h) => h.id === o.holdingId)?.name ?? 'A holding'} is sliced ${Math.round(o.total)}% across buckets`)
+                .join('; ')}
+              . Edit the buckets below so each fund totals 100% or less.
+            </p>
+          </div>
+        )}
         {bucketScope && (
           <div
             className="mt-3 rounded-2xl border px-4 py-3 text-sm"
@@ -936,7 +731,7 @@ export default function AnalysisTab({
                       {buckets.length === 0 ? 'No buckets yet — tap + New bucket above.' : 'No custom buckets match your search.'}
                     </p>
                   ) : (
-                    customList.map(({ b, total, goalName, members, holdsSummary }) => (
+                    customList.map(({ b, total, goalName, members }) => (
                       <div
                         key={b.id}
                         id={`bucket-card-${b.id}`}
@@ -1770,6 +1565,38 @@ export default function AnalysisTab({
         <div className="gt-progress">
           <i style={{ width: `${Math.min(100, (exemptionUsed / LTCG_EXEMPTION) * 100)}%` }} />
         </div>
+        {redeemHolding && defaultRedeemPreview && (
+          <div className="gt-rows" style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              id="redeemPreviewBtn"
+              ref={redeemBtnRef}
+              className="gt-row"
+              style={{ minHeight: 44, textAlign: 'left', width: '100%' }}
+              onClick={() => {
+                haptics.tap()
+                setRedeemSheetOpen(true)
+              }}
+            >
+              <span className="main">
+                <b>Redeem preview — {redeemHolding.name}</b>
+                <span>
+                  Sell {inr(defaultRedeemPreview.value)} → tax {inr(defaultRedeemPreview.totalTax)}
+                  {defaultRedeemPreview.exitLoad > 0 ? ` · exit load ${inr(defaultRedeemPreview.exitLoad)}` : ''} · tap to change fund or amount
+                </span>
+              </span>
+              <span className="amt">
+                <b>{inr(defaultRedeemPreview.net)}</b>
+                <span>net after tax{defaultRedeemPreview.exitLoad > 0 ? ' and exit load' : ''}</span>
+              </span>
+              <span className="chev" aria-hidden>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 5 7 7-7 7" />
+                </svg>
+              </span>
+            </button>
+          </div>
+        )}
         <TaxHarvestSection holdings={holdings} />
 
         {anyTxns && (

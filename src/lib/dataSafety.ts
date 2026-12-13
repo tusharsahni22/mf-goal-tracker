@@ -35,7 +35,6 @@ function fingerprintHolding(h: Holding): Record<string, unknown> {
     prevNav: _prevNav,
     prevNavDate: _prevNavDate,
     metalPricePerGram: _metalPricePerGram,
-    metalPriceUpdatedAt: _metalPriceUpdatedAt,
     ...rest
   } = h
   // For an MF with units, currentValue is derived from units × NAV. A routine
@@ -58,7 +57,6 @@ export function stateFingerprint(state: AppState): string {
       buckets: state.buckets ?? [],
       bucketsInitialized: state.bucketsInitialized === true,
       expenses: state.expenses ?? [],
-      expenseBudgets: state.expenseBudgets ?? {},
       goalEvents: state.goalEvents ?? [],
       nominees: state.nominees ?? {},
       dateOfBirth: state.dateOfBirth,
@@ -336,7 +334,6 @@ export interface NavUpdate {
   prevNav?: number | null
   prevNavDate?: string | null
   metalPricePerGram?: number
-  metalPriceUpdatedAt?: string
 }
 
 export function mergeNavUpdates(current: Holding[], updates: NavUpdate[]): Holding[] {
@@ -349,7 +346,6 @@ export function mergeNavUpdates(current: Holding[], updates: NavUpdate[]): Holdi
       return {
         ...h,
         metalPricePerGram: u.metalPricePerGram,
-        metalPriceUpdatedAt: u.metalPriceUpdatedAt ?? h.metalPriceUpdatedAt,
         currentValue:
           (h.metalGrams ?? 0) > 0
             ? metalCurrentValue(h.metalGrams!, u.metalPricePerGram, at, h.metalPurity)

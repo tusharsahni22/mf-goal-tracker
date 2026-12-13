@@ -7,9 +7,7 @@ import {
   windowReturnPct,
 } from '../analysis'
 import { cleanNavHistory, type NavPoint } from '../nav'
-import { simulateFundGroup } from '../groups'
 import { drawdownSeries, twrSeries } from '../charts'
-import { simulateWithdrawalPlan } from '../withdrawal'
 import { buildYearReview, lastCompletedReviewYear } from '../yearReview'
 import { taxTypeOf } from '../tax'
 import type { Holding } from '../types'
@@ -171,64 +169,7 @@ describe('fault 23 — debt classification', () => {
   })
 })
 
-describe('fault 25 — withdrawal taxPaid is the embedded drag, honestly computed', () => {
-  const base = {
-    strategy: 'three-bucket' as const,
-    initialCorpus: 10_000_000, // ₹1Cr — the audit example
-    retirementAge: 60,
-    planToAge: 85,
-    annualLivingExpense: 0,
-    annualHealthcareExpense: 0,
-    livingInflationPct: 0,
-    healthcareInflationPct: 0,
-    growthReturnPct: 11,
-    incomeReturnPct: 7,
-    safetyReturnPct: 5,
-    growthTaxDragPct: 10,
-    incomeTaxDragPct: 20,
-    safetyTaxDragPct: 20,
-  }
-
-  it('year-1 tax = Σ bucket × gross return × drag (not the fabricated ~₹10k)', () => {
-    const res = simulateWithdrawalPlan(base)
-    // No expenses: safety 0, income 30% of ₹1Cr, growth 70%.
-    const expected = 3_000_000 * 0.07 * 0.2 + 7_000_000 * 0.11 * 0.1
-    expect(expected).toBe(119_000) // ~₹1.1L embedded, as the audit said
-    expect(res.rows[0].taxPaid).toBeCloseTo(expected, 6)
-    expect(res.taxBasis).toContain('already netted')
-  })
-
-  it('zero drag means zero tax; tax reconciles gross vs net growth', () => {
-    const noDrag = simulateWithdrawalPlan({
-      ...base,
-      growthTaxDragPct: 0,
-      incomeTaxDragPct: 0,
-      safetyTaxDragPct: 0,
-    })
-    expect(noDrag.rows.every((r) => r.taxPaid === 0)).toBe(true)
-
-    // With no withdrawals, corpus growth + taxPaid = gross growth.
-    const res = simulateWithdrawalPlan({ ...base, planToAge: 61 })
-    const grossGrowth = 3_000_000 * 0.07 + 7_000_000 * 0.11
-    expect(res.rows[0].totalCorpus - base.initialCorpus + res.rows[0].taxPaid).toBeCloseTo(
-      grossGrowth,
-      4,
-    )
-  })
-
-  it('five-bucket blended buckets also reconcile', () => {
-    const res = simulateWithdrawalPlan({ ...base, strategy: 'five-bucket', planToAge: 61 })
-    const part = base.initialCorpus / 5
-    const grossGrowth = part * (0.05 + 0.06 + 0.07 + 0.09 + 0.11)
-    expect(res.rows[0].totalCorpus - base.initialCorpus + res.rows[0].taxPaid).toBeCloseTo(
-      grossGrowth,
-      4,
-    )
-    expect(res.rows[0].taxPaid).toBeGreaterThan(0)
-  })
-})
-
-describe('fault 29 — NAV glitches cleaned once for vol, drawdown, period returns, groups', () => {
+describe('fault 29 — NAV glitches cleaned once for vol, drawdown, period returns', () => {
   // Liquid-fund-like series with a permanent 100x restatement in the middle.
   function restatedHistory(): NavPoint[] {
     const hist = dailyNavs('2024-01-01', 400, 28.56, 1.0002)
@@ -266,16 +207,7 @@ describe('fault 29 — NAV glitches cleaned once for vol, drawdown, period retur
     expect(windowReturnPct(down, 252)!).toBeLessThan(20)
   })
 
-  it('group simulation and TWR drawdown are glitch-proof', () => {
-    const group = simulateFundGroup(
-      [{ name: 'Liquid', weightPct: 100, history: restatedHistory() }],
-      'yearly',
-    )
-    expect(group.worstDrawdownPct!).toBeGreaterThan(-1)
-    expect(group.volatilityPct!).toBeLessThan(5)
-    expect(group.cagrPct!).toBeGreaterThan(0)
-    expect(group.cagrPct!).toBeLessThan(20)
-
+  it('TWR drawdown is glitch-proof', () => {
     const h = mf({
       schemeCode: 333,
       units: 1000,

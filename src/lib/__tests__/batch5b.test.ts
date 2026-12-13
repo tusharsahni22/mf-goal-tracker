@@ -44,7 +44,6 @@ function baseState(patch: Partial<AppState> = {}): AppState {
     bucketsInitialized: true,
     snapshotXirr: 0,
     expenses: [],
-    expenseBudgets: {},
     ...patch,
   }
 }
@@ -435,13 +434,17 @@ describe('fault 48 — smaller persistence breaks', () => {
     expect(src('components/GoalsTab.tsx')).toContain('onManageBuckets({ bucketId: b.id')
     const dash = src('components/Dashboard.tsx')
     expect(dash).toContain('onOpenHolding(h.id)')
-    expect(dash).toContain('onOpenGoal(s.goal.id)')
+    expect(dash).toContain('onOpenGoal(dueSoonGoal.id)')
+    expect(dash).toContain('onOpenGoal(nearestDue.goal.id)')
   })
 
   it('selected goal consistent Home vs Goals after delete', () => {
     const app = src('App.tsx')
     expect(app).toContain('selectedGoalId={effectiveGoalId}')
     expect(app).not.toContain('selectedGoalId={selectedGoalId}')
-    expect(app).toContain('findRetirementGoal(state.goals)')
+    // Fault 62 supersedes the retirement fallback: null (All goals)
+    // stays null so the Home filter can actually be cleared; a deleted
+    // selection clears to All goals on both screens.
+    expect(app).toContain('const effectiveGoalId = resolveHomeFilter(selectedGoalId, state.goals)')
   })
 })

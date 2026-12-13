@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import type { Allocations, Goal, Holding, PlannerSettings } from '../lib/types'
 import {
   plannerPatchFromRetirement,

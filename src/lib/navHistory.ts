@@ -16,6 +16,8 @@ export interface NavEntry {
   goalId?: string | null
   /** Open holding detail id (Holdings tab), if any. */
   holdingId?: string | null
+  /** Bottom tab this child screen belongs to; unset on root entries. */
+  parent?: string
 }
 
 export function navEntryToSearch(entry: NavEntry): string {
@@ -61,4 +63,72 @@ export function historyActionFor(
   if (!current || opts.replace) return 'replace'
   if (sameNavEntry(current, next)) return 'replace'
   return 'push'
+}
+
+/**
+ * Owner navigation rule (14 Dec 2026): "Home button should drop history
+ * when return back to any screen parent but if in child screen of that
+ * then remember the history."
+ *
+ * - Tapping a bottom-nav tab button lands on that tab's parent/root
+ *   screen and drops child history: detail screens (goal/holding) and
+ *   sub-screens reached from a tab (buy list, holdings under More, …)
+ *   are removed from the stack, so Back afterwards walks only root
+ *   tabs and never resurrects a dropped child screen.
+ * - While inside a child screen, Back remembers history step by step:
+ *   child -> its parent list -> previous root tab.
+ * - Root Back still exits as before: the first entry is replaced, and
+ *   a stack reduced to one root has nothing to pop.
+ *
+ * A root entry is a bottom tab with no open detail, reached as a tab
+ * root (parent unset or itself). Everything else is a child entry.
+ * `parent` records the bottom tab a child screen belongs to.
+ */
+export function isRootNavEntry(entry: NavEntry, bottomTabs: string[]): boolean {
+  return (
+    bottomTabs.includes(entry.tab) &&
+    !entry.goalId &&
+    !entry.holdingId &&
+    (entry.parent == null || entry.parent === entry.tab)
+  )
+}
+
+export interface TapTabResult {
+  stack: NavEntry[]
+  index: number
+  /**
+   * How the root entry reaches browser history: 'push' only for a plain
+   * root-to-root tab switch to a tab not already in the root chain;
+   * 'replace' when the current (child or same-tab) entry becomes the
+   * root, so the dropped child entry cannot be Back-ed into.
+   */
+  action: 'push' | 'replace'
+}
+
+export function tapTabRoot(
+  stack: NavEntry[],
+  index: number,
+  tab: string,
+  bottomTabs: string[],
+): TapTabResult {
+  const current = index >= 0 ? stack[index] : undefined
+  const roots = stack.slice(0, index + 1).filter((e) => isRootNavEntry(e, bottomTabs))
+  let last = -1
+  roots.forEach((e, i) => {
+    if (e.tab === tab) last = i
+  })
+  // Already visited this root: truncate the root chain back to it
+  // (dropping every child and any roots visited after it). Otherwise
+  // append it after the surviving roots.
+  const next = last >= 0 ? [...roots.slice(0, last), { tab }] : [...roots, { tab }]
+  const action: TapTabResult['action'] =
+    current && isRootNavEntry(current, bottomTabs) && current.tab !== tab && last < 0
+      ? 'push'
+      : 'replace'
+  return { stack: next, index: next.length - 1, action }
+}
+
+/** Where Back lands from the current entry; null at the root (exit). */
+export function backNavEntry(stack: NavEntry[], index: number): NavEntry | null {
+  return index > 0 ? stack[index - 1] : null
 }

@@ -2,8 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PrototypeLineChart } from './charts'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { assumedReturnForGoal, computeGoalStats, goalOnTrack, goalStatusPill, goalXirrDetail, isSafeGoal, isSafeGoalName, type GoalStats } from '../lib/goals'
-import GoalCharts from './GoalCharts'
+import { assumedReturnForGoal, computeGoalStats, goalOnTrack, goalXirrDetail, isSafeGoal, isSafeGoalName, type GoalStats } from '../lib/goals'
 import GoalIcon from './GoalIcon'
 import { GOAL_ICONS } from '../lib/goalIcons'
 import CashOutPlanSection from './CashOutPlanSection'
@@ -23,52 +22,6 @@ import {
 import ConfirmSheet from './ConfirmSheet'
 import { cloneGoalDraft } from '../lib/dataSafety'
 import type { BucketFocus } from '../lib/bucketFocus'
-import { SegmentedSelect } from './StyledSelect'
-
-function ProgressBar({ value }: { value: number }) {
-  const w = Math.min(100, Math.max(0, value))
-  return (
-    <div className="h-2 w-full overflow-hidden rounded-full" style={{ background: 'var(--input-bg)' }}>
-      <div
-        className="animate-bar h-full rounded-full"
-        style={{ width: `${w}%`, background: 'var(--gradient-brand)' }}
-      />
-    </div>
-  )
-}
-
-function Pill({ tone, children }: { tone: 'primary' | 'rose' | 'grey' | 'mint'; children: React.ReactNode }) {
-  const style: React.CSSProperties =
-    tone === 'primary'
-      ? { background: 'var(--gradient-brand)', color: 'var(--on-primary)' }
-      : tone === 'rose'
-        ? { background: 'color-mix(in srgb, var(--error) 12%, transparent)', color: 'var(--error)' }
-        : tone === 'mint'
-          ? { background: 'color-mix(in srgb, var(--success) 12%, transparent)', color: 'var(--success)' }
-          : { background: 'var(--input-bg)', color: 'var(--text-secondary)' }
-  return (
-    <span className="inline-flex shrink-0 items-center rounded-full px-2.5 py-1 text-[11px] font-bold" style={style}>
-      {children}
-    </span>
-  )
-}
-
-function Rowline({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div className="flex items-baseline justify-between gap-3 py-1.5 text-sm">
-      <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
-      <span className="shrink-0 text-right font-semibold" style={{ color: 'var(--text-primary)' }}>{value}</span>
-    </div>
-  )
-}
-
-const SORT_OPTIONS = [
-  { value: 'date', label: 'Target date (soonest)' },
-  { value: 'progress', label: 'Progress % ↓' },
-  { value: 'current', label: 'Current value ↓' },
-  { value: 'target', label: 'Target amount ↓' },
-  { value: 'name', label: 'Name: A → Z' },
-] as const
 
 export default function GoalsTab({
   isActive = true,
@@ -116,7 +69,6 @@ export default function GoalsTab({
   const portalIfActive = (...args: Parameters<typeof createPortal>) =>
     isActive ? createPortal(...args) : null
   const [cashOutOpenByGoal, setCashOutOpenByGoal] = useState<Record<string, boolean>>({})
-  const [editingId, setEditingId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [draft, setDraft] = useState<Goal | null>(null)
   const [editError, setEditError] = useState('')
@@ -130,11 +82,7 @@ export default function GoalsTab({
     toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2600)
   }
   const [showMcSettings, setShowMcSettings] = useState(false)
-  const [bucketsOpenByGoal, setBucketsOpenByGoal] = useState<Record<string, boolean>>({})
-  const [landsOpenByGoal, setLandsOpenByGoal] = useState<Record<string, boolean>>({})
-  const [goalSearch, setGoalSearch] = useState('')
   const [goalStatus, setGoalStatus] = useState<'all' | 'due_soon' | 'long_term' | 'not_started'>('all')
-  const [goalSort, setGoalSort] = useState<'date' | 'progress' | 'current' | 'target' | 'name'>('date')
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
   const [menuUp, setMenuUp] = useState(false)
   useEffect(() => {
@@ -183,23 +131,16 @@ export default function GoalsTab({
   }, [selectedGoalId, goals])
 
   const stats = computeGoalStats(goals, holdings, allocations)
+  // Status filter chips are the live control; list order is target date.
   const filteredSortedStats = useMemo(() => {
-    const q = goalSearch.trim().toLowerCase()
     const list = stats.filter((s) => {
       if (goalStatus === 'due_soon' && s.monthsLeft > 12) return false
       if (goalStatus === 'long_term' && s.monthsLeft <= 12) return false
       if (goalStatus === 'not_started' && s.current > 0) return false
-      if (!q) return true
-      return s.goal.name.toLowerCase().includes(q)
+      return true
     })
-    return [...list].sort((a, b) => {
-      if (goalSort === 'name') return a.goal.name.localeCompare(b.goal.name)
-      if (goalSort === 'progress') return b.progressPct - a.progressPct
-      if (goalSort === 'current') return b.current - a.current
-      if (goalSort === 'target') return b.goal.targetAmount - a.goal.targetAmount
-      return a.goal.targetDate.localeCompare(b.goal.targetDate)
-    })
-  }, [stats, goalSearch, goalStatus, goalSort])
+    return [...list].sort((a, b) => a.goal.targetDate.localeCompare(b.goal.targetDate))
+  }, [stats, goalStatus])
   // The selected goal leads the list; the rest follow the sort.
   const orderedStats = useMemo(() => {
     if (!selectedGoalId) return filteredSortedStats
@@ -217,7 +158,6 @@ export default function GoalsTab({
   // override it (fault 31: explicit toggle wins over the name).
   const [safeTouched, setSafeTouched] = useState(false)
   const startEdit = (g: Goal) => {
-    setEditingId(g.id)
     setCreating(false)
     // Show the effective safe state; saving writes it back explicitly.
     setDraft({ ...cloneGoalDraft(g), safe: isSafeGoal(g) })
@@ -226,7 +166,6 @@ export default function GoalsTab({
   }
   const cancelForm = () => {
     // Creating or editing, cancelling discards the draft — nothing is added.
-    setEditingId(null)
     setCreating(false)
     setDraft(null)
     setEditError('')
@@ -246,7 +185,6 @@ export default function GoalsTab({
       onUpdateGoals(goals.map((g) => (g.id === clean.id ? clean : g)))
       showToast(`Goal updated: ${clean.name}`)
     }
-    setEditingId(null)
     setCreating(false)
     setDraft(null)
     setEditError('')
@@ -264,7 +202,6 @@ export default function GoalsTab({
       safe: false,
       note: '',
     })
-    setEditingId(null)
     setSafeTouched(false)
     setCreating(true)
     setEditError('')
@@ -400,7 +337,7 @@ export default function GoalsTab({
 
   // The full detail for one goal — the summary rowlines first (as in the
   // design), then the buckets, Monte Carlo, glide path, editor, note,
-  // Edit/Delete and its GoalCharts.
+  // Edit/Delete.
   const renderGoalDetail = (s: GoalStats) => {
     const g = s.goal
     // 1-day change scoped to this goal's slices only, same definition and
@@ -434,18 +371,6 @@ export default function GoalsTab({
       annualVol: inputs.annualVol,
     })
 
-    void finish
-    void ahead
-    void confirmDeleteId
-    void setConfirmDeleteId
-    void showMcSettings
-    void setShowMcSettings
-    void bucketsOpenByGoal
-    void setBucketsOpenByGoal
-    void landsOpenByGoal
-    void setLandsOpenByGoal
-    void mcSettingsPanel
-    void GoalCharts
 
     const ringPct = Math.min(100, Math.round(s.progressPct))
     const r = 50
@@ -586,6 +511,19 @@ export default function GoalsTab({
             </span>
             <span className="amt"><b>{inr(sipNeeded)}/mo</b></span>
           </div>
+          <div className="gt-row">
+            <span className="main">
+              <b>Finish date at current SIP</b>
+              <span>
+                {monthsToFinish === 0
+                  ? 'Target already reached'
+                  : monthsToFinish === Infinity
+                    ? `At ${sip > 0 ? `${inr(sip)}/mo` : 'no SIP'} this goal never reaches ${inr(g.targetAmount)} at ${assumedPct}% p.a.`
+                    : `${ahead ? 'Ahead of' : 'After'} the ${fmtDate(g.targetDate)} target date, at ${assumedPct}% p.a.`}
+              </span>
+            </span>
+            <span className="amt"><b>{finish}</b></span>
+          </div>
           {goalDayChange?.displayChange != null && (
             <div className="gt-row">
               <span className="main">
@@ -704,6 +642,16 @@ export default function GoalsTab({
               {mcAssumptions.gold.volPct}% swings. &ldquo;Swings&rdquo; (volatility) is how much
               yearly returns jump around the average — bigger swings, wider spread of outcomes.
             </p>
+            <button
+              type="button"
+              className="gt-btn ghost small"
+              style={{ marginTop: 10, minHeight: 44 }}
+              aria-expanded={showMcSettings}
+              onClick={() => setShowMcSettings((v) => !v)}
+            >
+              {showMcSettings ? 'Hide assumptions editor' : 'Edit Monte Carlo assumptions'}
+            </button>
+            {showMcSettings && mcSettingsPanel}
             <svg viewBox="0 0 340 150" role="img" aria-label={`Monte Carlo fan chart for ${g.name}`}>
               <line x1="12" y1="34" x2="328" y2="34" stroke="var(--muted)" strokeWidth="1.6" strokeDasharray="5 5" />
               <text x="12" y="24" fill="var(--muted)" fontSize="11" fontWeight="700">Target {inrShort(g.targetAmount)}</text>
@@ -858,10 +806,7 @@ export default function GoalsTab({
     const g = s.goal
     const open = expandedGoalId === g.id
     const p = Math.min(100, Math.round(s.progressPct))
-    const ringRadius = 21
-    const ringCirc = 2 * Math.PI * ringRadius
-    const ringOffset = ringCirc * (1 - p / 100)
-    const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${displayMonths(s.monthsLeft)} months left` : ''}`
+      const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${displayMonths(s.monthsLeft)} months left` : ''}`
     const onTrack = goalOnTrack(s)
     const rowAssumedPct = Math.round((s.assumedReturn ?? assumedReturnForGoal(g)) * 100)
     const sipLine = `${s.effectiveSip > 0 ? `SIP ${inr(s.effectiveSip)}/mo ${s.sipSource === 'detected' ? 'running' : 'planned'} · needed ` : 'no SIP yet · needed '}${inr(s.sipNeededAssumed ?? s.sipAt10)}/mo (${rowAssumedPct}% p.a.)`

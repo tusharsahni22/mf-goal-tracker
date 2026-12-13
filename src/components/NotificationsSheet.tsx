@@ -2,7 +2,8 @@ import { useEffect } from 'react'
 import { extractSipsFromHoldings } from '../lib/sips'
 import { detectMissedSips } from '../lib/sipMissed'
 import { harvestOpportunity } from '../lib/harvest'
-import { fmtDate, inr, pct } from '../lib/format'
+import { fmtDate, inr, localDateString, pct } from '../lib/format'
+import { isHarvestReminderDue } from '../lib/harvestReminder'
 import type { Holding } from '../lib/types'
 
 export interface NotificationItem {
@@ -19,6 +20,8 @@ export function buildNotifications(
   lastNavRefresh: string | null | undefined,
   xirrPct: number | null,
   excludedSipIds: string[] = [],
+  harvestReminderDate: string | null = null,
+  todayISO: string = localDateString(),
 ): NotificationItem[] {
   const items: NotificationItem[] = []
   const excluded = excludedSipIds
@@ -38,7 +41,18 @@ export function buildNotifications(
   }
 
   const harvest = harvestOpportunity(holdings)
-  if (harvest.hasWorthwhileHarvest) {
+  if (isHarvestReminderDue(harvestReminderDate, todayISO)) {
+    items.push({
+      id: 'harvest-reminder',
+      tone: 'gold',
+      icon: 'pct',
+      title: 'March harvest reminder — you asked to be reminded',
+      body: harvest.hasWorthwhileHarvest
+        ? `${inr(harvest.harvestableGain)} tax-free LTCG can still be booked before 31 March (saves ≈ ${inr(harvest.planTaxSaved)} at 13% incl. cess). Open Analysis → Tax lots for the plan.`
+        : 'No worthwhile tax-free LTCG harvest is available right now, so there is nothing to book before 31 March.',
+      when: 'March',
+    })
+  } else if (harvest.hasWorthwhileHarvest) {
     items.push({
       id: 'harvest',
       tone: 'gold',

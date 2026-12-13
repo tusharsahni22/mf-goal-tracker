@@ -1,4 +1,3 @@
-import React from 'react'
 import type { User } from 'firebase/auth'
 import type { InterestRatesConfig } from '../lib/types'
 import { inr } from '../lib/format'
@@ -29,6 +28,9 @@ interface MoreTabProps {
   onOpenProfile: () => void
   onOpenAuth: () => void
   onSignOut: () => void
+  /** PWA install prompt captured by App; row shows only when installable. */
+  canInstall?: boolean
+  onInstall?: () => void
 }
 
 function MoreIcon({ name }: { name: string }) {
@@ -88,6 +90,8 @@ export default function MoreTab({
   onOpenProfile,
   onOpenAuth,
   onSignOut,
+  canInstall = false,
+  onInstall,
 }: MoreTabProps) {
   const rates = resolveInterestRates(interestRates)
   const displayName = user?.displayName?.trim() || user?.email?.split('@')[0] || 'Local Tracker'
@@ -168,11 +172,23 @@ export default function MoreTab({
       <div className="gt-rows">
         {row('rates', 'pct', 'green', 'Interest rates', `PPF ${rates.ppf.rate}% · EPF ${rates.epf.rate}% · editable, never hard-coded`)}
         {row('backup', 'download', 'grey', 'Backup & Settings', 'Export, restore, theme, alerts')}
+        {canInstall && onInstall && (
+          <button type="button" className="gt-row" onClick={onInstall}>
+            <span className="ic gt-ic-blue" aria-hidden>
+              <MoreIcon name="download" />
+            </span>
+            <span className="main">
+              <b>Install app</b>
+              <span>Add MF Goal Tracker to your home screen</span>
+            </span>
+            <Chevron />
+          </button>
+        )}
       </div>
 
       <div className="gt-menu-group">Data</div>
       <div className="gt-rows">
-        {row('cas', 'upload', 'gold', 'Import CAS', 'Gmail auto-import + manual upload')}
+        {row('cas', 'upload', 'gold', 'Import CAS', 'Upload CAMS / KFintech CAS PDF')}
       </div>
 
       {user ? (

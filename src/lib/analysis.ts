@@ -103,7 +103,7 @@ function classifyByCategory(h: Holding): AssetClass | null {
 export function classifyHolding(h: Holding): AssetClass {
   const t = h.assetType ?? 'mf'
   if (t === 'epf' || t === 'ppf' || t === 'fd' || t === 'rd' || t === 'bond' || t === 'bank') {
-    return h.isSgb ? 'gold' : 'debt'
+    return 'debt'
   }
   if (t === 'gold' || t === 'silver') return 'gold'
   if (t === 'stock') return 'equity'

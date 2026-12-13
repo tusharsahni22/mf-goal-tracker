@@ -3,6 +3,8 @@ import { allocateHarvestPlan, harvestOpportunity } from '../lib/harvest'
 import { inr } from '../lib/format'
 import type { Holding } from '../lib/types'
 import { TaxBasisNote } from './SlabSelector'
+import { localDateString } from '../lib/format'
+import { nextMarchFirst, readHarvestReminder, writeHarvestReminder } from '../lib/harvestReminder'
 
 interface TaxHarvestSectionProps {
   holdings: Holding[]
@@ -19,13 +21,8 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
   const summary = useMemo(() => harvestOpportunity(holdings), [holdings])
   // null = every candidate included (the default plan).
   const [excluded, setExcluded] = useState<Set<string> | null>(null)
-  const [reminded, setReminded] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem('mf-goal-tracker-harvest-reminder') === '2027-03-01'
-    } catch {
-      return false
-    }
-  })
+  const [reminderDate, setReminderDate] = useState<string | null>(() => readHarvestReminder())
+  const reminded = reminderDate != null
 
   const selected = summary.candidates.filter((c) => !excluded?.has(c.holdingId))
   // Shared FIFO-true plan: exemption allocated across selected funds in
@@ -50,14 +47,9 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
   }
 
   const toggleReminder = () => {
-    const next = !reminded
-    setReminded(next)
-    try {
-      if (next) localStorage.setItem('mf-goal-tracker-harvest-reminder', '2027-03-01')
-      else localStorage.removeItem('mf-goal-tracker-harvest-reminder')
-    } catch {
-      // ignore
-    }
+    const next = reminded ? null : nextMarchFirst(localDateString())
+    setReminderDate(next)
+    writeHarvestReminder(next)
   }
 
   return (
@@ -186,7 +178,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
           </div>
 
           <button type="button" className={`gt-btn ${reminded ? 'done' : 'ghost'}`} onClick={toggleReminder}>
-            {reminded ? 'Reminder set for 1 Mar ✓ (in-app)' : 'Remind me in March'}
+            {reminded ? `Reminder set for 1 Mar ${reminderDate?.slice(0, 4)} ✓ — tap to cancel` : 'Remind me in March'}
           </button>
         </>
       )}

@@ -1,4 +1,4 @@
-import type { AppState } from './types'
+import type { AppState, Holding } from './types'
 import { emptyState } from './seed'
 import { allocationsFromBuckets, bucketsFromAllocations, migrateBucketShapes } from './buckets'
 import { withSafeGoalDefaults } from './goals'
@@ -41,9 +41,21 @@ export function normalizeAppState(input: unknown): AppState | null {
     state.allocations = {}
   }
   if (!Array.isArray(state.expenses)) state.expenses = []
-  if (state.expenseBudgets == null || typeof state.expenseBudgets !== 'object') {
-    state.expenseBudgets = {}
-  }
+  // Batch 7: expenseBudgets and three write-only Holding fields were
+  // deleted. Old saves/cloud docs/backups may still carry them — strip
+  // them here so they load cleanly and never re-sync.
+  delete (state as unknown as Record<string, unknown>).expenseBudgets
+  state.holdings = state.holdings.map((h) => {
+    const legacy = h as unknown as Record<string, unknown>
+    if (!('yearlyContribution' in legacy) && !('bankAccountType' in legacy) && !('metalPriceUpdatedAt' in legacy)) {
+      return h
+    }
+    const copy = { ...legacy }
+    delete copy.yearlyContribution
+    delete copy.bankAccountType
+    delete copy.metalPriceUpdatedAt
+    return copy as unknown as Holding
+  })
 
   const bucketsWereAbsent = !Array.isArray(state.buckets)
   state.buckets = bucketsWereAbsent ? [] : migrateBucketShapes(state.buckets as unknown[])

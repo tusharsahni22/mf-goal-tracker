@@ -19,7 +19,7 @@ const HELP_SECTIONS = [
     title: 'CAS import',
     tone: 'green',
     path: 'M12 16V4m0 0 4 4m-4-4L8 8M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
-    body: 'On the Upload tab, drop a CAMS or KFintech CAS PDF (password is usually your PAN). Imports merge transactions and keep goal links. Connect Gmail for auto-import, and past imports stay viewable as snapshots.',
+    body: 'On the Upload tab, drop a CAMS or KFintech CAS PDF (password is usually your PAN). Imports merge transactions and keep goal links. Gmail auto-import is not available yet, so upload the PDF manually each time; past imports stay viewable as snapshots.',
   },
   {
     title: 'SIPs',

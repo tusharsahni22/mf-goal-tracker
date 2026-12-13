@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
-import type { Allocations, AppState, Bucket, Goal, Holding, ParsedCas, PlannerSettings, Tx } from './lib/types'
+import type { AppState, Bucket, Goal, Holding, ParsedCas, PlannerSettings } from './lib/types'
 import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateResult, type LoadStateResult } from './lib/store'
 import { emptyState, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
@@ -9,9 +9,7 @@ import { completeCashflowsForXirr } from './lib/xirr'
 import { realXirr } from './lib/cpi'
 import { countedHoldings } from './lib/holdingsSet'
 import { countFolios } from './lib/folios'
-import { classifyHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
-import { computeGoalStats, withSafeGoalDefaults } from './lib/goals'
 import { addHoldingToGoalBucket, allocationsFromBuckets } from './lib/buckets'
 import type { BucketFocus } from './lib/bucketFocus'
 import {
@@ -44,9 +42,9 @@ import {
   historyActionFor,
   navEntryFromSearch,
   navEntryToSearch,
+  tapTabRoot,
   type NavEntry,
 } from './lib/navHistory'
-import { findRetirementGoal } from './lib/goals'
 import { allocationMoveEvents } from './lib/activity'
 import { computeDayChange, computeHeaderDayChange } from './lib/dayChange'
 import { mergeCasHoldings } from './lib/cas'
@@ -55,19 +53,17 @@ import { getNominees } from './lib/nominees'
 import { logout, subscribeAuth } from './lib/firebase'
 import {
   deleteAllCasHistory,
-  deleteIndividualGoal,
   fetchCloudState,
   saveCasSnapshot,
   saveCloudState,
-  saveIndividualGoal,
 } from './lib/api'
 import AuthModal from './components/AuthModal'
 import HelpModal from './components/HelpModal'
 import ProfileSheet from './components/ProfileSheet'
 import DayChangeSheet from './components/DayChangeSheet'
 import NotificationsSheet, { buildNotifications } from './components/NotificationsSheet'
-import GoalSelector from './components/GoalSelector'
-void GoalSelector
+import { readHarvestReminder } from './lib/harvestReminder'
+import { resolveHomeFilter } from './lib/homeFilter'
 import Dashboard from './components/Dashboard'
 import GoalsTab from './components/GoalsTab'
 import HoldingsTab from './components/HoldingsTab'
@@ -86,7 +82,6 @@ import InterestRatesTab from './components/InterestRatesTab'
 import MoneySaverTab from './components/MoneySaverTab'
 import ConfirmSheet from './components/ConfirmSheet'
 import { extractSipsFromHoldings } from './lib/sips'
-import { useDismissedBanner } from './lib/useDismissedBanner'
 
 type Tab =
   | 'dashboard'
@@ -203,16 +198,17 @@ export default function App() {
   })
   const [openHoldingId, setOpenHoldingId] = useState<string | null>(null)
   const [closeHoldingNonce, setCloseHoldingNonce] = useState(0)
-  const navStackRef = useRef<NavEntry[]>([])
+  // Stack items carry the browser-history identity (id + physical
+  // sequence) so entries dropped by a bottom-nav tap can be recognised
+  // and skipped when Back/Forward lands on them.
+  const navStackRef = useRef<{ id: number; seq: number; entry: NavEntry }[]>([])
   const navIndexRef = useRef(-1)
+  const navIdRef = useRef(0)
+  const navSeqRef = useRef(0)
+  const physicalSeqRef = useRef(0)
   const applyingPopStateRef = useRef(false)
   const [installPrompt, setInstallPrompt] = useState<(Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }) | null>(null)
   const [theme, setTheme] = useState<Theme>(loadTheme)
-  const [moreOpen, setMoreOpen] = useState(false)
-  const [moreClosing, setMoreClosing] = useState(false)
-  const [desktopMoreOpen, setDesktopMoreOpen] = useState(false)
-  const [navNoteDismissed] = useDismissedBanner('nav-note')
-  void navNoteDismissed
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
   const [focusHoldingId, setFocusHoldingId] = useState<string | null>(() => {
     try {
@@ -263,32 +259,13 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
-  const [userMenuOpen, setUserMenuOpen] = useState(false)
   const [photoError, setPhotoError] = useState(false)
-  const userMenuRef = useRef<HTMLDivElement>(null)
   const [syncStatus, setSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle')
 
   useEffect(() => {
     setPhotoError(false)
   }, [user?.uid, user?.photoURL])
 
-  useEffect(() => {
-    if (!userMenuOpen) return
-    const handleMouseDown = (e: MouseEvent) => {
-      if (userMenuRef.current && !userMenuRef.current.contains(e.target as Node)) {
-        setUserMenuOpen(false)
-      }
-    }
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setUserMenuOpen(false)
-    }
-    document.addEventListener('mousedown', handleMouseDown)
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('mousedown', handleMouseDown)
-      document.removeEventListener('keydown', handleKeyDown)
-    }
-  }, [userMenuOpen])
 
   // Swipe-down-to-close for all bottom sheets (.gt-sheet-panel).
   useEffect(() => {
@@ -433,8 +410,8 @@ export default function App() {
   const prevStateRef = useRef<AppState | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const refreshedOnce = useRef(false)
-  // Selected goal — drives the header pill. Persisted; defaults to Retirement,
-  // else the first goal; null when no goals exist yet.
+  // Home goal filter selection. Persisted; null = All goals (fault 62:
+  // no retirement fallback — clearing must stick).
   const [selectedGoalId, setSelectedGoalId] = useState<string | null>(() => {
     try {
       return localStorage.getItem('mf-goal-tracker-selected-goal')
@@ -456,9 +433,6 @@ export default function App() {
     setState((cur) => ({ ...cur, planner: { ...(cur.planner ?? {}), ...patch } }))
   const setMcAssumptions = (next: MonteCarloAssumptions) => updatePlanner({ mcAssumptions: next })
   const updateMonthlyExpense = (n: number) => updatePlanner({ monthlyExpense: n })
-  const setRetireAge = (n: number) => updatePlanner({ retireAge: n })
-  const setInflationPct = (n: number) => updatePlanner({ inflationPct: n })
-  const setDateOfBirth = (dob: string) => update({ dateOfBirth: dob })
 
   // --- Data-safety sync layer -------------------------------------------------
   // Cloud pushes are allowed only after a successful pull (or an explicit
@@ -720,21 +694,11 @@ export default function App() {
   // unknown value. The Holdings screen alone receives all holdings so
   // hidden/₹0 rows can be managed — its totals use this same set.
   const visibleHoldings = useMemo(() => countedHoldings(state.holdings), [state.holdings])
-  const goalStats = useMemo(
-    () => computeGoalStats(state.goals, visibleHoldings, state.allocations),
-    [state.goals, visibleHoldings, state.allocations],
-  )
-  const progressById = useMemo(
-    () => Object.fromEntries(goalStats.map((s) => [s.goal.id, s.progressPct])),
-    [goalStats],
-  )
-  // One selected-goal rule for Home and Goals (fault 48): a deleted
-  // selection falls back to the retirement goal (by flag/id), then the
-  // first goal — the same on both screens.
-  const effectiveGoalId =
-    state.goals.some((g) => g.id === selectedGoalId)
-      ? selectedGoalId
-      : (findRetirementGoal(state.goals)?.id ?? state.goals[0]?.id ?? null)
+  // Home goal filter (fault 62): null means All goals and STAYS null —
+  // the old fallback to the retirement goal made the filter impossible
+  // to clear. A deleted selection clears to All goals. The filter is
+  // set only by an explicit chip tap on Home.
+  const effectiveGoalId = resolveHomeFilter(selectedGoalId, state.goals)
 
   const update = (patch: Partial<AppState>) => setState((s) => ({ ...s, ...patch }))
 
@@ -800,7 +764,7 @@ export default function App() {
         const at = h.assetType ?? 'mf'
         if ((at === 'gold' || at === 'silver') && metalPrices && (h.metalGrams ?? 0) > 0) {
           const spot = at === 'gold' ? metalPrices.goldPerGramInr : metalPrices.silverPerGramInr
-          updates.push({ id: h.id, metalPricePerGram: spot, metalPriceUpdatedAt: metalPrices.updatedAt })
+          updates.push({ id: h.id, metalPricePerGram: spot })
           succeeded += 1
           return
         }
@@ -945,7 +909,6 @@ export default function App() {
     dirtyRef.current = false
     lastSyncedFingerprintRef.current = null
     lastCloudUpdatedAtRef.current = null
-    setUserMenuOpen(false)
     setSignOutConfirm(false)
     clearState()
     // Fault 42: clear EVERY user-data key (planner legacy keys, nominees,
@@ -1098,19 +1061,6 @@ export default function App() {
       snapshot()
       showNotice('Goal deleted. Its linked money is now unassigned; holdings were not touched.', true)
     }
-    if (user && cloudPushAllowed()) {
-      const prevMap = new Map(prev.map((g) => [g.id, g]))
-      const nextMap = new Map(goals.map((g) => [g.id, g]))
-      for (const g of goals) {
-        const old = prevMap.get(g.id)
-        if (!old || JSON.stringify(old) !== JSON.stringify(g)) {
-          void saveIndividualGoal(g).catch(() => {})
-        }
-      }
-      for (const old of prev) {
-        if (!nextMap.has(old.id)) void deleteIndividualGoal(old.id).catch(() => {})
-      }
-    }
     update({ goals, buckets, allocations, bucketsInitialized: true })
   }
 
@@ -1173,13 +1123,33 @@ export default function App() {
     setPendingReturn(null)
   }
 
-  // --- History-integrated navigation (fault 47) ---------------------------
+  // --- History-integrated navigation (fault 47 + owner rule 14 Dec) -----
   // Every tab/detail move pushes a browser history entry; Back pops one
   // entry at a time (detail -> list -> previous tab) instead of exiting
   // the PWA. The in-app Back button and the bucket-editor return context
-  // (fault 35) ride the same stack.
+  // (fault 35) ride the same stack. Tapping a bottom-nav tab button is
+  // different (goTabRoot): it lands on that tab's root screen and drops
+  // child history, so Back afterwards never resurrects a child screen.
   const currentNavEntry = (): NavEntry =>
-    navStackRef.current[navIndexRef.current] ?? { tab }
+    navStackRef.current[navIndexRef.current]?.entry ?? { tab }
+
+  const syncTabStack = () =>
+    setTabStack(
+      navStackRef.current.slice(0, navIndexRef.current + 1).map((i) => i.entry.tab as Tab),
+    )
+
+  const writeHistory = (
+    item: { id: number; seq: number; entry: NavEntry },
+    mode: 'push' | 'replace',
+  ) => {
+    try {
+      const state = { gtNav: item.entry, gtId: item.id, gtSeq: item.seq }
+      if (mode === 'push') window.history.pushState(state, '', navEntryToSearch(item.entry))
+      else window.history.replaceState(state, '', navEntryToSearch(item.entry))
+    } catch {
+      // history unavailable — in-app stack still works
+    }
+  }
 
   const applyNavEntry = (entry: NavEntry) => {
     setTab(entry.tab as Tab)
@@ -1189,7 +1159,6 @@ export default function App() {
       if (entry.holdingId) setFocusHoldingId(entry.holdingId)
       else setCloseHoldingNonce((n) => n + 1)
     }
-    setMoreOpen(false)
   }
 
   const navigate = (entry: NavEntry, opts: { replace?: boolean } = {}) => {
@@ -1199,28 +1168,23 @@ export default function App() {
       { replace: opts.replace },
     )
     if (action === 'push') {
+      const item = { id: ++navIdRef.current, seq: ++navSeqRef.current, entry }
       navStackRef.current = navStackRef.current.slice(0, navIndexRef.current + 1)
-      navStackRef.current.push(entry)
+      navStackRef.current.push(item)
       navIndexRef.current += 1
-      try {
-        window.history.pushState({ gtNav: entry, gtIndex: navIndexRef.current }, '', navEntryToSearch(entry))
-      } catch {
-        // history unavailable — in-app stack still works
-      }
+      physicalSeqRef.current = item.seq
+      writeHistory(item, 'push')
     } else {
+      const item = { id: ++navIdRef.current, seq: physicalSeqRef.current, entry }
       if (navIndexRef.current < 0) {
-        navStackRef.current = [entry]
+        navStackRef.current = [item]
         navIndexRef.current = 0
       } else {
-        navStackRef.current[navIndexRef.current] = entry
+        navStackRef.current[navIndexRef.current] = item
       }
-      try {
-        window.history.replaceState({ gtNav: entry, gtIndex: navIndexRef.current }, '', navEntryToSearch(entry))
-      } catch {
-        // ignore
-      }
+      writeHistory(item, 'replace')
     }
-    setTabStack(navStackRef.current.slice(0, navIndexRef.current + 1).map((e) => e.tab as Tab))
+    syncTabStack()
     applyNavEntry(entry)
   }
 
@@ -1229,26 +1193,42 @@ export default function App() {
   useEffect(() => {
     const fromUrl = navEntryFromSearch(window.location.search, TABS.map((t) => t.id))
     const initial: NavEntry = fromUrl ?? { tab }
-    navStackRef.current = [initial]
+    const initialItem = { id: ++navIdRef.current, seq: 0, entry: initial }
+    navStackRef.current = [initialItem]
     navIndexRef.current = 0
-    try {
-      window.history.replaceState({ gtNav: initial, gtIndex: 0 }, '', navEntryToSearch(initial))
-    } catch {
-      // ignore
-    }
+    physicalSeqRef.current = 0
+    writeHistory(initialItem, 'replace')
     const onPop = (ev: PopStateEvent) => {
-      const st = ev.state as { gtNav?: NavEntry; gtIndex?: number } | null
+      const st = ev.state as { gtNav?: NavEntry; gtId?: number; gtSeq?: number } | null
       const entry = st?.gtNav ?? navEntryFromSearch(window.location.search, TABS.map((t) => t.id))
       if (!entry) return
       applyingPopStateRef.current = true
-      if (typeof st?.gtIndex === 'number' && navStackRef.current[st.gtIndex]) {
-        navIndexRef.current = st.gtIndex
+      const stackIndex =
+        typeof st?.gtId === 'number'
+          ? navStackRef.current.findIndex((i) => i.id === st.gtId)
+          : -1
+      if (stackIndex >= 0) {
+        navIndexRef.current = stackIndex
+        physicalSeqRef.current = navStackRef.current[stackIndex].seq
+      } else if (typeof st?.gtSeq === 'number' && st.gtNav) {
+        // A dropped entry (child history removed by a bottom-nav tap):
+        // keep moving in the same direction so Back/Forward never
+        // resurrects it. Running out of entries exits as before.
+        const direction = st.gtSeq < physicalSeqRef.current ? 'back' : 'forward'
+        physicalSeqRef.current = st.gtSeq
+        if (direction === 'back') window.history.back()
+        else window.history.forward()
+        window.setTimeout(() => {
+          applyingPopStateRef.current = false
+        }, 0)
+        return
       } else {
         // Entry from outside our stack (e.g. a shared link): adopt it.
-        navStackRef.current = [entry]
+        const item = { id: ++navIdRef.current, seq: physicalSeqRef.current, entry }
+        navStackRef.current = [item]
         navIndexRef.current = 0
       }
-      setTabStack(navStackRef.current.slice(0, navIndexRef.current + 1).map((e) => e.tab as Tab))
+      syncTabStack()
       // Returning to the bucket editor's source reopens its detail
       // (fault 35) — the entry already names it; pendingReturn is the
       // belt-and-braces path for entries pushed before this change.
@@ -1275,17 +1255,61 @@ export default function App() {
     // editor's return context (Back uses goBack, not goTab).
     if (t !== 'analysis') setPendingReturn(null)
     // Keep-alive: returning to a tab reopens where the user left it,
-    // detail included — the history entry names that detail.
+    // detail included — the history entry names that detail. In-app
+    // links keep this behaviour; only bottom-nav taps drop history.
+    const cur = currentNavEntry()
     const entry: NavEntry = {
       tab: t,
       goalId: t === 'goals' ? openGoalId : null,
       holdingId: t === 'holdings' ? openHoldingId : null,
+      parent: BOTTOM_TABS.includes(t)
+        ? undefined
+        : (cur.parent ?? (BOTTOM_TABS.includes(cur.tab as Tab) ? cur.tab : undefined)),
     }
     if (replace) {
       navStackRef.current = []
       navIndexRef.current = -1
     }
     navigate(entry, { replace })
+    const bodyEl = document.getElementById('gt-app-body')
+    if (bodyEl) bodyEl.scrollTop = 0
+  }
+
+  /**
+   * Bottom-nav tab tap (owner rule, 14 Dec 2026): land on the tab's
+   * root/parent screen and drop child history — open details, the
+   * bucket-editor context and every child entry leave the stack, so
+   * Back afterwards walks root tabs only. Inside a child screen the
+   * Back button still remembers history step by step (goBack/popstate).
+   */
+  const goTabRoot = (t: Tab, buzz: 'tap' | 'primary' = 'tap') => {
+    if (buzz === 'tap') haptics.tap()
+    else haptics.primary()
+    setPendingReturn(null)
+    setBucketFocus(null)
+    setOpenGoalId(null)
+    setOpenHoldingId(null)
+    setFocusHoldingId(null)
+    setCloseHoldingNonce((n) => n + 1)
+    const items = navStackRef.current
+    const result = tapTabRoot(
+      items.map((i) => i.entry),
+      navIndexRef.current,
+      t,
+      BOTTOM_TABS,
+    )
+    const kept = result.stack
+      .slice(0, -1)
+      .map((e) => items.find((i) => i.entry === e))
+      .filter((i): i is NonNullable<typeof i> => i != null)
+    const seq = result.action === 'push' ? ++navSeqRef.current : physicalSeqRef.current
+    const top = { id: ++navIdRef.current, seq, entry: { tab: t } }
+    navStackRef.current = [...kept, top]
+    navIndexRef.current = navStackRef.current.length - 1
+    physicalSeqRef.current = seq
+    writeHistory(top, result.action)
+    syncTabStack()
+    applyNavEntry(top.entry)
     const bodyEl = document.getElementById('gt-app-body')
     if (bodyEl) bodyEl.scrollTop = 0
   }
@@ -1308,7 +1332,7 @@ export default function App() {
     if (applyingPopStateRef.current) return
     const cur = currentNavEntry()
     if (cur.tab !== 'goals') return
-    if (goalId && cur.goalId !== goalId) navigate({ tab: 'goals', goalId })
+    if (goalId && cur.goalId !== goalId) navigate({ tab: 'goals', goalId, parent: cur.parent ?? 'goals' })
     else if (!goalId && cur.goalId) window.history.back()
   }
   const handleHoldingDetailChange = (holdingId: string | null) => {
@@ -1316,7 +1340,7 @@ export default function App() {
     if (applyingPopStateRef.current) return
     const cur = currentNavEntry()
     if (cur.tab !== 'holdings') return
-    if (holdingId && cur.holdingId !== holdingId) navigate({ tab: 'holdings', holdingId })
+    if (holdingId && cur.holdingId !== holdingId) navigate({ tab: 'holdings', holdingId, parent: cur.parent ?? 'more' })
     else if (!holdingId && cur.holdingId) window.history.back()
   }
 
@@ -1338,7 +1362,7 @@ export default function App() {
     haptics.tap()
     // The previous history entry is the source detail/list — Back lands
     // exactly there. Fall back to a direct jump if the stack moved on.
-    const prev = navStackRef.current[navIndexRef.current - 1]
+    const prev = navStackRef.current[navIndexRef.current - 1]?.entry
     if (prev && prev.tab === pendingReturn.tab) {
       window.history.back()
       return
@@ -1379,57 +1403,9 @@ export default function App() {
     void refreshNav(state.holdings)
   }
 
-  // More panel dismiss: play the quick fade/slide-down first, then unmount.
-  const closeMore = () => {
-    haptics.tap()
-    setMoreClosing(true)
-    window.setTimeout(() => {
-      setMoreOpen(false)
-      setMoreClosing(false)
-    }, 180)
-  }
-  const pickMore = (t: Tab) => {
-    closeMore()
-    window.setTimeout(() => goTab(t), 180)
-  }
 
-  const moreIconSvg = (t: Tab) => {
-    const props = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 2, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
-    if (t === 'cas') {
-      return (
-        <svg {...props}>
-          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-          <polyline points="17 8 12 3 7 8" />
-          <line x1="12" y1="3" x2="12" y2="15" />
-        </svg>
-      )
-    }
-    if (t === 'expenses') {
-      return (
-        <svg {...props}>
-          <path d="M6 4h11" />
-          <path d="M6 9h11" />
-          <path d="M6 14l7 6" />
-          <path d="M6 14h4a4 4 0 0 0 0-8" />
-        </svg>
-      )
-    }
-    if (t === 'retirement') {
-      return (
-        <svg {...props}>
-          <circle cx="12" cy="12" r="4" />
-          <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41" />
-        </svg>
-      )
-    }
-    return (
-      <svg {...props}>
-        <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z" />
-        <polyline points="17 21 17 13 7 13 7 21" />
-        <polyline points="7 3 7 8 15 8" />
-      </svg>
-    )
-  }
+
+
 
   /** Inline SVG dock icons (21px via CSS) — the draft's dock uses drawn
    *  icons, not text glyphs. Kept separate from navIcon() so the desktop
@@ -1554,7 +1530,7 @@ export default function App() {
             className="gt-icon-btn"
             onClick={() => {
               haptics.tap()
-              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [])
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [], readHarvestReminder())
               const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
               setNotifSeenSig(sig)
               try {
@@ -1571,7 +1547,7 @@ export default function App() {
               <path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0" />
             </svg>
             {(() => {
-              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [])
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [], readHarvestReminder())
               const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
               return items.length > 0 && notifSeenSig !== sig ? (
                 <span className="badge">{items.length}</span>
@@ -1579,7 +1555,7 @@ export default function App() {
             })()}
           </button>
           {user ? (
-            <div ref={userMenuRef} className="relative shrink-0">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 className="gt-avatar"
@@ -1602,91 +1578,6 @@ export default function App() {
                   (user.displayName || user.email || 'U').slice(0, 1).toUpperCase()
                 )}
               </button>
-              {userMenuOpen && (
-                <div
-                  className="absolute right-0 mt-2 w-64 rounded-2xl border p-3 shadow-xl z-40"
-                  style={{
-                    background: 'var(--bg-surface)',
-                    borderColor: 'var(--border-strong)',
-                    color: 'var(--text)',
-                  }}
-                >
-                  <div className="flex items-center gap-2.5">
-                      {user.photoURL && !photoError ? (
-                        <img
-                          src={user.photoURL}
-                          alt={user.displayName || 'Profile'}
-                          referrerPolicy="no-referrer"
-                          onError={() => setPhotoError(true)}
-                          className="h-9 w-9 shrink-0 rounded-lg object-cover"
-          />
-                      ) : (
-                        <span
-                          className="header-popover-span flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white"
-                          style={{ background: 'var(--gradient-brand)' }}
-                        >
-                          {(user.displayName || user.email || 'U').slice(0, 2).toUpperCase()}
-                        </span>
-                      )}
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold">{user.displayName || 'Signed in'}</p>
-                        <p className="truncate text-[11px]" style={{ color: 'var(--muted)' }}>
-                          {user.email}
-                        </p>
-                      </div>
-                    </div>
-                    <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
-                    <div className="space-y-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptics.tap()
-                          setTheme(theme === 'dark' ? 'light' : 'dark')
-                        }}
-                        className="header-popover-btn flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-medium transition hover:opacity-80"
-                        style={{ background: 'var(--input-bg)', color: 'var(--text)' }}
-                      >
-                        <span className="header-popover-span flex items-center gap-2">
-                          <span className="header-popover-span">{theme === 'dark' ? '☀' : '☾'}</span>
-                          <span>{theme === 'dark' ? 'Light theme' : 'Dark theme'}</span>
-                        </span>
-                        <span className="header-popover-span text-[10px] font-semibold" style={{ color: 'var(--muted)' }}>
-                          Switch
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          haptics.tap()
-                          setUserMenuOpen(false)
-                          setHelpOpen(true)
-                        }}
-                        className="header-popover-btn flex w-full items-center justify-between rounded-xl px-2.5 py-2 text-left text-xs font-medium transition hover:opacity-80"
-                        style={{ background: 'var(--input-bg)', color: 'var(--text)' }}
-                      >
-                        <span className="header-popover-span flex items-center gap-2">
-                          <span className="header-popover-span font-bold">?</span>
-                          <span>Help &amp; Glossary</span>
-                        </span>
-                        <span className="header-popover-span text-[10px]" style={{ color: 'var(--muted)' }}>
-                          →
-                        </span>
-                      </button>
-                    </div>
-                    <div className="my-2.5 h-px" style={{ background: 'var(--border)' }} />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setUserMenuOpen(false)
-                        void handleSignOut()
-                      }}
-                      className="header-popover-btn w-full rounded-xl px-3 py-2 text-left text-xs font-semibold transition hover:opacity-80"
-                      style={{ background: 'var(--rose-soft)', color: 'var(--rose)' }}
-                    >
-                      Sign out
-                    </button>
-                  </div>
-                )}
               </div>
             ) : (
               <button
@@ -1822,19 +1713,15 @@ export default function App() {
         {visitedTabs.has('dashboard') && (<div hidden={tab !== 'dashboard'}>
           <Dashboard
             isActive={tab === 'dashboard'}
-            user={user}
             holdings={visibleHoldings}
-            allHoldings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
             selectedGoalId={effectiveGoalId}
-            goalEvents={state.goalEvents ?? []}
             checkIns={state.checkIns ?? []}
             snapshotXirr={state.snapshotXirr}
             liveXirr={liveXirr}
             liveXirrScope={liveXirrInfo}
             lastNavRefresh={state.lastNavRefresh}
-            navFailedFunds={state.navFailedFunds}
             dayChange={dayChange}
             onSelectGoal={setSelectedGoalId}
             onOpenDaySheet={() => setChipSheetOpen(true)}
@@ -1846,15 +1733,12 @@ export default function App() {
             excludedSipIds={state.excludedSipIds ?? []}
             buyListDone={state.buyListDone ?? {}}
             onUpdateBuyListDone={(next) => update({ buyListDone: next })}
-            investLinks={state.investLinks ?? {}}
-            preferredBroker={state.preferredBroker ?? 'groww'}
             onOpenHolding={(id) => {
               pendingFocusScrollRef.current = true
               setFocusHoldingId(id)
               navigate({ tab: 'holdings', holdingId: id })
             }}
             onOpenGoal={(id) => {
-              setSelectedGoalId(id)
               navigate({ tab: 'goals', goalId: id })
             }}
             onAddFund={() => {
@@ -1939,7 +1823,6 @@ export default function App() {
               })
             }}
             onAddHolding={handleAddHolding}
-            onRefreshHoldingNav={refreshHoldingNav}
             onManageBuckets={(focus) => {
               const holding = focus.holdingId
                 ? state.holdings.find((h) => h.id === focus.holdingId)
@@ -2143,7 +2026,7 @@ export default function App() {
               if (demoModeRef.current) { setNotice('Exit demo first — deletes are blocked in demo.'); return }
               snapshot()
               const cascaded = deleteAllBucketsCascade()
-              update({ buckets: cascaded.buckets, allocations: cascaded.allocations, bucketsInitialized: true, fundGroups: [], goalEvents: [] })
+              update({ buckets: cascaded.buckets, allocations: cascaded.allocations, bucketsInitialized: true, goalEvents: [] })
               showNotice('All buckets deleted. Holdings and goals stay; linked money is now unassigned.', true)
             }}
             onDeleteCasHistoryOnly={async () => {
@@ -2191,7 +2074,6 @@ export default function App() {
             onUpdateSlabRate={(r) => updatePlanner({ slabRate: r })}
             onOpenEmergencyGoal={(goalId) => {
               if (goalId) {
-                setSelectedGoalId(goalId)
                 navigate({ tab: 'goals', goalId })
               } else {
                 goTab('goals')
@@ -2263,6 +2145,15 @@ export default function App() {
             onOpenProfile={() => setProfileOpen(true)}
             onOpenAuth={() => setAuthModalOpen(true)}
             onSignOut={() => void handleSignOut()}
+            canInstall={installPrompt != null}
+            onInstall={() => {
+              const p = installPrompt
+              if (!p) return
+              void p.prompt().then(async () => {
+                await p.userChoice.catch(() => null)
+                setInstallPrompt(null)
+              })
+            }}
           />
         </div>)}
         </div>
@@ -2284,7 +2175,7 @@ export default function App() {
                 <button
                   type="button"
                   className="gt-fab"
-                  onClick={() => goTab('cas', 'primary')}
+                  onClick={() => goTabRoot('cas', 'primary')}
                   aria-current={isActive ? 'page' : undefined}
                   aria-label="Upload CAS"
                   title="Upload CAS"
@@ -2301,7 +2192,7 @@ export default function App() {
             <button
               key={t}
               type="button"
-              onClick={() => goTab(t, 'tap')}
+              onClick={() => goTabRoot(t, 'tap')}
               className={`nav-tab${isActive ? ' on' : ''}`}
               aria-current={isActive ? 'page' : undefined}
               aria-label={meta.label}
@@ -2410,7 +2301,7 @@ export default function App() {
       <NotificationsSheet
         open={notifOpen}
         onClose={() => setNotifOpen(false)}
-        items={buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [])}
+        items={buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [], readHarvestReminder())}
       />
 
       {/* Header chip sheet: today's change, fund by fund. */}

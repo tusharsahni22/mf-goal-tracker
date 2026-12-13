@@ -1,4 +1,4 @@
-import type { AppState, Goal, Holding, ParsedHolding } from './types'
+import type { AppState, Holding, ParsedHolding } from './types'
 import { getIdToken } from './firebase'
 
 export interface CasSnapshotRecord {
@@ -58,23 +58,6 @@ export async function saveCloudState(state: AppState): Promise<{ ok: boolean; up
   return authedFetch('/api/state', {
     method: 'PUT',
     body: JSON.stringify({ state }),
-  })
-}
-
-export async function fetchCloudGoals(): Promise<{ goals: Goal[] }> {
-  return authedFetch('/api/goals', { method: 'GET' })
-}
-
-export async function saveIndividualGoal(goal: Goal): Promise<{ ok: boolean; goal: Goal }> {
-  return authedFetch('/api/goals', {
-    method: 'POST',
-    body: JSON.stringify({ goal }),
-  })
-}
-
-export async function deleteIndividualGoal(id: string): Promise<{ ok: boolean; deletedId: string }> {
-  return authedFetch(`/api/goals?id=${encodeURIComponent(id)}`, {
-    method: 'DELETE',
   })
 }
 

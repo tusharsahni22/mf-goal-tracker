@@ -58,7 +58,6 @@ export interface Holding {
   compoundingPerYear?: number
   maturityDate?: string
   monthlyContribution?: number
-  yearlyContribution?: number
   tenureMonths?: number
   stockPrice?: number
   ppfExtensions?: number
@@ -67,24 +66,12 @@ export interface Holding {
   epfServiceYears?: number
   fdPayout?: 'cumulative' | 'payout'
   rdPaidInstalments?: number
-  /** Active SIP tracking (Phase 5). */
-  sipAmount?: number
-  sipDay?: number
   /** Family / household member owner (Phase 9). */
   memberId?: string
-  /** US shares / SGB fields (Phase 10). */
-  currency?: 'INR' | 'USD'
-  usdPrice?: number
-  usdPrevPrice?: number
-  fxRate?: number
-  isSgb?: boolean
-  sgbIssuePrice?: number
-  /** Bank account & precious metal fields. */
-  bankAccountType?: 'savings' | 'salary' | 'current' | 'sweep'
+  /** Precious metal fields. */
   metalPurity?: string
   metalGrams?: number | null
   metalPricePerGram?: number | null
-  metalPriceUpdatedAt?: string | null
   purchaseDate?: string | null
   /** Hidden from totals and main list until "Show hidden" is toggled. */
   hidden?: boolean
@@ -183,45 +170,6 @@ export interface SipEntry {
   source: 'cas' | 'manual'
 }
 
-export interface FundGroup {
-  id: string
-  name: string
-  rebalance: 'never' | 'quarterly' | 'half-yearly' | 'yearly'
-  members: { schemeCode: number; name: string; weightPct: number }[]
-}
-
-export interface ExpenseAccount {
-  id: string
-  name: string
-  kind: 'bank' | 'card' | 'cash' | 'wallet'
-  balance: number
-}
-
-export interface LoanItem {
-  id: string
-  name: string
-  principal: number
-  annualRatePct: number
-  tenureMonths: number
-  monthsPaid?: number
-  prepayment?: number
-  prepaymentMode?: 'reduce-tenure' | 'reduce-emi'
-}
-
-export interface RecurringExpenseRule {
-  id: string
-  category: string
-  amount: number
-  dayOfMonth: number
-  note?: string
-}
-
-export interface HouseholdMember {
-  id: string
-  name: string
-  relationship: string
-}
-
 /** Monte Carlo return/volatility assumptions per asset class (% p.a.). */
 export interface McAssumptions {
   equity: { returnPct: number; volPct: number }
@@ -279,22 +227,10 @@ export interface AppState {
   bucketsInitialized?: boolean
   /** Expense Tracker entries (local only). Empty until the user adds some. */
   expenses?: Expense[]
-  /** Monthly budget per expense category (₹/month). */
-  expenseBudgets?: Record<string, number>
   /** Plain-language log of moves between goals (newest first, capped at 20). */
   goalEvents?: GoalEvent[]
   /** Local-only check-in dates (YYYY-MM-DD) — a day counts when the app was opened and NAV refreshed. */
   checkIns?: string[]
-  /** Phase 5: Active SIPs */
-  sips?: SipEntry[]
-  /** Phase 7: Fund Groups */
-  fundGroups?: FundGroup[]
-  /** Phase 8: Accounts, Loans, Recurring Expense Rules */
-  expenseAccounts?: ExpenseAccount[]
-  loans?: LoanItem[]
-  recurringExpenses?: RecurringExpenseRule[]
-  /** Phase 9: Family / Household members */
-  householdMembers?: HouseholdMember[]
   /** Snapshot before combining duplicate folios so Undo works across devices. */
   preCombine?: { holdings: Holding[]; allocations: Allocations; buckets?: Bucket[] } | null
   /** Date of birth (YYYY-MM-DD) for the Retirement tab's age maths. Defaults to 22/07/2000. */

@@ -3,6 +3,7 @@ import type { Goal } from '../lib/types'
 import { inrShort, pct } from '../lib/format'
 import { haptics } from '../lib/haptics'
 import { goalEmoji } from '../lib/goalIcons'
+import { toggleHomeFilter } from '../lib/homeFilter'
 
 /**
  * Goal selector chips — the header pill follows this selection.
@@ -19,6 +20,7 @@ export default function GoalSelector({
   showAll = false,
   allProgress = 0,
   allTarget = 0,
+  hideAmounts = false,
 }: {
   goals: Goal[]
   selectedId: string | null
@@ -27,14 +29,18 @@ export default function GoalSelector({
   showAll?: boolean
   allProgress?: number
   allTarget?: number
+  /** Hide-amounts mode: mask progress % and target (fault 51). */
+  hideAmounts?: boolean
 }) {
   const listRef = useRef<HTMLDivElement>(null)
   // Smooth-slide the selected chip into view when the selection changes.
+  // Not on Home (showAll): "All goals" must stay visible so the filter
+  // can always be cleared (fault 62).
   useEffect(() => {
-    if (!selectedId) return
+    if (!selectedId || showAll) return
     const el = listRef.current?.querySelector(`[data-goal-id="${selectedId}"]`)
     el?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' })
-  }, [selectedId])
+  }, [selectedId, showAll])
 
   if (goals.length === 0) return null
   return (
@@ -56,25 +62,26 @@ export default function GoalSelector({
             onSelect(null)
           }}
           className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-semibold"
-          style={
-            selectedId === null
+          style={{
+            minHeight: 44,
+            ...(selectedId === null
               ? {
                   background: 'var(--gradient-brand)',
                   borderColor: 'transparent',
                   color: 'var(--on-primary)',
                   boxShadow: '0 6px 18px var(--primary-glow)',
                 }
-              : { borderColor: 'var(--border-strong)', background: 'var(--card)', color: 'var(--text-2)' }
-          }
+              : { borderColor: 'var(--border-strong)', background: 'var(--card)', color: 'var(--text-2)' }),
+          }}
         >
           <span>All goals</span>
           <span
             className="rounded-full px-1.5 py-0.5 text-[10px] font-bold"
             style={selectedId === null ? { background: 'var(--on-primary-soft)', color: 'var(--on-primary)' } : { background: 'var(--accent-soft)', color: 'var(--primary)' }}
           >
-            {pct(allProgress)}
+            {hideAmounts ? '••%' : pct(allProgress)}
           </span>
-          <span style={{ opacity: 0.75 }}>{inrShort(allTarget)}</span>
+          <span style={{ opacity: 0.75 }}>{hideAmounts ? '₹••' : inrShort(allTarget)}</span>
         </button>
       )}
       {goals.map((g) => {
@@ -87,19 +94,20 @@ export default function GoalSelector({
             aria-selected={active}
             onClick={() => {
               haptics.selection()
-              onSelect(g.id)
+              onSelect(showAll ? toggleHomeFilter(selectedId, g.id) : g.id)
             }}
             className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border px-3.5 py-2 text-xs font-semibold"
-            style={
-              active
+            style={{
+              minHeight: 44,
+              ...(active
                 ? {
                     background: 'var(--gradient-brand)',
                     borderColor: 'transparent',
                     color: 'var(--on-primary)',
                     boxShadow: '0 6px 18px var(--primary-glow)',
                   }
-                : { borderColor: 'var(--border-strong)', background: 'var(--card)', color: 'var(--text-2)' }
-            }
+                : { borderColor: 'var(--border-strong)', background: 'var(--card)', color: 'var(--text-2)' }),
+            }}
           >
             <span aria-hidden="true">{goalEmoji(g)}</span>
             <span>{g.name}</span>
@@ -107,9 +115,9 @@ export default function GoalSelector({
               className="rounded-full px-1.5 py-0.5 text-[10px] font-bold"
               style={active ? { background: 'var(--on-primary-soft)', color: 'var(--on-primary)' } : { background: 'var(--accent-soft)', color: 'var(--primary)' }}
             >
-              {pct(progressById[g.id] ?? 0)}
+              {hideAmounts ? '••%' : pct(progressById[g.id] ?? 0)}
             </span>
-            <span style={{ opacity: 0.75 }}>{inrShort(g.targetAmount)}</span>
+            <span style={{ opacity: 0.75 }}>{hideAmounts ? '₹••' : inrShort(g.targetAmount)}</span>
           </button>
         )
       })}

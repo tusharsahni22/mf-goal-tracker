@@ -2,10 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Allocations, AssetType, Bucket, Goal, Holding, InterestRatesConfig } from '../lib/types'
 import { classifyHolding, dayChangeForHolding } from '../lib/analysis'
-import { fmtDate, inr, inrShort, localDateString, pct, uid } from '../lib/format'
+import { fmtDate, inr, localDateString, pct, uid } from '../lib/format'
 import { realXirr } from '../lib/cpi'
 import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
-import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp, nearestCardIndex } from '../lib/uiGuards'
 import { brokerDisplayName } from '../lib/broker'
@@ -43,8 +42,6 @@ import {
 import { fetchLiveMetalPrices, type LiveMetalPrices } from '../lib/metals'
 import HoldingChart from './HoldingChart'
 import ConfirmSheet from './ConfirmSheet'
-import { Collapsible } from './Accordion'
-import Explain from './Explain'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
 import { goalSelectLabel } from '../lib/pickerLabels'
@@ -188,10 +185,8 @@ export default function HoldingsTab({
   goals,
   allocations,
   buckets,
-  onUpdateAllocations,
   onUpdateHoldings,
   onAddHolding,
-  onRefreshHoldingNav,
   onManageBuckets,
   onPreviewTax,
   onImportCas,
@@ -218,12 +213,10 @@ export default function HoldingsTab({
   /** Current buckets — the routing layer. */
   buckets: Bucket[]
   /** Only used by the combine-fallback path (App always passes onCombineHoldings). Goal splits live in buckets now. */
-  onUpdateAllocations?: (a: Allocations) => void
   onUpdateHoldings: (h: Holding[]) => void
   /** Add a holding; the app routes it into the chosen goal's bucket and fetches its NAV. */
   onAddHolding: (h: Holding, goalId?: string | null) => void
   /** Re-fetch the latest NAV for one holding (used for the pending-NAV retry and after linking a scheme). */
-  onRefreshHoldingNav?: (holding: Holding) => void
   /** Open the Analysis bucket editor scoped to a holding (fault 35). */
   onManageBuckets?: (focus: BucketFocus) => void
   onPreviewTax?: (holdingId: string) => void
@@ -281,33 +274,13 @@ export default function HoldingsTab({
       }, 60)
     }
   }, [showAdd])
-  const [linkingId, setLinkingId] = useState<string | null>(null)
-  const [linkQuery, setLinkQuery] = useState('')
-  const [linkResults, setLinkResults] = useState<SchemeSearchResult[]>([])
   const [assignGoal, setAssignGoal] = useState('')
-  const [expandedChart, setExpandedChart] = useState<string | null>(null)
-  const [expandedOrders, setExpandedOrders] = useState<string | null>(null)
-  /** The ONE expanded holding — collapsed rows expand one at a time. */
-  const [expandedId, setExpandedId] = useState<string | null>(null)
-  const toggleHolding = (id: string) => {
-    setExpandedId((cur) => (cur === id ? null : id))
-    // Chart / orders are sub-sections of the expanded holding only.
-    setExpandedChart(null)
-    setExpandedOrders(null)
-  }
   const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null)
   const [editDraft, setEditDraft] = useState<ReturnType<typeof holdingEditDraft>>({
     name: '',
     invested: '',
     currentValue: '',
     units: '', rate: '', tenure: '', maturity: '', account: '', ticker: '', grams: '', purity: '', monthly: '', nominee: '',
-  })
-  const [newOrder, setNewOrder] = useState<{ date: string; kind: 'buy' | 'sell'; amount: string; units: string; note: string }>({
-    date: localDateString(),
-    kind: 'buy',
-    amount: '',
-    units: '',
-    note: '',
   })
   // In-app confirms (no window.confirm — native dialogs are auto-dismissed by automated browsers).
   const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null)
@@ -320,18 +293,15 @@ export default function HoldingsTab({
       return false
     }
   })
-  const [retryingId, setRetryingId] = useState<string | null>(null)
   const [assetType, setAssetType] = useState<AssetType>('mf')
   const [assetName, setAssetName] = useState('')
   const [assetRate, setAssetRate] = useState('')
   const [assetCompounding, setAssetCompounding] = useState('4')
   const [assetMaturityDate, setAssetMaturityDate] = useState('')
   const [assetMonthly, setAssetMonthly] = useState('')
-  const [assetYearly, setAssetYearly] = useState('')
   const [assetTenureMonths, setAssetTenureMonths] = useState('')
   const [assetCurrentVal, setAssetCurrentVal] = useState('')
   const [assetStockPrice, setAssetStockPrice] = useState('')
-  const [bankAccountType, setBankAccountType] = useState<'savings' | 'salary' | 'current' | 'sweep'>('savings')
   const [bankAccountRef, setBankAccountRef] = useState('')
   const [metalPurity, setMetalPurity] = useState('24K')
   const [metalGrams, setMetalGrams] = useState('')
@@ -360,7 +330,6 @@ export default function HoldingsTab({
   }, [showAdd, assetType])
   const [listSearch, setListSearch] = useState('')
   const [listType, setListType] = useState<'all' | 'equity' | 'debt' | 'metal' | 'bank'>('all')
-  const [listLink, setListLink] = useState<'all' | 'linked' | 'unassigned'>('all')
   const [listSort, setListSort] = useState<'current' | 'gain' | 'gainPct' | 'invested' | 'name'>('current')
   const [localShowZeroValue, setLocalShowZeroValue] = useState(false)
   const showZeroValue = showZeroValueProp ?? localShowZeroValue
@@ -426,18 +395,6 @@ export default function HoldingsTab({
       } else if (listType === 'equity') {
         if (classifyHolding(h) !== 'equity') return false
       }
-      if (listLink !== 'all') {
-        const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
-        const sourceHoldings = sourceIds
-          .map((id) => holdings.find((x) => x.id === id))
-          .filter((x): x is Holding => Boolean(x))
-        const linkedPct = combinedLinkShares(
-          sourceHoldings.length > 0 ? sourceHoldings : [h],
-          buckets,
-        ).assignedPct
-        if (listLink === 'linked' && linkedPct <= 0) return false
-        if (listLink === 'unassigned' && linkedPct >= 100) return false
-      }
       if (!q) return true
       const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
       const sourceHoldings = sourceIds
@@ -468,7 +425,7 @@ export default function HoldingsTab({
       }
       return b.currentValue - a.currentValue
     })
-  }, [displayHoldings, sourceIdsByPrimaryId, buckets, holdings, allocations, goals, listSearch, listType, listLink, listSort])
+  }, [displayHoldings, sourceIdsByPrimaryId, buckets, holdings, allocations, goals, listSearch, listType, listSort])
 
   const [activeAssetIdx, setActiveAssetIdx] = useState(0)
   const [openFund, setOpenFund] = useState<FundDetailSelection | null>(null)
@@ -592,7 +549,6 @@ export default function HoldingsTab({
   const currentTotal = counted.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
   const gainTotal = currentTotal - knownInvested
   const gainTotalPct = knownInvested > 0 ? (gainTotal / knownInvested) * 100 : 0
-  const withUnits = activeHoldings.filter((h) => h.units != null).length
   // MF holdings whose units / purchase history only a CAS can supply.
   const needsCasHoldings = activeHoldings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.units == null)
 
@@ -735,14 +691,13 @@ export default function HoldingsTab({
     }
   }, [openAssetScreenId, holdings])
 
-  const doSearch = async (q: string, forLink: string | null) => {
+  const doSearch = async (q: string) => {
     if (q.trim().length < 3) return
     setSearching(true)
     setSearchError('')
     try {
       const r = await searchSchemes(q.trim())
-      if (forLink) setLinkResults(r)
-      else setResults(r)
+      setResults(r)
       if (r.length === 0) setSearchError('No schemes found for that name — try a shorter name (e.g. “Parag Parikh Flexi”).')
     } catch (e) {
       setSearchError(e instanceof Error ? e.message : 'Search failed — check your connection and try again.')
@@ -867,14 +822,11 @@ export default function HoldingsTab({
         compoundingPerYear: parseInt(assetCompounding, 10) || undefined,
         maturityDate: assetMaturityDate || undefined,
         monthlyContribution: parseFloat(assetMonthly) || undefined,
-        yearlyContribution: parseFloat(assetYearly) || undefined,
         tenureMonths: parseInt(assetTenureMonths, 10) || undefined,
         stockPrice: parseFloat(assetStockPrice) || undefined,
-        bankAccountType: assetType === 'bank' ? bankAccountType : undefined,
         metalPurity: isMetal ? metalPurity : undefined,
         metalGrams: isMetal && grams > 0 ? grams : undefined,
         metalPricePerGram: isMetal && liveSpot > 0 ? liveSpot : undefined,
-        metalPriceUpdatedAt: isMetal && liveMetals?.updatedAt ? liveMetals.updatedAt : undefined,
         purchaseDate: isMetal ? (purchaseDate || localDateString()) : undefined,
         transactions:
           isMetal && (inv > 0 || cur > 0)
@@ -1441,7 +1393,7 @@ export default function HoldingsTab({
                   className="flex-1 rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
                 />
                 <button
-                  onClick={() => doSearch(query, null)}
+                  onClick={() => doSearch(query)}
                   disabled={searching}
                   className="rounded-lg px-4 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
                 >
@@ -1556,22 +1508,6 @@ export default function HoldingsTab({
 
               {assetType === 'bank' && (
                 <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="text-xs font-medium text-[var(--muted)]">
-                    Account type
-                    <div className="mt-1">
-                      <SegmentedSelect
-                        value={bankAccountType}
-                        options={[
-                          { value: 'savings', label: 'Savings' },
-                          { value: 'salary', label: 'Salary' },
-                          { value: 'current', label: 'Current' },
-                          { value: 'sweep', label: 'Sweep FD' },
-                        ]}
-                        onChange={(v) => setBankAccountType(v as 'savings' | 'salary' | 'current' | 'sweep')}
-                        ariaLabel="Bank account type"
-                      />
-                    </div>
-                  </div>
                   <label className="text-xs font-medium text-[var(--muted)]">
                     Account last 4 digits / ref (optional — add multiple accounts)
                     <input
@@ -1929,7 +1865,7 @@ export default function HoldingsTab({
       )}
 
       {activeHoldings.length > 0 && filteredSortedHoldings.length === 0 && (() => {
-        const heading = noMatchHeading(listSearch, listType !== 'all' || listLink !== 'all')
+        const heading = noMatchHeading(listSearch, listType !== 'all')
         return (
           <div className="gt-empty">
             <b>{heading.title}</b>

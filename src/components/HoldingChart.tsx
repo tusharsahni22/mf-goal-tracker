@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { Holding } from '../lib/types'
-import { inr, inrShort, pct } from '../lib/format'
+import { inr, inrShort } from '../lib/format'
 import { useNavHistories } from '../lib/useNavHistory'
 import { portfolioValueSeries, toMs } from '../lib/charts'
 import { LineChart } from './charts'
@@ -35,8 +35,6 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     return pts.filter((p) => p.date >= firstTxnDate)
   }, [holding, hist])
 
-  const gain = holding.currentValue - holding.invested
-  const gainPct = holding.invested > 0 ? (gain / holding.invested) * 100 : 0
 
   if (holding.schemeCode == null) {
     return (
