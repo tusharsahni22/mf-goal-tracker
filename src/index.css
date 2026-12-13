@@ -3988,8 +3988,27 @@ button.gt-toggle:disabled {
   flex: 1 1 100%;
   margin: 0;
   /* Disabled-reason hint sits under the button row, so Save + Cancel
-     stay side by side and the footer stays short. */
+     stay side by side and the footer stays short. It renders ONLY while
+     the primary button is disabled (owner, 14 Dec 2026 — no enabled-state
+     filler like "Ready to save."), and fades/slides in so the sticky
+     footer grows by one line smoothly instead of jumping. */
   order: 3;
+  animation: gt-sheet-hint-in 160ms ease-out;
+}
+@keyframes gt-sheet-hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gt-sheet-actions > p {
+    animation: none;
+  }
 }
 /* StyledSelect mobile picker: flex-column panel, footer pinned below the
    scrolling option list (no sticky needed). */

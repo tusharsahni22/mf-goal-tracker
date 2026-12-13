@@ -287,3 +287,12 @@ describe('owner navigation rule — tab tap drops child history, Back remembers'
     expect(app).toContain('gtSeq')
   })
 })
+
+describe('sheet footer hint — disabled reason only, no enabled filler', () => {
+  it('bucket editor shows no "Ready to save." line when Save is enabled', () => {
+    const analysis = src('../../components/AnalysisTab.tsx')
+    expect(analysis).not.toContain("'Ready to save.'")
+    expect(analysis).toContain('const hint = canSave')
+    expect(analysis).toContain('{hint && <p className="gt-sub">{hint}</p>}')
+  })
+})

@@ -1865,14 +1865,15 @@ export default function AnalysisTab({
           })
           setBucketDraft(null)
         }
-        const hint =
-          selectedHoldings.length === 0
+        // Disabled-reason hint only (owner, 14 Dec 2026): when Save is
+        // enabled there is no hint line at all — no "Ready to save." filler.
+        const hint = canSave
+          ? null
+          : selectedHoldings.length === 0
             ? 'Add at least one holding.'
             : errors.length > 0
               ? errors[0]
-              : !bucketDraft.name.trim()
-                ? 'Give the bucket a name to finish.'
-                : 'Ready to save.'
+              : 'Give the bucket a name to finish.'
 
         return portalIfActive(
           <div
@@ -2073,9 +2074,7 @@ export default function AnalysisTab({
                 />
               </div>
               <div className="gt-sheet-actions">
-              <p className="gt-sub">
-                {hint}
-              </p>
+              {hint && <p className="gt-sub">{hint}</p>}
               <button type="button" className="gt-btn" disabled={!canSave} onClick={saveDraft}>
                 {bucketDraft.id ? 'Save changes' : 'Create bucket'}
               </button>
