@@ -1,10 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { fmtDate, inr, pct, signedInr } from '../lib/format'
 import {
   computeMoneySaver,
   insuranceMultiple,
   type FundVerdict,
 } from '../lib/moneySaver'
+import {
+  moneySaverStatuses,
+  type MoneySaverSectionId,
+  type MoneySaverStatus,
+} from '../lib/moneySaverStatus'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 
 interface MoneySaverTabProps {
@@ -42,18 +47,150 @@ function loadTakeHome(): number | null {
   }
 }
 
-function SectionHead({ n, title, sub }: { n: number; title: string; sub: string }) {
+type SaverIconName =
+  | 'plan'
+  | 'tax'
+  | 'nominee'
+  | 'health'
+  | 'duplicates'
+  | 'maturity'
+  | 'safety'
+  | 'behind'
+
+function SaverIcon({ name }: { name: SaverIconName }) {
+  const paths: Record<SaverIconName, ReactNode> = {
+    plan: <path d="M19 5 5 19M7.5 9a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm9 11a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />,
+    tax: <path d="M7 3h10v18l-2-1.5L13 21l-2-1.5L9 21l-2-1.5V3Zm3 5h4m-4 4h4m-4 4h2" />,
+    nominee: <path d="M16 19a4 4 0 0 0-8 0m4-6a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7 6a4 4 0 0 0-3-3.9M17.5 6.1a3.5 3.5 0 0 1 0 6.8" />,
+    health: <path d="M3 12h4l2.5-6 4 11 2.5-5H21" />,
+    duplicates: <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />,
+    maturity: <path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm0 5h15M8 3v4m8-4v4" />,
+    safety: <path d="M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Zm-3 8 2 2 4-4" />,
+    behind: <path d="M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z" />,
+  }
   return (
+    <svg
+      width="19"
+      height="19"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.9"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {paths[name]}
+    </svg>
+  )
+}
+
+const STATUS_META: Record<
+  MoneySaverStatus,
+  { label: string; pill: string; iconTone: string; dot: string }
+> = {
+  'act-now': { label: 'Act now', pill: 'gt-pill-red', iconTone: 'red', dot: 'var(--red)' },
+  'check-soon': { label: 'Check soon', pill: 'gt-pill-amber', iconTone: 'amber', dot: 'var(--amber)' },
+  'all-good': { label: 'All good', pill: 'gt-pill-green', iconTone: 'green', dot: 'var(--green)' },
+}
+
+function SaverSection({
+  id,
+  icon,
+  title,
+  summary,
+  status,
+  open,
+  onToggle,
+  children,
+}: {
+  id: MoneySaverSectionId
+  icon: SaverIconName
+  title: string
+  summary: string
+  status: MoneySaverStatus
+  open: boolean
+  onToggle: () => void
+  children: ReactNode
+}) {
+  const meta = STATUS_META[status]
+  const expandable = status !== 'all-good'
+  const summaryContent = (
     <>
-      <div className="gt-sec-head">
-        <h3>
-          {n}. {title}
-        </h3>
-      </div>
-      <p className="gt-sub" style={{ marginTop: 2 }}>
-        {sub}
-      </p>
+      <span className={`ic gt-ic-${meta.iconTone}`} aria-hidden="true">
+        <SaverIcon name={icon} />
+      </span>
+      <span className="main">
+        <b>{title}</b>
+        <span>{summary}</span>
+      </span>
+      <span className={`gt-pill ${meta.pill}`}>
+        <span
+          aria-hidden="true"
+          style={{ width: 7, height: 7, borderRadius: '50%', background: meta.dot, flex: '0 0 auto' }}
+        />
+        {meta.label}
+      </span>
+      {expandable && (
+        <span className="chev" aria-hidden="true">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.9"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            style={{ transform: open ? 'rotate(90deg)' : undefined, transition: 'transform 160ms ease' }}
+          >
+            <path d="m9 5 7 7-7 7" />
+          </svg>
+        </span>
+      )}
     </>
+  )
+
+  return (
+    <section style={{ borderTop: '1px solid var(--border)' }}>
+      {expandable ? (
+        <button
+          type="button"
+          className="gt-row"
+          aria-expanded={open}
+          aria-controls={`money-saver-${id}`}
+          onClick={onToggle}
+          style={{ minHeight: 64 }}
+        >
+          {summaryContent}
+        </button>
+      ) : (
+        <div className="gt-row" style={{ minHeight: 64 }}>
+          {summaryContent}
+        </div>
+      )}
+      {expandable && open && (
+        <div id={`money-saver-${id}`} style={{ padding: '2px 0 18px' }}>
+          {children}
+        </div>
+      )}
+    </section>
+  )
+}
+
+function PlainIntro({ children }: { children: ReactNode }) {
+  return (
+    <p className="gt-sub" style={{ margin: '2px 0 10px' }}>
+      {children}
+    </p>
+  )
+}
+
+function WhatToDo({ children }: { children: ReactNode }) {
+  return (
+    <p className="gt-sub" style={{ marginTop: 12 }}>
+      <b style={{ color: 'var(--text)' }}>What to do:</b> {children}
+    </p>
   )
 }
 
@@ -87,6 +224,7 @@ export default function MoneySaverTab({
   const [cover, setCover] = useState<number | null>(loadCover)
   const [coverDraft, setCoverDraft] = useState('')
   const [expenseDraft, setExpenseDraft] = useState('')
+  const [openSection, setOpenSection] = useState<MoneySaverSectionId | null>(null)
   const takeHome = useMemo(loadTakeHome, [])
 
   const r = useMemo(
@@ -105,6 +243,78 @@ export default function MoneySaverTab({
 
   const multiple = insuranceMultiple(cover, takeHome)
   const best = r.tax.harvest.bestCandidate
+  const statuses = moneySaverStatuses(r, cover, multiple)
+  const actNowCount = Object.values(statuses).filter((status) => status === 'act-now').length
+  const toggleSection = (id: MoneySaverSectionId) =>
+    setOpenSection((current) => (current === id ? null : id))
+
+  const taxOpportunity =
+    (r.tax.harvest.hasWorthwhileHarvest ? (best?.taxSaved ?? 0) : 0) +
+    r.tax.estLossBookingSaving
+  const watchCount = r.fundHealth.filter((row) => row.verdict === 'watch').length
+  const healthCheckCount = r.fundHealth.filter((row) => row.verdict !== 'keep').length
+  const duplicateFolioCount = r.overlap.reduce((sum, group) => sum + group.count, 0)
+  const nearestMaturity = r.maturity.rows[0]
+  const rescueMonthlyFix = r.rescue.reduce(
+    (sum, row) => sum + (row.currentSip > 0 ? row.extraSip : row.sipNeededTotal),
+    0,
+  )
+
+  const summaries: Record<MoneySaverSectionId, string> = {
+    plan:
+      r.regularLeak.rows.length === 0
+        ? 'All mutual funds are already Direct · ₹0 extra yearly charges found'
+        : `You may lose about ${inr(r.regularLeak.totalEstLeakPerYear)}/year in extra charges`,
+    tax:
+      taxOpportunity > 0
+        ? `Save about ${inr(taxOpportunity)} tax · ${inr(r.tax.exemptionRemaining)} tax-free long-term gains left`
+        : r.tax.exemptionRemaining > 0 && r.tax.unrealisedLtcg > 0
+          ? `${inr(r.tax.exemptionRemaining)} tax-free long-term gains left until ${fmtDate(r.tax.fyEndDate)}`
+          : r.tax.totalEstFdTds > 0
+            ? `Estimated FD tax deducted by banks: ${inr(r.tax.totalEstFdTds)}/year`
+            : `No tax-saving action found · next advance-tax date ${fmtDate(r.tax.nextAdvanceTaxDate)}`,
+    nominee:
+      r.nominee.missing.length === 0
+        ? 'Every holding has a nominee recorded'
+        : `${r.nominee.missing.length} holding${r.nominee.missing.length === 1 ? '' : 's'} ha${r.nominee.missing.length === 1 ? 's' : 've'} no nominee`,
+    'fund-health':
+      r.fundHealth.length === 0
+        ? 'No mutual funds to check yet'
+        : watchCount > 0
+          ? `${watchCount} fund${watchCount === 1 ? '' : 's'} need${watchCount === 1 ? 's' : ''} watching`
+          : healthCheckCount > 0
+            ? `${healthCheckCount} fund${healthCheckCount === 1 ? '' : 's'} need${healthCheckCount === 1 ? 's' : ''} more history or time`
+            : 'Every checked fund is beating inflation',
+    duplicates:
+      r.overlap.length === 0
+        ? 'No duplicate folios found'
+        : `${r.overlap.length} scheme${r.overlap.length === 1 ? '' : 's'} held in ${duplicateFolioCount} folios`,
+    maturity: nearestMaturity
+      ? nearestMaturity.daysLeft < 0
+        ? `${nearestMaturity.name} matured on ${fmtDate(nearestMaturity.maturityDate)}`
+        : nearestMaturity.daysLeft === 0
+          ? `${nearestMaturity.name} matures today`
+          : `${nearestMaturity.name} matures in ${nearestMaturity.daysLeft} days`
+      : r.maturity.missingDateCount > 0
+        ? `${r.maturity.missingDateCount} entr${r.maturity.missingDateCount === 1 ? 'y needs' : 'ies need'} a maturity date`
+        : 'No maturity dates recorded',
+    safety:
+      cover == null
+        ? r.emergency.monthsCover != null
+          ? `Emergency money covers ${r.emergency.monthsCover.toFixed(1)} months · term cover not added`
+          : 'Term cover not added · add monthly expenses to see emergency cover'
+        : r.emergency.monthsCover == null
+          ? 'Add monthly expenses to see emergency cover'
+          : r.emergency.monthsCover < r.emergency.targetMonths
+            ? `Emergency money covers ${r.emergency.monthsCover.toFixed(1)} of ${r.emergency.targetMonths} months`
+            : multiple != null && multiple < 10
+              ? `Term cover is ${multiple.toFixed(1)}× yearly take-home`
+              : `Emergency money covers ${r.emergency.monthsCover.toFixed(1)} months · term cover added`,
+    'behind-goals':
+      r.rescue.length === 0
+        ? 'Every goal is funded or on track'
+        : `${r.rescue.length} goal${r.rescue.length === 1 ? '' : 's'} behind · add about ${inr(rescueMonthlyFix)}/month`,
+  }
 
   const saveCover = () => {
     const v = Number(coverDraft.replace(/[^0-9.]/g, ''))
@@ -126,20 +336,34 @@ export default function MoneySaverTab({
   }
 
   return (
-    <div>
-      <div className="gt-hero-label">Money saver</div>
-      <div className="gt-hero-num">{inr(r.heroEstSavingPerYear)}/yr</div>
-      <p className="gt-sub" style={{ marginTop: 6 }}>
-        Estimated saving + tax protected if you act on the checks below. Estimate from your
-        holdings — each section shows its basis.
-      </p>
+    <div style={{ paddingBottom: 96 }}>
+      <div className="gt-banner gold" style={{ marginTop: 0 }}>
+        <div className="gt-hero-label">Money you can save</div>
+        <div className="gt-hero-num">{inr(r.heroEstSavingPerYear)}/yr</div>
+        <p>
+          Estimated saving from switching to cheaper plans, booking tax-free gains and using
+          losses.
+          {actNowCount > 0
+            ? ` ${actNowCount} check${actNowCount === 1 ? '' : 's'} need${actNowCount === 1 ? 's' : ''} action now.`
+            : ' Nothing needs action right now.'}
+        </p>
+      </div>
+      <div style={{ marginTop: 18 }}>
 
-      {/* 1. Regular → Direct leak */}
-      <SectionHead
-        n={1}
-        title="Regular → Direct leak"
-        sub="Expense-ratio leak per fund, every year, zero market risk."
-      />
+      {/* 1. Cheaper plan switch */}
+      <SaverSection
+        id="plan"
+        icon="plan"
+        title="Cheaper plan switch"
+        summary={summaries.plan}
+        status={statuses.plan}
+        open={openSection === 'plan'}
+        onToggle={() => toggleSection('plan')}
+      >
+        <PlainIntro>
+          Direct plans charge less than Regular plans for the same fund. The difference is taken
+          from your returns every year.
+        </PlainIntro>
       {r.regularLeak.rows.length === 0 ? (
         <div className="gt-banner green">
           <b>₹0 leak — you are on Direct ✓</b>
@@ -189,19 +413,31 @@ export default function MoneySaverTab({
             Switch checklist: exit load first, then tax (short vs long term), switch within the
             same AMC where possible, and move the SIP to the Direct plan.
           </p>
+          <WhatToDo>
+            check exit load and tax first, then switch each Regular plan to Direct and move its SIP.
+          </WhatToDo>
         </>
       )}
+      </SaverSection>
 
-      {/* 2. Tax calendar + loss harvest */}
-      <SectionHead
-        n={2}
-        title="Tax calendar + loss harvest"
-        sub="Never miss the 31 Mar exemption, advance tax or TDS."
-      />
+      {/* 2. Tax saving */}
+      <SaverSection
+        id="tax"
+        icon="tax"
+        title="Tax saving"
+        summary={summaries.tax}
+        status={statuses.tax}
+        open={openSection === 'tax'}
+        onToggle={() => toggleSection('tax')}
+      >
+        <PlainIntro>
+          You can book up to {inr(r.tax.exemptionLimit)} of long-term gains tax-free each
+          financial year. Unused limit does not carry forward after {fmtDate(r.tax.fyEndDate)}.
+        </PlainIntro>
       <div className="gt-rows">
         <div className="gt-row">
           <span className="main">
-            <b>LTCG exemption left</b>
+            <b>Tax-free long-term gains left</b>
             <span>
               {r.tax.fyLabel} · harvest by {fmtDate(r.tax.fyEndDate)} ({r.tax.daysToFyEnd} days
               left)
@@ -214,9 +450,9 @@ export default function MoneySaverTab({
         </div>
         <div className="gt-row">
           <span className="main">
-            <b>Unrealised gains</b>
+            <b>Gains not sold yet</b>
             <span>
-              Long-term {signedInr(r.tax.unrealisedLtcg)} · Short-term{' '}
+              Long-term gains {signedInr(r.tax.unrealisedLtcg)} · Short-term gains{' '}
               {signedInr(r.tax.unrealisedStcg)}
               {r.tax.noHistoryCount > 0
                 ? ` · ${r.tax.noHistoryCount} holding${r.tax.noHistoryCount === 1 ? '' : 's'} without transaction history excluded`
@@ -231,7 +467,7 @@ export default function MoneySaverTab({
         {best && r.tax.harvest.hasWorthwhileHarvest ? (
           <button type="button" className="gt-row" onClick={onOpenAnalysis}>
             <span className="main">
-              <b>Harvest candidate: {best.name}</b>
+              <b>Book tax-free gain: {best.name}</b>
               <span>
                 Redeem ≈ {inr(best.suggestedAmount)} of long-term units before{' '}
                 {fmtDate(r.tax.fyEndDate)} — see Tax lots in Analysis
@@ -245,11 +481,11 @@ export default function MoneySaverTab({
         ) : (
           <div className="gt-row">
             <span className="main">
-              <b>Harvest candidate</b>
+              <b>Book tax-free gain</b>
               <span>
                 {r.tax.exemptionRemaining <= 0
                   ? 'Exemption already used this year'
-                  : 'No worthwhile long-term gain to harvest right now'}
+                  : 'No worthwhile long-term gain to book tax-free right now'}
               </span>
             </span>
             <span className="amt">
@@ -259,11 +495,11 @@ export default function MoneySaverTab({
         )}
         <div className="gt-row">
           <span className="main">
-            <b>Loss booking</b>
+            <b>Losses you can book</b>
             <span>
               {r.tax.losses.length === 0
-                ? 'No unrealised losses in your lots'
-                : `Book losses to offset gains before ${fmtDate(r.tax.fyEndDate)} · short-term ${signedInr(r.tax.totalStLoss)} · long-term ${signedInr(r.tax.totalLtLoss)}`}
+                ? 'No losses sitting in your fund purchases'
+                : `Sell loss-making purchases to reduce tax on gains before ${fmtDate(r.tax.fyEndDate)} · short-term loss ${signedInr(r.tax.totalStLoss)} · long-term loss ${signedInr(r.tax.totalLtLoss)}`}
             </span>
           </span>
           <span className="amt">
@@ -289,22 +525,22 @@ export default function MoneySaverTab({
             </span>
             <span className="amt">
               <b>{signedInr(loss.stLoss + loss.ltLoss)}</b>
-              <span>unrealised loss</span>
+              <span>loss not booked yet</span>
             </span>
           </button>
         ))}
         <div className="gt-row">
           <span className="main">
-            <b>FD interest TDS</b>
+            <b>Tax banks may deduct from FD interest</b>
             <span>
               {r.tax.fdTds.length === 0
                 ? 'No FD entries'
-                : `${r.tax.fdTdsRate}% TDS on interest · check Form 15G if your total income is below the taxable limit`}
+                : `${r.tax.fdTdsRate}% may be deducted from interest · check Form 15G if your total income is below the taxable limit`}
             </span>
           </span>
           <span className="amt">
             <b>{r.tax.fdTds.length > 0 ? `≈ ${inr(r.tax.totalEstFdTds)}/yr` : '—'}</b>
-            <span>est. TDS</span>
+            <span>estimated tax deducted</span>
           </span>
         </div>
         {r.tax.fdTds.map((fd) => (
@@ -320,19 +556,19 @@ export default function MoneySaverTab({
                 Principal {inr(fd.principal)}
                 {fd.ratePct != null
                   ? ` · ${fd.ratePct}% · est. yearly interest ${inr(fd.estYearlyInterest ?? 0)}`
-                  : ' · rate not added — TDS cannot be estimated'}
+                  : ' · rate not added — tax deduction cannot be estimated'}
               </span>
             </span>
             <span className="amt">
               <b>{fd.estTds != null ? `≈ ${inr(fd.estTds)}` : '—'}</b>
-              <span>est. TDS/yr</span>
+              <span>estimated tax deducted/yr</span>
             </span>
           </button>
         ))}
         <div className="gt-row">
           <span className="main">
-            <b>Advance tax</b>
-            <span>Next instalment date (15 Jun / 15 Sep / 15 Dec / 15 Mar)</span>
+            <b>Advance tax date</b>
+            <span>Next date to pay tax in instalments (15 Jun / 15 Sep / 15 Dec / 15 Mar)</span>
           </span>
           <span className="amt">
             <b>{fmtDate(r.tax.nextAdvanceTaxDate)}</b>
@@ -340,13 +576,38 @@ export default function MoneySaverTab({
         </div>
       </div>
       <p className="gt-sub" style={{ marginTop: 8 }}>
-        Estimates only, not tax advice. TDS estimate assumes yearly interest ≈ principal × rate;
-        banks deduct TDS only above the yearly interest threshold, and actual TDS depends on total
-        interest across banks and PAN status.
+        Estimates only, not tax advice. The FD estimate assumes yearly interest is about
+        principal × rate. Banks deduct tax only above the yearly interest threshold, and the
+        actual amount depends on total interest across banks and PAN status.
       </p>
+        <WhatToDo>
+          {best && r.tax.harvest.hasWorthwhileHarvest
+            ? `open Tax lots and book the suggested gain before ${fmtDate(r.tax.fyEndDate)} if it still suits you.`
+            : r.tax.losses.length > 0
+              ? `review the loss-making purchases before ${fmtDate(r.tax.fyEndDate)} and book losses only where you have gains to offset.`
+              : 'check the dates above and act before the financial year ends.'}
+        </WhatToDo>
+        {best && r.tax.harvest.hasWorthwhileHarvest && (
+          <button type="button" className="gt-btn" onClick={onOpenAnalysis}>
+            Open Tax lots
+          </button>
+        )}
+      </SaverSection>
 
-      {/* 3. Nominee + KYC check */}
-      <SectionHead n={3} title="Nominee + KYC check" sub="Every holding should name a nominee." />
+      {/* 3. Nominee check */}
+      <SaverSection
+        id="nominee"
+        icon="nominee"
+        title="Nominee check"
+        summary={summaries.nominee}
+        status={statuses.nominee}
+        open={openSection === 'nominee'}
+        onToggle={() => toggleSection('nominee')}
+      >
+        <PlainIntro>
+          A nominee is the family member who can claim a holding if something happens to you.
+          Missing nominees can mean months of paperwork for them.
+        </PlainIntro>
       {r.nominee.missing.length > 0 ? (
         <div className="gt-banner amber">
           <b>
@@ -421,13 +682,23 @@ export default function MoneySaverTab({
         CAS PDFs do not include nominee names, so a folio can show missing here even if the AMC has
         one recorded.
       </p>
+        <WhatToDo>tap each missing holding and add the nominee name.</WhatToDo>
+      </SaverSection>
 
-      {/* 4. Fund health check */}
-      <SectionHead
-        n={4}
-        title="Fund health check"
-        sub="Switch only if underperformance beats exit load + tax."
-      />
+      {/* 4. Fund health */}
+      <SaverSection
+        id="fund-health"
+        icon="health"
+        title="Fund health"
+        summary={summaries['fund-health']}
+        status={statuses['fund-health']}
+        open={openSection === 'fund-health'}
+        onToggle={() => toggleSection('fund-health')}
+      >
+        <PlainIntro>
+          “Watch” means the fund has grown slower than inflation for a year or more. It is a prompt
+          to review, not an automatic sell signal.
+        </PlainIntro>
       {r.fundHealth.length === 0 ? (
         <p className="gt-sub">No mutual funds with a known current value yet.</p>
       ) : (
@@ -444,8 +715,8 @@ export default function MoneySaverTab({
                 <span>
                   {row.context ? `${row.context} · ` : ''}
                   {row.realXirr != null
-                    ? `Real XIRR ${pct(row.realXirr * 100, 1)} p.a. (after inflation)`
-                    : 'Real XIRR not available'}
+                    ? `Return after inflation ${pct(row.realXirr * 100, 1)} a year`
+                    : 'Return after inflation not available'}
                   {row.yearsHeld != null ? ` · held ${row.yearsHeld.toFixed(1)} yrs` : ''}
                   {row.verdict === 'watch' && row.switchCost != null
                     ? ` · switch cost ≈ ${inr(row.switchCost)} (exit load ${inr(row.exitLoad ?? 0)} + tax ${inr(row.switchTax ?? 0)}, before LTCG exemption)`
@@ -468,13 +739,26 @@ export default function MoneySaverTab({
         cannot judge a fund against its peers — switch only if a better fund's edge beats the
         switch cost shown.
       </p>
+        <WhatToDo>
+          review each Watch fund; switch only if a better fund is likely to beat the exit load and
+          tax shown.
+        </WhatToDo>
+      </SaverSection>
 
-      {/* 5. Overlap detector */}
-      <SectionHead
-        n={5}
-        title="Overlap detector"
-        sub="Duplicate funds split your money, not risk."
-      />
+      {/* 5. Duplicate funds */}
+      <SaverSection
+        id="duplicates"
+        icon="duplicates"
+        title="Duplicate funds"
+        summary={summaries.duplicates}
+        status={statuses.duplicates}
+        open={openSection === 'duplicates'}
+        onToggle={() => toggleSection('duplicates')}
+      >
+        <PlainIntro>
+          Holding the same scheme in several folios does not add diversification. It only makes the
+          portfolio harder to manage.
+        </PlainIntro>
       {r.overlap.length === 0 ? (
         <div className="gt-banner green">
           <b>No duplicate folios found ✓</b>
@@ -521,13 +805,25 @@ export default function MoneySaverTab({
         This detects the same scheme in multiple folios. True portfolio overlap % between different
         funds needs fund portfolio data, which the app does not store.
       </p>
+        <WhatToDo>
+          consolidate each duplicate scheme into one folio and keep its goal links intact.
+        </WhatToDo>
+      </SaverSection>
 
-      {/* 6. Maturity alerts */}
-      <SectionHead
-        n={6}
-        title="Maturity alerts"
-        sub="FD/RD/PPF ending soon — reinvest before money sits idle."
-      />
+      {/* 6. Maturity dates */}
+      <SaverSection
+        id="maturity"
+        icon="maturity"
+        title="Maturity dates"
+        summary={summaries.maturity}
+        status={statuses.maturity}
+        open={openSection === 'maturity'}
+        onToggle={() => toggleSection('maturity')}
+      >
+        <PlainIntro>
+          When an FD, RD or PPF matures, decide where the money goes next so it does not sit idle
+          or renew automatically at a poor rate.
+        </PlainIntro>
       {r.maturity.rows.length === 0 ? (
         <p className="gt-sub">
           No maturities recorded.
@@ -574,9 +870,27 @@ export default function MoneySaverTab({
           add it in Holdings to see {r.maturity.missingDateCount === 1 ? 'it' : 'them'} here.
         </p>
       )}
+        <WhatToDo>
+          {nearestMaturity && nearestMaturity.daysLeft <= 90
+            ? `decide now whether ${nearestMaturity.name} should renew, move to a goal, or be withdrawn.`
+            : 'add any missing maturity dates and review the nearest maturity before it arrives.'}
+        </WhatToDo>
+      </SaverSection>
 
-      {/* 7. Emergency + insurance gap */}
-      <SectionHead n={7} title="Emergency + insurance gap" sub="Safety net in one screen." />
+      {/* 7. Safety net */}
+      <SaverSection
+        id="safety"
+        icon="safety"
+        title="Safety net"
+        summary={summaries.safety}
+        status={statuses.safety}
+        open={openSection === 'safety'}
+        onToggle={() => toggleSection('safety')}
+      >
+        <PlainIntro>
+          Emergency money should cover about six months of expenses. Term insurance protects your
+          family if your income stops.
+        </PlainIntro>
       <div className="gt-rows">
         <div className="gt-row">
           <span className="main">
@@ -658,9 +972,31 @@ export default function MoneySaverTab({
           Add take-home pay in Expenses to see cover as a multiple of annual income.
         </p>
       )}
+        <WhatToDo>
+          {cover == null
+            ? 'add your term cover below, and build emergency money towards six months of expenses.'
+            : r.emergency.monthsCover == null
+              ? 'add monthly expenses below so emergency cover can be measured in months.'
+              : r.emergency.monthsCover < r.emergency.targetMonths
+                ? `build emergency money towards ${r.emergency.targetMonths} months of expenses.`
+                : 'review whether term cover still matches your income and family needs.'}
+        </WhatToDo>
+      </SaverSection>
 
-      {/* 8. Goal rescue */}
-      <SectionHead n={8} title="Goal rescue" sub="Behind goals get the exact fix." />
+      {/* 8. Behind goals */}
+      <SaverSection
+        id="behind-goals"
+        icon="behind"
+        title="Behind goals"
+        summary={summaries['behind-goals']}
+        status={statuses['behind-goals']}
+        open={openSection === 'behind-goals'}
+        onToggle={() => toggleSection('behind-goals')}
+      >
+        <PlainIntro>
+          A behind goal is not expected to reach its target at the current SIP. Each row shows the
+          extra monthly SIP that would fix it, or how much longer it may take.
+        </PlainIntro>
       {r.rescue.length === 0 ? (
         <div className="gt-banner green">
           <b>No goal is behind ✓</b>
@@ -702,6 +1038,14 @@ export default function MoneySaverTab({
         11% p.a. at the current SIP (same basis as the On track check). Illustrative, not a
         guarantee.
       </p>
+        <WhatToDo>
+          increase the SIP by the amount shown, move the goal date, or reduce the target.
+        </WhatToDo>
+        <button type="button" className="gt-btn" onClick={onOpenGoals}>
+          Open goals
+        </button>
+      </SaverSection>
+      </div>
     </div>
   )
 }
