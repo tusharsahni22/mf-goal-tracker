@@ -1584,6 +1584,7 @@ export default function App() {
             dateOfBirth={dateOfBirth}
             holdings={visibleHoldings}
             onGoRetirement={() => goTab('retirement', 'primary')}
+            onGoSips={() => goTab('sips')}
           />
         )}
         {tab === 'retirement' && (

@@ -1,6 +1,13 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { inr, localDateString } from '../lib/format'
 import { computeSafeToSpend } from '../lib/safeToSpend'
+import {
+  loadFixedOutflows,
+  loadTakeHome,
+  parseMoneyInput,
+  saveFixedOutflows,
+  saveTakeHome,
+} from '../lib/plannerInputs'
 import { extractSipsFromHoldings, totalMonthlySip } from '../lib/sips'
 import { getExcludedSipIds, setSipExcluded } from '../lib/sipMissed'
 import type { Holding } from '../lib/types'
@@ -29,6 +36,7 @@ export default function ExpensesTab({
   dateOfBirth,
   holdings = [],
   onGoRetirement,
+  onGoSips,
 }: {
   monthlyExpenseToday: number
   expenseIsAssumed?: boolean
@@ -38,27 +46,16 @@ export default function ExpensesTab({
   dateOfBirth: string
   holdings?: Holding[]
   onGoRetirement: () => void
+  onGoSips?: () => void
 }) {
-  const [takeHome, setTakeHome] = useState<number>(() => {
-    try {
-      const raw = localStorage.getItem('mf-goal-tracker-take-home')
-      if (raw == null || raw.trim() === '') return 85000
-      const v = Number(raw)
-      return Number.isFinite(v) && v >= 0 ? v : 85000
-    } catch {
-      return 85000
-    }
-  })
-  const [fixedOutflows, setFixedOutflows] = useState<number | null>(() => {
-    try {
-      const raw = localStorage.getItem('mf-goal-tracker-fixed-outflows')
-      if (raw == null || raw.trim() === '') return null
-      const v = Number(raw)
-      return Number.isFinite(v) && v >= 0 ? v : null
-    } catch {
-      return null
-    }
-  })
+  // Shared planner inputs — same localStorage keys Home and Money saver
+  // read, so an edit here updates every screen and survives reload.
+  const [takeHome, setTakeHome] = useState<number>(() => loadTakeHome())
+  const [fixedOutflows, setFixedOutflows] = useState<number | null>(() => loadFixedOutflows())
+  const [editing, setEditing] = useState<'takeHome' | 'fixed' | null>(null)
+  const [editDraft, setEditDraft] = useState('')
+  const [editError, setEditError] = useState<string | null>(null)
+  const [showSipNote, setShowSipNote] = useState(false)
   const [purchaseAmt, setPurchaseAmt] = useState(4000)
   const [excludedIds, setExcludedIds] = useState<string[]>(() => getExcludedSipIds())
 
@@ -75,20 +72,30 @@ export default function ExpensesTab({
 
   const updateTakeHome = (v: number) => {
     setTakeHome(v)
-    try {
-      localStorage.setItem('mf-goal-tracker-take-home', String(v))
-    } catch {
-      // ignore
-    }
+    saveTakeHome(v)
   }
   const updateFixed = (v: number | null) => {
     setFixedOutflows(v)
-    try {
-      if (v == null) localStorage.removeItem('mf-goal-tracker-fixed-outflows')
-      else localStorage.setItem('mf-goal-tracker-fixed-outflows', String(v))
-    } catch {
-      // ignore
+    saveFixedOutflows(v)
+  }
+
+  const openEdit = (which: 'takeHome' | 'fixed') => {
+    setEditing(which)
+    setEditDraft(which === 'takeHome' ? String(takeHome) : fixedOutflows != null ? String(fixedOutflows) : '')
+    setEditError(null)
+  }
+  const saveEdit = () => {
+    if (!editing) return
+    const label = editing === 'takeHome' ? 'take-home pay' : 'rent + card bills'
+    const parsed = parseMoneyInput(editDraft, label)
+    if (!parsed.ok) {
+      setEditError(parsed.error)
+      return
     }
+    if (editing === 'takeHome') updateTakeHome(parsed.value)
+    else updateFixed(parsed.value)
+    setEditing(null)
+    setEditError(null)
   }
   const adjusted = useMemo(() => {
     const ageNow = ageOn(dateOfBirth, localDateString())
@@ -97,7 +104,7 @@ export default function ExpensesTab({
   }, [monthlyExpenseToday, retireAge, inflationPct, dateOfBirth])
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" style={{ paddingBottom: 120 }}>
       <div>
         <div className="gt-hero-label">Safe to spend this month</div>
         {!safeRes.isConfigured ? (
@@ -120,24 +127,59 @@ export default function ExpensesTab({
         )}
 
         <div className="gt-rows mt-3">
-          <div className="gt-row">
-            <span className="main"><b>Take-home pay</b></span>
+          <button
+            type="button"
+            className="gt-row"
+            onClick={() => openEdit('takeHome')}
+            aria-label={`Take-home pay ${inr(takeHome)}. Tap to edit.`}
+          >
+            <span className="main">
+              <b>Take-home pay</b>
+              <span>Tap to edit</span>
+            </span>
             <span className="amt"><b>{inr(takeHome)}</b></span>
-          </div>
-          <div className="gt-row">
+            <span aria-hidden style={{ color: 'var(--muted)', fontSize: 18, lineHeight: 1 }}>›</span>
+          </button>
+          <button
+            type="button"
+            className="gt-row"
+            onClick={() => setShowSipNote((v) => !v)}
+            aria-expanded={showSipNote}
+            aria-label={`SIPs and goal investing ${inr(monthlyInvesting)}, detected automatically. Tap for details.`}
+          >
             <span className="main">
               <b>SIPs &amp; goal investing</b>
               <span>{isMarchPlan ? 'March plan' : `Detected SIPs (${activeSips.length})`}</span>
             </span>
             <span className="amt"><b>− {inr(monthlyInvesting)}</b></span>
-          </div>
-          <div className="gt-row">
+            <span aria-hidden style={{ color: 'var(--muted)', fontSize: 18, lineHeight: 1 }}>›</span>
+          </button>
+          {showSipNote && (
+            <div className="gt-banner" style={{ marginTop: 8 }}>
+              <p>
+                This is detected from your SIPs — it is not typed in, so there is
+                nothing to edit here. It changes on its own when your SIPs change.
+              </p>
+              {onGoSips && (
+                <button type="button" className="gt-btn" onClick={onGoSips}>
+                  See my SIPs
+                </button>
+              )}
+            </div>
+          )}
+          <button
+            type="button"
+            className="gt-row"
+            onClick={() => openEdit('fixed')}
+            aria-label={`Rent plus card bills ${fixedOutflows != null ? inr(fixedOutflows) : 'not set'}. Tap to edit.`}
+          >
             <span className="main">
               <b>Rent + card bills</b>
-              <span>Fixed outflows</span>
+              <span>Fixed outflows · tap to edit</span>
             </span>
             <span className="amt"><b>{fixedOutflows != null ? `− ${inr(fixedOutflows)}` : 'Not set'}</b></span>
-          </div>
+            <span aria-hidden style={{ color: 'var(--muted)', fontSize: 18, lineHeight: 1 }}>›</span>
+          </button>
         </div>
       </div>
 
@@ -173,39 +215,22 @@ export default function ExpensesTab({
 
       <div className="card p-4 sm:p-5 space-y-4">
         <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Monthly safe-to-spend inputs</h2>
-        <div>
-          <label htmlFor="take-home-input" className="block text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-            Take-home pay (₹/month)
-          </label>
-          <input
-            id="take-home-input"
-            type="number"
-            min={0}
-            step={1000}
-            inputMode="numeric"
-            value={takeHome}
-            onChange={(e) => updateTakeHome(Math.max(0, Number(e.target.value) || 0))}
-            className="mt-1.5 w-full rounded-full border px-4 py-2.5 text-base font-semibold"
-            style={{ borderColor: 'var(--border)', background: 'var(--row)', color: 'var(--text)' }}
-          />
-        </div>
-        <div>
-          <label htmlFor="fixed-outflows-input" className="block text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
-            Rent + card bills (₹/month)
-          </label>
-          <input
-            id="fixed-outflows-input"
-            type="number"
-            min={0}
-            step={500}
-            inputMode="numeric"
-            value={fixedOutflows ?? ''}
-            placeholder="e.g. 22000"
-            onChange={(e) => updateFixed(e.target.value.trim() === '' ? null : Math.max(0, Number(e.target.value) || 0))}
-            className="mt-1.5 w-full rounded-full border px-4 py-2.5 text-base font-semibold"
-            style={{ borderColor: 'var(--border)', background: 'var(--row)', color: 'var(--text)' }}
-          />
-        </div>
+        <MoneyField
+          id="take-home-input"
+          label="Take-home pay (₹/month)"
+          value={takeHome}
+          placeholder="e.g. 88000"
+          errorLabel="take-home pay"
+          onSave={updateTakeHome}
+        />
+        <MoneyField
+          id="fixed-outflows-input"
+          label="Rent + card bills (₹/month)"
+          value={fixedOutflows}
+          placeholder="e.g. 22000"
+          errorLabel="rent + card bills"
+          onSave={updateFixed}
+        />
         {!isMarchPlan && detectedSips.length > 0 && (
           <div>
             <p className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
@@ -292,6 +317,158 @@ export default function ExpensesTab({
           See it in the Retirement plan →
         </button>
       </div>
+
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center sm:items-center" role="dialog" aria-modal="true" aria-label={editing === 'takeHome' ? 'Edit take-home pay' : 'Edit rent plus card bills'}>
+          <button
+            type="button"
+            className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
+            aria-label="Cancel editing"
+            onClick={() => setEditing(null)}
+          />
+          <div
+            className="gt-sheet-panel relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+            style={{ background: 'var(--surface)', borderColor: 'var(--border)', maxHeight: '88dvh', overflowY: 'auto' }}
+          >
+            <div className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden" style={{ background: 'var(--border)' }} aria-hidden />
+            <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
+              {editing === 'takeHome' ? 'Take-home pay' : 'Rent + card bills'}
+            </h3>
+            <p className="gt-sub mt-1">
+              {editing === 'takeHome'
+                ? 'What lands in your account each month, after tax. Safe to spend updates as soon as you save.'
+                : 'Your fixed monthly outflows — rent, card bills and anything else that must be paid. Safe to spend updates as soon as you save.'}
+            </p>
+            <label
+              htmlFor="expenses-edit-input"
+              className="mt-4 block text-xs font-bold uppercase tracking-wide"
+              style={{ color: 'var(--muted)' }}
+            >
+              {editing === 'takeHome' ? 'Take-home pay (₹/month)' : 'Rent + card bills (₹/month)'}
+            </label>
+            <input
+              id="expenses-edit-input"
+              type="text"
+              inputMode="numeric"
+              autoFocus
+              value={editDraft}
+              placeholder={editing === 'takeHome' ? 'e.g. 88000' : 'e.g. 8500'}
+              onChange={(e) => {
+                setEditDraft(e.target.value)
+                setEditError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveEdit()
+                if (e.key === 'Escape') setEditing(null)
+              }}
+              aria-invalid={editError != null}
+              aria-describedby={editError ? 'expenses-edit-error' : undefined}
+              className="mt-1.5 w-full rounded-full border px-4 text-base font-semibold"
+              style={{
+                borderColor: editError ? 'var(--red)' : 'var(--border)',
+                background: 'var(--row)',
+                color: 'var(--text)',
+                minHeight: 48,
+              }}
+            />
+            {editError && (
+              <p id="expenses-edit-error" className="mt-2 text-sm font-medium" style={{ color: 'var(--red)' }}>
+                {editError}
+              </p>
+            )}
+            <div className="gt-btn-row mt-2 flex gap-2">
+              <button type="button" className="gt-btn ghost" onClick={() => setEditing(null)}>
+                Cancel
+              </button>
+              <button type="button" className="gt-btn" onClick={saveEdit}>
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Bottom-section money field. Keeps a text draft while typing (so the
+ * field can be cleared and retyped), saves valid values immediately
+ * through the same shared state as the row edit sheets, and shows a
+ * plain error instead of saving when the input is empty/invalid.
+ */
+function MoneyField({
+  id,
+  label,
+  value,
+  placeholder,
+  errorLabel,
+  onSave,
+}: {
+  id: string
+  label: string
+  value: number | null
+  placeholder: string
+  errorLabel: string
+  onSave: (v: number) => void
+}) {
+  const [draft, setDraft] = useState(value != null ? String(value) : '')
+  const [error, setError] = useState<string | null>(null)
+  const focused = useRef(false)
+
+  // Stay in sync when the value changes elsewhere (row edit sheet).
+  useEffect(() => {
+    if (!focused.current) setDraft(value != null ? String(value) : '')
+  }, [value])
+
+  return (
+    <div>
+      <label htmlFor={id} className="block text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>
+        {label}
+      </label>
+      <input
+        id={id}
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        placeholder={placeholder}
+        onFocus={() => {
+          focused.current = true
+        }}
+        onChange={(e) => {
+          setDraft(e.target.value)
+          const parsed = parseMoneyInput(e.target.value, errorLabel)
+          if (parsed.ok) {
+            setError(null)
+            onSave(parsed.value)
+          }
+        }}
+        onBlur={() => {
+          focused.current = false
+          const parsed = parseMoneyInput(draft, errorLabel)
+          if (!parsed.ok) {
+            setError(parsed.error)
+            setDraft(value != null ? String(value) : '')
+          } else {
+            setError(null)
+            setDraft(String(parsed.value))
+          }
+        }}
+        aria-invalid={error != null}
+        aria-describedby={error ? `${id}-error` : undefined}
+        className="mt-1.5 w-full rounded-full border px-4 text-base font-semibold"
+        style={{
+          borderColor: error ? 'var(--red)' : 'var(--border)',
+          background: 'var(--row)',
+          color: 'var(--text)',
+          minHeight: 48,
+        }}
+      />
+      {error && (
+        <p id={`${id}-error`} className="mt-2 text-sm font-medium" style={{ color: 'var(--red)' }}>
+          {error}
+        </p>
+      )}
     </div>
   )
 }
