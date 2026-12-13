@@ -5,24 +5,39 @@ import type { Holding, Tx } from './types'
  * Excludes pending-NAV, ₹0-value, undated, and opening-balance-gap holdings so
  * missing purchase cashflows never inflate XIRR.
  */
-export function completeCashflowsForXirr(holdings: Holding[]): { txns: Tx[]; total: number } {
+export function completeCashflowsForXirr(holdings: Holding[]): {
+  txns: Tx[]
+  total: number
+  /** Holdings whose cashflows are included / excluded — for honest scope labels. */
+  included: number
+  excluded: number
+} {
   const txns: Tx[] = []
   let total = 0
+  let included = 0
+  let excluded = 0
   for (const h of holdings) {
     if (h.valuePending || Math.round(h.currentValue) <= 0) continue
     const hTxns = h.transactions ?? []
     if (hTxns.length > 0) {
       const txUnitsSum = hTxns.reduce((s, t) => s + (t.units ?? 0), 0)
       const hasOpeningGap = h.units != null && h.units > txUnitsSum + 0.05
-      if (hasOpeningGap) continue
+      if (hasOpeningGap) {
+        excluded += 1
+        continue
+      }
       txns.push(...hTxns)
       total += h.currentValue
+      included += 1
     } else if (h.purchaseDate && h.invested > 0) {
       txns.push({ date: h.purchaseDate, amount: h.invested })
       total += h.currentValue
+      included += 1
+    } else {
+      excluded += 1
     }
   }
-  return { txns, total }
+  return { txns, total, included, excluded }
 }
 
 /**

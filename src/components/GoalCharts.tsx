@@ -44,15 +44,19 @@ function Card({ title, sub, children }: { title: string; sub?: string; children:
 export default function GoalCharts({
   goal,
   current,
+  effectiveSip,
   idPrefix = '',
 }: {
   goal: Goal
   current: number
+  /** Effective SIP (detected or planned) — projections must not read the
+   *  planned field alone (fault 11). Falls back to planned for old callers. */
+  effectiveSip?: number
   /** Suffix for element ids — GoalsTab mounts one GoalCharts per responsive
       home (mobile accordion / desktop pane), so ids must stay unique. */
   idPrefix?: string
 }) {
-  const sip = goal.monthlySip ?? 0
+  const sip = effectiveSip ?? goal.monthlySip ?? 0
   const gap = Math.max(0, goal.targetAmount - current)
   const [extraSip, setExtraSip] = useState(0)
 

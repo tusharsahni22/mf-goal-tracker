@@ -117,7 +117,7 @@ export default function FamilyView({
         ))}
         <div className="gt-row">
           <span className="main">
-            <b>Total across all holdings</b>
+            <b>Total current value</b>
             <span>{folios.length} folios</span>
           </span>
           <span className="amt">

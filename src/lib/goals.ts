@@ -1,14 +1,17 @@
 import type { Allocations, Goal, Holding, Tx } from './types'
 import { localDateString, monthsUntil, sipNeeded } from './format'
 import { monthsToReach } from './analysis'
-import { xirr } from './xirr'
+import { realXirr } from './cpi'
+import { extractSipsFromHoldings } from './sips'
+import { effectiveMonthlySip, type SipSource } from './retirementPlanner'
 
-/** A goal is "on track" when it is already funded, or when its planned SIP
+/** A goal is "on track" when it is already funded, or when its effective SIP
+ *  (detected running SIPs or planned, whichever is larger — fault 11)
  *  at an 11% expected return reaches the target on or before the target date. */
 export function goalOnTrack(s: GoalStats): boolean {
   if (s.gap <= 0) return true
   if (s.monthsLeft <= 0) return false
-  const sip = s.goal.monthlySip ?? 0
+  const sip = s.effectiveSip
   if (sip <= 0) return false
   const months = monthsToReach(s.current, s.goal.targetAmount, sip, 0.11)
   return Number.isFinite(months) && months <= s.monthsLeft
@@ -70,6 +73,13 @@ export interface GoalStats {
    * from `current` (and from the gain) until a NAV arrives. Shown as a note.
    */
   pendingInvested: number
+  /** Monthly SIP actually assumed for this goal everywhere: larger of the
+   *  planned field and SIPs detected running into its holdings (fault 11). */
+  effectiveSip: number
+  /** Where effectiveSip came from, for labelling. */
+  sipSource: SipSource
+  /** Allocation-weighted detected running SIPs into this goal (₹/mo). */
+  detectedSip: number
 }
 
 export function computeGoalStats(
@@ -77,6 +87,15 @@ export function computeGoalStats(
   holdings: Holding[],
   allocations: Allocations,
 ): GoalStats[] {
+  // Detected running SIPs per goal, extracted once (same source as the SIPs
+  // list and the Retirement planner), allocation-weighted per holding.
+  const detectedByGoal = new Map<string, number>()
+  for (const sip of extractSipsFromHoldings(holdings)) {
+    if (!sip.active || !sip.holdingId || sip.amount <= 0) continue
+    for (const [goalId, pct] of Object.entries(allocations[sip.holdingId] ?? {})) {
+      if (pct > 0) detectedByGoal.set(goalId, (detectedByGoal.get(goalId) ?? 0) + (sip.amount * pct) / 100)
+    }
+  }
   return goals.map((goal) => {
     let invested = 0
     let current = 0
@@ -95,19 +114,36 @@ export function computeGoalStats(
         }
       }
     }
-    const gain = current - invested
+    // Gain excludes NAV-pending invested: its value is unknown, not zero —
+    // a pending-only goal must not read as -100% (fault 17).
+    const knownInvested = invested - pendingInvested
+    const gain = current - knownInvested
     const monthsLeft = monthsUntil(goal.targetDate)
     const gap = Math.max(0, goal.targetAmount - current)
+    // SIP needed credits growth of money already saved at the same assumed
+    // 10% p.a. (fault 10): only the shortfall after the current corpus has
+    // grown to the target date needs fresh SIPs.
+    const grownCurrent = current * Math.pow(1 + 0.1 / 12, monthsLeft)
+    const sipGap = Math.max(0, goal.targetAmount - grownCurrent)
+    const detectedSip = Math.round(detectedByGoal.get(goal.id) ?? 0)
+    const eff = effectiveMonthlySip({
+      planned: goal.monthlySip ?? 0,
+      detected: detectedSip,
+      override: null,
+    })
     return {
       goal,
       invested,
       current,
       gain,
-      gainPct: invested > 0 ? (gain / invested) * 100 : 0,
+      gainPct: knownInvested > 0 ? (gain / knownInvested) * 100 : 0,
       progressPct: goal.targetAmount > 0 ? (current / goal.targetAmount) * 100 : 0,
       gap,
       monthsLeft,
-      sipAt10: sipNeeded(gap, monthsLeft, 0.1),
+      sipAt10: sipNeeded(sipGap, monthsLeft, 0.1),
+      effectiveSip: eff.amount,
+      sipSource: eff.source,
+      detectedSip,
       sipPlain: monthsLeft > 0 ? gap / monthsLeft : gap,
       holdingCount,
       pendingInvested,
@@ -126,6 +162,9 @@ export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocatio
   for (const h of holdings) {
     const p = allocations[h.id]?.[goal.id] ?? 0
     if (p <= 0) continue
+    // NAV-pending placeholder is not corpus (fault 17) — exclude the holding
+    // entirely so its transactions never inflate/deflate the goal XIRR.
+    if (h.valuePending) continue
     current += (h.currentValue * p) / 100
     for (const t of h.transactions ?? []) {
       txns.push({
@@ -136,7 +175,9 @@ export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocatio
     }
   }
   if (txns.length === 0) return null
-  return xirr(txns, current, localDateString())
+  // Real (inflation-adjusted) XIRR — the same basis as fund detail and the
+  // headline, which is what every label claiming "real" must mean (fault 12).
+  return realXirr(txns, current, localDateString())
 }
 
 export function allocationTotalForHolding(

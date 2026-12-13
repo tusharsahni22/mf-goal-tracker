@@ -5,7 +5,9 @@ import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateRe
 import { emptyState, seedState } from './lib/seed'
 import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
 import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
-import { completeCashflowsForXirr, xirr } from './lib/xirr'
+import { completeCashflowsForXirr } from './lib/xirr'
+import { realXirr } from './lib/cpi'
+import { countedHoldings } from './lib/holdingsSet'
 import { classifyHolding, dayChangeForHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
 import { computeGoalStats, withSafeGoalDefaults } from './lib/goals'
@@ -708,9 +710,14 @@ export default function App() {
 
   // Goal stats + effective selection (falls back gracefully when the saved
   // goal was deleted or no goals exist yet).
+  // THE one holdings set every figure uses (fault 18): hidden and settled
+  // ₹0 holdings excluded everywhere; NAV-pending counted as holdings with
+  // unknown value. The Holdings screen alone receives all holdings so
+  // hidden/₹0 rows can be managed — its totals use this same set.
+  const visibleHoldings = useMemo(() => countedHoldings(state.holdings), [state.holdings])
   const goalStats = useMemo(
-    () => computeGoalStats(state.goals, state.holdings, state.allocations),
-    [state.goals, state.holdings, state.allocations],
+    () => computeGoalStats(state.goals, visibleHoldings, state.allocations),
+    [state.goals, visibleHoldings, state.allocations],
   )
   const progressById = useMemo(
     () => Object.fromEntries(goalStats.map((s) => [s.goal.id, s.progressPct])),
@@ -888,19 +895,22 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Display-only toggle for the Holdings list. It must never change any
+  // total (fault 18) — countedHoldings above ignores it.
   const [showZeroValue, setShowZeroValue] = useState(false)
-  const visibleHoldings = useMemo(
-    () => state.holdings.filter((h) => !h.hidden && (showZeroValue || h.valuePending || Math.round(h.currentValue) > 0)),
-    [state.holdings, showZeroValue],
-  )
 
-  // Live XIRR from CAS transactions (or purchaseDate), excluding holdings without
-  // complete cashflow history so an opening-balance or undated holding never inflates XIRR.
-  const liveXirr = useMemo(() => {
-    const { txns, total } = completeCashflowsForXirr(visibleHoldings)
-    if (txns.length === 0 || total <= 0) return null
-    return xirr(txns, total, localDateString())
-  }, [visibleHoldings])
+  // Headline XIRR: TRUE real (inflation-adjusted) XIRR — the same CPI basis
+  // as fund detail (fault 12; it was nominal while labelled "real").
+  // Holdings without complete cashflow history are excluded so an
+  // opening-balance or undated holding never inflates it; the scope counts
+  // travel with the figure so labels never claim "all holdings" falsely.
+  const liveXirrInfo = useMemo(() => {
+    const { txns, total, included, excluded } = completeCashflowsForXirr(visibleHoldings)
+    const value =
+      txns.length === 0 || total <= 0 ? null : realXirr(txns, total, localDateString(), inflationPct)
+    return { value, included, excluded }
+  }, [visibleHoldings, inflationPct])
+  const liveXirr = liveXirrInfo.value
 
   const dayChange = useMemo(() => {
     let amount = 0
@@ -1611,7 +1621,7 @@ export default function App() {
           <Dashboard
             user={user}
             holdings={visibleHoldings}
-            allHoldings={state.holdings}
+            allHoldings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
             selectedGoalId={selectedGoalId}
@@ -1619,6 +1629,7 @@ export default function App() {
             checkIns={state.checkIns ?? []}
             snapshotXirr={state.snapshotXirr}
             liveXirr={liveXirr}
+            liveXirrScope={liveXirrInfo}
             lastNavRefresh={state.lastNavRefresh}
             navFailedFunds={state.navFailedFunds}
             dayChange={dayChange}
@@ -1650,7 +1661,7 @@ export default function App() {
         {tab === 'goals' && (
           <GoalsTab
               goals={state.goals}
-              holdings={state.holdings}
+              holdings={visibleHoldings}
               allocations={state.allocations}
               buckets={state.buckets ?? []}
               selectedGoalId={effectiveGoalId}
@@ -1735,7 +1746,7 @@ export default function App() {
         )}
         {tab === 'analysis' && (
           <AnalysisTab
-            holdings={state.holdings}
+            holdings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
             buckets={state.buckets ?? []}
@@ -1764,7 +1775,7 @@ export default function App() {
         {tab === 'retirement' && (
           <RetirementTab
             goals={state.goals}
-            holdings={state.holdings}
+            holdings={visibleHoldings}
             allocations={state.allocations}
             mcAssumptions={mcAssumptions}
             onUpdateMcAssumptions={setMcAssumptions}
@@ -1886,7 +1897,7 @@ export default function App() {
         )}
         {tab === 'emergency' && (
           <EmergencyPlan
-            holdings={state.holdings}
+            holdings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
             buckets={state.buckets ?? []}
@@ -1923,7 +1934,7 @@ export default function App() {
         )}
         {tab === 'rates' && (
           <InterestRatesTab
-            holdings={state.holdings}
+            holdings={visibleHoldings}
             interestRates={state.interestRates}
             onSaveRates={(rates) => update({ interestRates: rates })}
             onShowNotice={(msg) => showNotice(msg)}
@@ -1931,7 +1942,7 @@ export default function App() {
         )}
         {tab === 'saver' && (
           <MoneySaverTab
-            holdings={state.holdings}
+            holdings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
             buckets={state.buckets ?? []}
@@ -2035,7 +2046,9 @@ export default function App() {
                   XIRR {liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}
                 </h3>
                 <p className="gt-sub mt-1">
-                  Money-weighted return, real after inflation, across all holdings — the honest number, not a fund brochure number.
+                  {liveXirr != null
+                    ? `Money-weighted return, real after inflation (CPI-adjusted, ${inflationPct}% p.a. assumed ahead), across the ${liveXirrInfo.included} holding${liveXirrInfo.included === 1 ? '' : 's'} with complete purchase history${liveXirrInfo.excluded > 0 ? ` — ${liveXirrInfo.excluded} excluded for incomplete history or pending NAV` : ''}.`
+                    : 'From your CAS snapshot, as reported there.'}
                 </p>
                 <div className="gt-rows mt-2">
                   <div className="gt-row">
@@ -2043,8 +2056,8 @@ export default function App() {
                     <span className="amt"><b>{liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}</b></span>
                   </div>
                   <div className="gt-row">
-                    <span className="main"><b>Holdings tracked</b></span>
-                    <span className="amt"><b>{visibleHoldings.length}</b></span>
+                    <span className="main"><b>Holdings in XIRR</b></span>
+                    <span className="amt"><b>{liveXirrInfo.included} of {visibleHoldings.length}</b></span>
                   </div>
                 </div>
                 <button

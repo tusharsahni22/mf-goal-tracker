@@ -324,6 +324,7 @@ export default function Dashboard({
   checkIns,
   snapshotXirr,
   liveXirr,
+  liveXirrScope,
   lastNavRefresh,
   navFailedFunds,
   dayChange,
@@ -355,6 +356,8 @@ export default function Dashboard({
   checkIns: string[]
   snapshotXirr: number
   liveXirr: number | null
+  /** Holdings included/excluded in the headline real XIRR — honest scope label. */
+  liveXirrScope?: { included: number; excluded: number }
   lastNavRefresh?: string | null
   navFailedFunds?: string[]
   /** Total 1-day change across holdings (null when unknown). */
@@ -677,8 +680,8 @@ export default function Dashboard({
   const chipLabel = selectedStat ? selectedStat.goal.name : 'All goals'
   const caption = selectedStat
     ? goalOnTrack(selectedStat)
-      ? `${selectedStat.goal.name} is on its projected path · SIP needed ${inr(selectedStat.sipAt10)}/mo · tap a chip to switch the whole dashboard.`
-      : `${selectedStat.goal.name} needs ${inr(selectedStat.sipAt10)}/mo to reach ${inrShort(selectedStat.goal.targetAmount)} by ${fmtDate(selectedStat.goal.targetDate)} · tap a chip to switch the whole dashboard.`
+      ? `${selectedStat.goal.name} is on its projected path · SIP needed ${inr(selectedStat.sipAt10)}/mo at 10% p.a. · tap a chip to switch the whole dashboard.`
+      : `${selectedStat.goal.name} needs ${inr(selectedStat.sipAt10)}/mo at 10% p.a. to reach ${inrShort(selectedStat.goal.targetAmount)} by ${fmtDate(selectedStat.goal.targetDate)} · tap a chip to switch the whole dashboard.`
     : `All ${stats.length} goals · ${inr(totalCurrent)} of ${inrShort(totalTarget)} · tap a chip to switch the whole dashboard.`
 
   const lastNavTime = lastNavRefresh
@@ -711,7 +714,7 @@ export default function Dashboard({
         ? `${dayChange >= 0 ? '▲' : '▼'} ${inr(Math.abs(dayChange))} today`
         : 'No 1-day change yet',
     gain: `${gainPct >= 0 ? '+' : ''}${pct(gainPct, 1)} on invested`,
-    xirr: 'Money-weighted, real after inflation, all holdings',
+    xirr: 'Money-weighted, real after inflation',
   }
 
   // KPIs follow the selected chip: "All goals" shows the portfolio totals,
@@ -730,11 +733,13 @@ export default function Dashboard({
         currentSub: kpiSub.current,
         gainSub: kpiSub.gain,
         xirrSub:
-          liveXirr != null || snapshotXirr > 0
-            ? 'Money-weighted, real after inflation, all holdings'
-            : hasTxns
-              ? 'Needs since-inception CAS'
-              : 'Needs Detailed CAS',
+          liveXirr != null
+            ? `Real, after inflation · ${liveXirrScope?.included ?? holdings.length} of ${holdings.length} holdings with full history`
+            : snapshotXirr > 0
+              ? 'From CAS snapshot, as reported there'
+              : hasTxns
+                ? 'Needs since-inception CAS'
+                : 'Needs Detailed CAS',
       }
     }
     const s = selectedStat
@@ -763,7 +768,7 @@ export default function Dashboard({
       gainSub: `${s.gainPct >= 0 ? '+' : ''}${pct(s.gainPct, 1)} on invested`,
       xirrSub: gx != null ? 'Money-weighted, real after inflation' : 'Needs CAS',
     }
-  }, [selectedStat, invested, current, gain, gainPct, liveXirr, snapshotXirr, holdings, allocations, kpiSub])
+  }, [selectedStat, invested, current, gain, gainPct, liveXirr, liveXirrScope, snapshotXirr, holdings, allocations, kpiSub])
 
   // ---- shared cards (rendered once per flow: mobile stack + desktop columns) ----
   const chartCard = (
@@ -1419,7 +1424,7 @@ export default function Dashboard({
                       />
                     </span>
                     <span className="mt-1.5 block text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      SIP needed {inr(s.sipAt10)}/mo · {pct(s.progressPct, 0)} of {inrShort(s.goal.targetAmount)}
+                      SIP needed {inr(s.sipAt10)}/mo at 10% p.a. · {pct(s.progressPct, 0)} of {inrShort(s.goal.targetAmount)}
                     </span>
                   </button>
                 </li>
@@ -1788,7 +1793,7 @@ export default function Dashboard({
                   ? `; MF ${assetBreakdown.mfGainPct >= 0 ? '+' : ''}${pct(assetBreakdown.mfGainPct, 1)}`
                   : ''})
               </span>{' '}
-              · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'} (real, all holdings)
+              · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'} (real, after inflation)
             </p>
             <div className="gt-chips">
               <button type="button" onClick={onRefreshNav} disabled={refreshing}>

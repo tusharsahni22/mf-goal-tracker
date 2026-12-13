@@ -652,7 +652,9 @@ export function goalRescue(input: MoneySaverInput): GoalRescueRow[] {
   const rows: GoalRescueRow[] = []
   for (const s of stats) {
     if (s.gap <= 0 || goalOnTrack(s)) continue
-    const currentSip = s.goal.monthlySip ?? 0
+    // Effective SIP (detected running SIPs count — fault 11), so a goal with
+    // real SIPs is never told to "Start SIP" from zero.
+    const currentSip = s.effectiveSip
     const monthsToFinish =
       currentSip > 0 ? monthsToReach(s.current, s.goal.targetAmount, currentSip, 0.11) : null
     rows.push({

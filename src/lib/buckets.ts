@@ -64,6 +64,9 @@ export function bucketValue(bucket: Bucket, holdings: Holding[]): BucketValue {
       day += dc.amount * p
       dayKnown = true
     }
+    // NAV-pending transactions stay out of XIRR: their current value is
+    // unknown, so including the flows would fake a loss (fault 17).
+    if (h.valuePending) continue
     // XIRR is allocation-weighted: each transaction is scaled by the slice %.
     for (const t of h.transactions ?? []) {
       txns.push({
@@ -76,7 +79,10 @@ export function bucketValue(bucket: Bucket, holdings: Holding[]): BucketValue {
   return {
     invested,
     current,
-    gainPct: invested > 0 ? ((current - invested) / invested) * 100 : 0,
+    gainPct:
+      invested - pendingInvested > 0
+        ? ((current - (invested - pendingInvested)) / (invested - pendingInvested)) * 100
+        : 0,
     day,
     dayKnown,
     live: txns.length > 0 ? xirr(txns, current, localDateString()) : null,

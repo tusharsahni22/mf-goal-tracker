@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { classifyHolding, dayChangeForHolding, fifoGains, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
+import { classifyHolding, dayChangeForHolding, fifoGains, knownCurrentValue, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
 import { riskVerdict } from '../lib/riskVerdict'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
@@ -449,7 +449,7 @@ export default function AnalysisTab({
     for (const h of holdings) {
       const p = allocations[h.id]?.[s.goal.id] ?? 0
       if (p <= 0) continue
-      const v = (h.currentValue * p) / 100
+      const v = (knownCurrentValue(h) * p) / 100
       total += v
       if (classifyHolding(h) === 'equity') equity += v
     }
@@ -480,7 +480,12 @@ export default function AnalysisTab({
   const unassigned = unassignedValue(holdings, buckets)
   const bucketTotals = bucketPercentTotals(buckets)
   const unassignedCount = holdings.filter((h) => (bucketTotals[h.id] ?? 0) < 100).length
-  const totalCurrent = holdings.reduce((s, h) => s + h.currentValue, 0)
+  // NAV-pending placeholder never enters totals (fault 17); holdings here is
+  // already the one counted set from App (fault 18).
+  const totalCurrent = holdings.reduce((s, h) => s + knownCurrentValue(h), 0)
+  const pendingInvestedTotal = holdings
+    .filter((h) => h.valuePending)
+    .reduce((s, h) => s + h.invested, 0)
   const unassignedPct = totalCurrent > 0 ? (unassigned.current / totalCurrent) * 100 : 0
 
   // --- Capital gains (FIFO, mutual funds only) ---
@@ -501,12 +506,12 @@ export default function AnalysisTab({
     return (last / prev - 1) * 100
   }
   const portfolioWindowReturn = (tradingDays: number): number | null => {
-    const total = holdings.reduce((s, h) => s + h.currentValue, 0)
+    const total = totalCurrent
     if (total <= 0) return null
     let sum = 0
     let covered = 0
     for (const h of holdings) {
-      if (h.schemeCode == null) continue
+      if (h.schemeCode == null || h.valuePending) continue
       const r = windowReturn(histories[h.schemeCode], tradingDays)
       if (r == null) continue
       sum += (h.currentValue / total) * r
@@ -529,7 +534,7 @@ export default function AnalysisTab({
     let sum = 0
     let covered = 0
     for (const h of holdings) {
-      if (h.schemeCode == null) continue
+      if (h.schemeCode == null || h.valuePending) continue
       const hist = histories[h.schemeCode]
       if (!hist) continue
       const r = riskFromNavHistory(hist)
@@ -548,7 +553,6 @@ export default function AnalysisTab({
   const rolling5y = portfolioWindowReturn(1260)
   const vs1mPortfolio = portfolioWindowReturn(21)
   const vs1mNifty = windowReturn(nifty ?? undefined, 21)
-  const plannedSip = goals.reduce((s, g) => s + (g.monthlySip ?? 0), 0)
   const growth12m = monthlyFlows.reduce((s, m) => s + m.growth, 0)
 
   // --- Group summary numbers (the one number that matters per group) ---
@@ -719,7 +723,7 @@ export default function AnalysisTab({
                 .map((m) => {
                   const h = holdings.find((x) => x.id === m.holdingId)
                   if (!h) return null
-                  const amt = Math.round((h.currentValue * m.percent) / 100)
+                  const amt = Math.round((knownCurrentValue(h) * m.percent) / 100)
                   const shortH = h.name
                     .split(' — ')[0]
                     .split('-')[0]
@@ -1301,9 +1305,13 @@ export default function AnalysisTab({
         {(() => {
           const mfHoldings = holdings.filter((h) => !h.assetType || h.assetType === 'mf')
           const otherHoldings = holdings.filter((h) => h.assetType && h.assetType !== 'mf')
-          const mfGain = mfHoldings.reduce((s, h) => s + (h.currentValue - h.invested), 0)
-          const otherGain = otherHoldings.reduce((s, h) => s + (h.currentValue - h.invested), 0)
-          const totalInvestedAll = holdings.reduce((s, h) => s + h.invested, 0)
+          // Gain excludes NAV-pending holdings entirely (fault 17): their
+          // invested is labelled separately, never counted as a loss.
+          const gainOf = (list: typeof holdings) =>
+            list.filter((h) => !h.valuePending).reduce((s, h) => s + (h.currentValue - h.invested), 0)
+          const mfGain = gainOf(mfHoldings)
+          const otherGain = gainOf(otherHoldings)
+          const totalInvestedAll = holdings.filter((h) => !h.valuePending).reduce((s, h) => s + h.invested, 0)
           const totalGainAll = totalCurrent - totalInvestedAll
           const totalGainPctAll = totalInvestedAll > 0 ? (totalGainAll / totalInvestedAll) * 100 : 0
           return (
@@ -1312,7 +1320,7 @@ export default function AnalysisTab({
                 <span className="main">
                   <b>Total gain</b>
                   <span>
-                    On {inr(totalInvestedAll)} invested · Mutual funds {mfGain >= 0 ? '+' : '−'}{inr(Math.abs(mfGain))}
+                    On {inr(totalInvestedAll)} invested{pendingInvestedTotal > 0 ? ` · plus ${inr(pendingInvestedTotal)} NAV pending, not counted` : ''} · Mutual funds {mfGain >= 0 ? '+' : '−'}{inr(Math.abs(mfGain))}
                     {otherHoldings.length > 0 ? ` · Other assets ${otherGain >= 0 ? '+' : '−'}${inr(Math.abs(otherGain))}` : ''}
                   </span>
                 </span>
@@ -1654,7 +1662,7 @@ export default function AnalysisTab({
             <div className="gt-rows" style={{ marginTop: 10 }}>
               {holdings
                 .filter((h) => (bucketTotals[h.id] ?? 0) < 100)
-                .map((h) => ({ h, un: Math.round(h.currentValue * (100 - (bucketTotals[h.id] ?? 0)) / 100) }))
+                .map((h) => ({ h, un: Math.round(knownCurrentValue(h) * (100 - (bucketTotals[h.id] ?? 0)) / 100) }))
                 .filter((x) => x.un > 0)
                 .sort((a, b) => b.un - a.un)
                 .map(({ h, un }) => (
@@ -1732,7 +1740,7 @@ export default function AnalysisTab({
                 {members.map((m) => {
                   const h = holdings.find((x) => x.id === m.holdingId)
                   if (!h) return null
-                  const amt = Math.round((h.currentValue * m.percent) / 100)
+                  const amt = Math.round((knownCurrentValue(h) * m.percent) / 100)
                   const sharePct = total > 0 ? (amt / total) * 100 : 0
                   return (
                     <div key={m.holdingId} className="gt-row">
@@ -1830,7 +1838,7 @@ export default function AnalysisTab({
           }
         }
         const draftTotal = selectedHoldings.reduce(
-          (s, h) => s + Math.round((h.currentValue * (bucketDraft.members[h.id] ?? 0)) / 100),
+          (s, h) => s + Math.round((knownCurrentValue(h) * (bucketDraft.members[h.id] ?? 0)) / 100),
           0,
         )
         const canSave = bucketDraft.name.trim().length > 0 && selectedHoldings.length > 0 && errors.length === 0
@@ -1974,7 +1982,7 @@ export default function AnalysisTab({
                   {selectedHoldings.map((h) => {
                     const pctVal = bucketDraft.members[h.id] ?? 0
                     const maxAllowed = freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined)
-                    const inBucketAmt = Math.round((h.currentValue * pctVal) / 100)
+                    const inBucketAmt = Math.round((knownCurrentValue(h) * pctVal) / 100)
                     return (
                       <div key={h.id} className="gt-bucket-hold">
                         <span className="main">

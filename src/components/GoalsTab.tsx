@@ -326,7 +326,9 @@ export default function GoalsTab({
         dayChangeKnown = true
       }
     }
-    const sip = g.monthlySip ?? 0
+    // Effective SIP (detected running SIPs count — fault 11), same figure
+    // Monte Carlo, on-track and Money Saver use for this goal.
+    const sip = s.effectiveSip
     const x = goalXirr(g, holdings, allocations)
     const range = projectRange(s.current, sip, s.monthsLeft)
     // Finish date uses the same 11% expected rate as the projection chart's
@@ -462,8 +464,8 @@ export default function GoalsTab({
         <div className="gt-kpi-pair">
           <button type="button" className="gt-kpi" onClick={() => startEdit(g)}>
             <span>Monthly SIP</span>
-            <b>{sip > 0 ? inr(sip) : 'no SIP set'}</b>
-            <small>Tap to edit goal</small>
+            <b>{sip > 0 ? inr(sip) : 'no SIP yet'}</b>
+            <small>{s.sipSource === 'detected' ? 'Detected running · tap to edit goal' : 'Tap to edit goal'}</small>
           </button>
           <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.()}>
             <span>Glide path</span>
@@ -477,10 +479,10 @@ export default function GoalsTab({
           {sip > 0 && (
             <div className="gt-row">
               <span className="main">
-                <b>Planned SIP</b>
-                <span>Monthly contribution</span>
+                <b>Current SIP</b>
+                <span>{s.sipSource === 'detected' ? 'Detected running into this goal' : 'Planned monthly contribution'}</span>
               </span>
-              <span className="amt"><b>{inr(sip)}/mo planned</b></span>
+              <span className="amt"><b>{inr(sip)}/mo {s.sipSource === 'detected' ? 'running' : 'planned'}</b></span>
             </div>
           )}
           <div className="gt-row">
@@ -566,7 +568,7 @@ export default function GoalsTab({
           <div className="gt-mc-card">
             <b style={{ fontSize: 17, lineHeight: 1.4, display: 'block' }}>{mc.plainWords}</b>
             <p className="gt-sub" style={{ marginTop: 6 }}>
-              Simulated market paths at the current SIP ({sip > 0 ? `${inr(sip)}/mo` : '₹0/mo'}), against the {inr(g.targetAmount)} target.
+              Simulated market paths at the current SIP ({sip > 0 ? `${inr(sip)}/mo${s.sipSource === 'detected' ? ', detected running' : ', planned'}` : '₹0/mo — no SIP detected or planned'}), against the {inr(g.targetAmount)} target.
             </p>
             <svg viewBox="0 0 340 150" role="img" aria-label={`Monte Carlo fan chart for ${g.name}`}>
               <line x1="12" y1="34" x2="328" y2="34" stroke="var(--muted)" strokeWidth="1.6" strokeDasharray="5 5" />
@@ -727,7 +729,7 @@ export default function GoalsTab({
     const ringOffset = ringCirc * (1 - p / 100)
     const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${s.monthsLeft} months left` : ''}`
     const onTrack = goalOnTrack(s)
-    const sipLine = `${g.monthlySip != null && g.monthlySip > 0 ? `SIP ${inr(g.monthlySip)}/mo · needed ` : 'no SIP set · needed '}${inr(s.sipAt10)}/mo (10% p.a.)`
+    const sipLine = `${s.effectiveSip > 0 ? `SIP ${inr(s.effectiveSip)}/mo ${s.sipSource === 'detected' ? 'running' : 'planned'} · needed ` : 'no SIP yet · needed '}${inr(s.sipAt10)}/mo (10% p.a.)`
     return (
       <div key={g.id} className="gt-goal-item">
         <div className="gt-goal-row-wrap">

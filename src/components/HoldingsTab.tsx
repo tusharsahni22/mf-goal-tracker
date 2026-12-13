@@ -36,6 +36,7 @@ import { Collapsible } from './Accordion'
 import Explain from './Explain'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
+import { countedHoldings } from '../lib/holdingsSet'
 
 /** Short display name — same rule as the day-change sheet: text before " — ". */
 function shortName(name: string): string {
@@ -534,12 +535,15 @@ export default function HoldingsTab({
       .sort((a, b) => (b.balance !== a.balance ? b.balance - a.balance : a.idx - b.idx))
   }, [holdings])
 
-  // Totals mirror the Dashboard: pending-NAV holdings are excluded, and the
-  // strip says so — never a total that silently mixes known + unknown values.
-  const investedTotal = activeHoldings.reduce((s, h) => s + h.invested, 0)
-  const pendingInvested = activeHoldings.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
+  // Totals use THE counted set (fault 18) — identical on Home, Goals,
+  // Analysis and here. The "Show ₹0 holdings" toggle only changes which
+  // rows are listed; it never changes a total. Pending-NAV invested is
+  // labelled separately, never counted as a loss (fault 17).
+  const counted = countedHoldings(holdings)
+  const investedTotal = counted.reduce((s, h) => s + h.invested, 0)
+  const pendingInvested = counted.filter((h) => h.valuePending).reduce((s, h) => s + h.invested, 0)
   const knownInvested = investedTotal - pendingInvested
-  const currentTotal = activeHoldings.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
+  const currentTotal = counted.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
   const gainTotal = currentTotal - knownInvested
   const gainTotalPct = knownInvested > 0 ? (gainTotal / knownInvested) * 100 : 0
   const withUnits = activeHoldings.filter((h) => h.units != null).length
@@ -1192,8 +1196,8 @@ export default function HoldingsTab({
                 {zeroValueCount === 0
                   ? 'No fully redeemed holdings'
                   : showZeroValue
-                    ? `${zeroValueCount} zero-value holding${zeroValueCount === 1 ? '' : 's'} shown`
-                    : `${zeroValueCount} fully redeemed holding${zeroValueCount === 1 ? '' : 's'} hidden`}
+                    ? `${zeroValueCount} zero-value holding${zeroValueCount === 1 ? '' : 's'} shown in the list — totals unchanged`
+                    : `${zeroValueCount} fully redeemed holding${zeroValueCount === 1 ? '' : 's'} hidden from the list — totals unchanged`}
               </span>
             </span>
             <button

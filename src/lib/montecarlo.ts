@@ -1,6 +1,7 @@
 import { inrShort, monthsUntil } from './format'
 import type { Allocations, Goal, Holding } from './types'
-import { classifyHolding } from './analysis'
+import { classifyHolding, knownCurrentValue } from './analysis'
+import { detectedMonthlySipForGoal, effectiveMonthlySip, type SipSource } from './retirementPlanner'
 
 /**
  * ONE seed for every Monte Carlo view of the same goal. The Goals tab and the
@@ -26,6 +27,7 @@ export function goalMonteCarloInputs(
   current: number
   target: number
   monthlySip: number
+  sipSource: SipSource
   months: number
   annualReturn: number
   annualVol: number
@@ -37,16 +39,25 @@ export function goalMonteCarloInputs(
   for (const h of holdings) {
     const p = allocations[h.id]?.[goal.id] ?? 0
     if (p <= 0) continue
-    const v = (h.currentValue * p) / 100
+    // NAV-pending placeholder is not corpus (fault 17).
+    const v = (knownCurrentValue(h) * p) / 100
     current += v
     weights[classifyHolding(h)] += v
   }
   const blended = blendAssumptions(weights, assumptions)
   const months = monthsUntil(goal.targetDate)
+  // Effective SIP, same rule as Retirement (fault 11): larger of planned
+  // field and detected running SIPs — never the planned ₹0 alone.
+  const eff = effectiveMonthlySip({
+    planned: goal.monthlySip ?? 0,
+    detected: detectedMonthlySipForGoal(holdings, allocations, goal.id).total,
+    override: null,
+  })
   return {
     current,
     target: goal.targetAmount,
-    monthlySip: goal.monthlySip ?? 0,
+    monthlySip: eff.amount,
+    sipSource: eff.source,
     months,
     annualReturn: blended.annualReturn,
     annualVol: blended.annualVol,

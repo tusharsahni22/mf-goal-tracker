@@ -19,6 +19,9 @@ function stat(over: Partial<GoalStats> & { goal: GoalStats['goal'] }): GoalStats
     sipPlain: 0,
     holdingCount: 0,
     pendingInvested: 0,
+    effectiveSip: over.goal.monthlySip ?? 0,
+    sipSource: (over.goal.monthlySip ?? 0) > 0 ? 'planned' : 'none',
+    detectedSip: 0,
     ...over,
   }
 }
