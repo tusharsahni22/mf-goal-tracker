@@ -9,7 +9,14 @@ import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
 import { getNominees, normalizeFolioKey } from '../lib/nominees'
-import { combineSameHoldings, countDuplicateGroups, normalizeFundKey } from '../lib/holdingsMerge'
+import {
+  combineSameHoldings,
+  countDuplicateGroups,
+  holdingsCountLabel,
+  noMatchHeading,
+  normalizeFundKey,
+  platformLabelForHoldings,
+} from '../lib/holdingsMerge'
 import { combinedLinkShares } from '../lib/linkShares'
 import {
   detailActionForHoldingRow,
@@ -406,11 +413,21 @@ export default function HoldingsTab({
         if (listLink === 'unassigned' && linkedPct >= 100) return false
       }
       if (!q) return true
-      const broker = (brokerDisplayName(h.broker) ?? '').toLowerCase()
+      const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
+      const sourceHoldings = sourceIds
+        .map((id) => holdings.find((x) => x.id === id))
+        .filter((x): x is Holding => Boolean(x))
+      const broker = (platformLabelForHoldings(sourceHoldings.length > 0 ? sourceHoldings : [h]) ?? '').toLowerCase()
+      // The placeholder promises goal search — match linked goal names too.
+      const goalNames = sourceIds.flatMap((id) =>
+        Object.entries(allocations[id] ?? {})
+          .filter(([, pct]) => pct > 0)
+          .map(([goalId]) => goals.find((g) => g.id === goalId)?.name ?? ''),
+      )
       return (
         h.name.toLowerCase().includes(q) ||
-        (h.folio ?? '').toLowerCase().includes(q) ||
         broker.includes(q) ||
+        goalNames.some((n) => n.toLowerCase().includes(q)) ||
         String(h.schemeCode ?? '').includes(q)
       )
     })
@@ -425,7 +442,7 @@ export default function HoldingsTab({
       }
       return b.currentValue - a.currentValue
     })
-  }, [displayHoldings, sourceIdsByPrimaryId, buckets, holdings, listSearch, listType, listLink, listSort])
+  }, [displayHoldings, sourceIdsByPrimaryId, buckets, holdings, allocations, goals, listSearch, listType, listLink, listSort])
 
   const [activeAssetIdx, setActiveAssetIdx] = useState(0)
   const [openFund, setOpenFund] = useState<FundDetailSelection | null>(null)
@@ -785,7 +802,8 @@ export default function HoldingsTab({
         )
         const goalLabel = (share: (typeof linkShares)[number]) =>
           goals.find((g) => g.id === share.goalId)?.name ?? share.bucketName
-        const via = brokerDisplayName(h.broker)
+        // All platforms across the combined folios, not just the primary's.
+        const via = platformLabelForHoldings(sourceHoldings.length > 0 ? sourceHoldings : [h])
         const primaryGoal = linkShares[0] ? goalLabel(linkShares[0]) : 'Unlinked'
         const linkedDetail =
           linkShares.length === 0
@@ -843,7 +861,10 @@ export default function HoldingsTab({
                     <>
                       {' · '}
                       <span style={{ color: dc.amount >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                        Today {dc.amount >= 0 ? '+' : '−'}{inr(Math.abs(dc.amount))}
+                        {h.navDate && h.navDate !== localDateString()
+                          ? `Latest NAV (${fmtDate(h.navDate)})`
+                          : 'Today'}{' '}
+                        {dc.amount >= 0 ? '+' : '−'}{inr(Math.abs(dc.amount))}
                       </span>
                     </>
                   )}
@@ -1166,7 +1187,12 @@ export default function HoldingsTab({
         <>
           <div className="gt-sec-head">
             <h3>
-              Mutual funds · {displayHoldings.length} {combineView ? 'schemes' : 'holdings'}
+              Mutual funds ·{' '}
+              {holdingsCountLabel(
+                filteredSortedHoldings.length,
+                displayHoldings.length,
+                combineView ? 'schemes' : 'holdings',
+              )}
               {zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}
             </h3>
           </div>
@@ -1749,12 +1775,15 @@ export default function HoldingsTab({
         </>
       )}
 
-      {activeHoldings.length > 0 && filteredSortedHoldings.length === 0 && (
-        <div className="gt-empty">
-          <b>No funds match</b>
-          Try a different search or category.
-        </div>
-      )}
+      {activeHoldings.length > 0 && filteredSortedHoldings.length === 0 && (() => {
+        const heading = noMatchHeading(listSearch, listType !== 'all' || listLink !== 'all')
+        return (
+          <div className="gt-empty">
+            <b>{heading.title}</b>
+            {heading.sub}
+          </div>
+        )
+      })()}
 
       <div className="gt-rows gt-fund-rows">
         {filteredSortedHoldings.map((h) => {
@@ -1763,7 +1792,11 @@ export default function HoldingsTab({
           const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
           const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
           const isCombinedRow = combineView && sourceIds.length > 1
-          const via = brokerDisplayName(h.broker)
+          const rowSources = sourceIds
+            .map((id) => holdings.find((x) => x.id === id))
+            .filter((x): x is Holding => Boolean(x))
+          // Combined row: every folio's platform ("Groww + INDmoney").
+          const via = platformLabelForHoldings(rowSources.length > 0 ? rowSources : [h])
           const fullSchemeName = h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index').trim()
           return (
             <div key={h.id} id={`holding-card-${h.id}`} className="gt-goal-item">

@@ -1,4 +1,5 @@
 import { localDateString } from './format'
+import { isStpDescription, nextInstalmentDate, totalMonthlySip } from './sips'
 import type { Holding, SipEntry } from './types'
 
 const EXCLUDED_KEY = 'mf-goal-tracker-excluded-sips'
@@ -30,7 +31,11 @@ export type SipMatchStatus = 'done' | 'missed' | 'due-today' | 'upcoming' | 'unk
 
 export interface SipCheckItem {
   sip: SipEntry
+  /** The instalment being checked (most recent expected date). */
   expectedDate: string
+  /** Next instalment still to come — what "next 30 days" lists show.
+   *  Never a past Done date: a paid instalment rolls to the next one. */
+  nextDueDate: string
   status: SipMatchStatus
   receivedDate: string | null
   receivedAmount: number | null
@@ -83,22 +88,30 @@ export function detectMissedSips(
   const yyyyMm = asOf.slice(0, 7)
 
   const items: SipCheckItem[] = activeSips.map((sip) => {
+    const instalment = sip.instalmentAmount ?? sip.amount
+    // Expected instalment: the stream's next expected date when known
+    // (weekly/fortnightly/quarterly streams have no fixed day-of-month),
+    // else this month's day-of-month for manual/monthly SIPs.
     const dayStr = String(Math.min(28, Math.max(1, sip.dayOfMonth))).padStart(2, '0')
-    const expectedDate = `${yyyyMm}-${dayStr}`
+    const expectedDate = sip.nextDueDate ?? `${yyyyMm}-${dayStr}`
     const h = holdings.find((x) => x.id === sip.holdingId)
-    const txns = (h?.transactions ?? []).filter((t) => t.amount > 0)
+    const txns = (h?.transactions ?? []).filter(
+      (t) => t.amount > 0 && !isStpDescription(t.description),
+    )
 
     const winStart = addDaysIso(expectedDate, -2)
     const winEnd = addDaysIso(expectedDate, 3)
     const match = txns.find((t) => {
       if (t.date < winStart || t.date > winEnd) return false
-      const tol = Math.max(5, sip.amount * 0.01)
-      return Math.abs(t.amount - sip.amount) <= tol
+      const tol = Math.max(5, instalment * 0.01)
+      return Math.abs(t.amount - instalment) <= tol
     })
 
     let status: SipMatchStatus
     if (match) {
       status = 'done'
+    } else if (expectedDate > asOf) {
+      status = 'upcoming'
     } else if (staleCas) {
       status = 'unknown'
     } else {
@@ -112,14 +125,23 @@ export function detectMissedSips(
       }
     }
 
+    // Next instalment still to come: paid or past-expected streams roll
+    // forward so lists never show a past Done date as "upcoming".
+    let nextDueDate = status === 'done' ? nextInstalmentDate(expectedDate, sip.frequency) : expectedDate
+    let guard = 0
+    while (nextDueDate < asOf && status !== 'missed' && guard++ < 60) {
+      nextDueDate = nextInstalmentDate(nextDueDate, sip.frequency)
+    }
+
     return {
       sip,
       expectedDate,
+      nextDueDate,
       status,
       receivedDate: match?.date ?? null,
       receivedAmount: match ? match.amount : null,
-      catchUpLumpSum: sip.amount,
-      catchUpSpread4: Math.ceil(sip.amount / 4 / 100) * 100,
+      catchUpLumpSum: instalment,
+      catchUpSpread4: Math.ceil(instalment / 4 / 100) * 100,
     }
   })
 
@@ -128,6 +150,7 @@ export function detectMissedSips(
     missed: items.filter((x) => x.status === 'missed'),
     staleCas,
     casAgeDays,
-    totalMonthlyCommitment: activeSips.reduce((s, x) => s + x.amount, 0),
+    // Monthly-normalised commitment (weekly x52/12 etc. — fault 19).
+    totalMonthlyCommitment: totalMonthlySip(activeSips),
   }
 }

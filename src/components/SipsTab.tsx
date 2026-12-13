@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { fmtDate, inr } from '../lib/format'
 import { detectMissedSips, getExcludedSipIds, setSipExcluded } from '../lib/sipMissed'
+import { sipFrequencyLabel, upcomingSipsNext30Days } from '../lib/sips'
 import type { Holding, SipEntry } from '../lib/types'
 
 interface SipsTabProps {
@@ -31,6 +32,14 @@ export default function SipsTab({
   )
 
   const topMissed = summary.missed[0] ?? null
+  const upcoming = useMemo(
+    () =>
+      upcomingSipsNext30Days(
+        sips.filter((sip) => !sip.holdingId || !excludedIds.includes(sip.holdingId)),
+      ),
+    [sips, excludedIds],
+  )
+  const upcomingTotal = upcoming.reduce((sum, u) => sum + u.amount, 0)
 
   const toggleExclude = (holdingId: string, exclude: boolean) => {
     const next = setSipExcluded(holdingId, exclude)
@@ -105,62 +114,62 @@ export default function SipsTab({
           <p>Import a Detailed CAS with systematic purchases to track SIPs here.</p>
         </div>
       ) : (
-        <div className="gt-rows">
-          {summary.items.map(({ sip, expectedDate, status, receivedDate }) => {
-            const pillCls =
-              status === 'missed'
-                ? 'gt-pill-amber'
-                : status === 'done'
-                  ? 'gt-pill-green'
+        <>
+          <p className="gt-sub" style={{ margin: 0 }}>
+            Next 30 days: {inr(upcomingTotal)} due across {upcoming.length} instalment
+            {upcoming.length === 1 ? '' : 's'} · monthly commitment{' '}
+            {inr(summary.totalMonthlyCommitment)}/mo across {summary.items.length} SIP
+            {summary.items.length === 1 ? '' : 's'}.
+          </p>
+          <div className="gt-rows">
+            {[...summary.items]
+              .sort((a, b) => a.nextDueDate.localeCompare(b.nextDueDate))
+              .map(({ sip, nextDueDate, status }) => {
+                const isMissed = status === 'missed'
+                const pillCls = isMissed
+                  ? 'gt-pill-amber'
                   : status === 'due-today'
                     ? 'gt-pill-gold'
                     : 'gt-pill-grey'
-            const pillText =
-              status === 'missed'
-                ? 'Missed'
-                : status === 'done'
-                  ? 'Done'
+                const pillText = isMissed
+                  ? 'Missed'
                   : status === 'due-today'
                     ? 'Due today'
-                    : status === 'unknown'
-                      ? 'Unchecked'
-                      : `Due ${fmtDate(expectedDate)}`
-            return (
-              <div key={sip.id} className="gt-row">
-                <span className={`ic ${status === 'missed' ? 'gt-ic-amber' : status === 'done' ? 'gt-ic-green' : 'gt-ic-blue'}`} aria-hidden>
-                  ●
-                </span>
-                <span className="main">
-                  <b>{sip.name}</b>
-                  <span>
-                    Due {fmtDate(expectedDate)}
-                    {receivedDate ? ` · received ${fmtDate(receivedDate)}` : ''}
-                  </span>
-                  {sip.holdingId && (
-                    <button
-                      type="button"
-                      className="mt-1 text-[11px] underline"
-                      style={{ color: 'var(--muted)' }}
-                      onClick={() => toggleExclude(sip.holdingId!, true)}
-                    >
-                      Exclude — not a SIP
-                    </button>
-                  )}
-                </span>
-                <span className="amt">
-                  <b>{inr(sip.amount)}</b>
-                  <span className={`gt-pill ${pillCls}`}>{pillText}</span>
-                </span>
-              </div>
-            )
-          })}
-        </div>
+                    : `Due ${fmtDate(nextDueDate)}`
+                return (
+                  <div key={sip.id} className="gt-row">
+                    <span className={`ic ${isMissed ? 'gt-ic-amber' : 'gt-ic-blue'}`} aria-hidden>
+                      ●
+                    </span>
+                    <span className="main">
+                      <b>{sip.name}</b>
+                      <span>
+                        {sipFrequencyLabel(sip.frequency)} · next due {fmtDate(nextDueDate)}
+                        {sip.frequency && sip.frequency !== 'monthly'
+                          ? ` · ${inr(sip.amount)}/mo`
+                          : ''}
+                      </span>
+                      {sip.holdingId && (
+                        <button
+                          type="button"
+                          className="mt-1 text-[11px] underline"
+                          style={{ color: 'var(--muted)' }}
+                          onClick={() => toggleExclude(sip.holdingId!, true)}
+                        >
+                          Exclude — not a SIP
+                        </button>
+                      )}
+                    </span>
+                    <span className="amt">
+                      <b>{inr(sip.instalmentAmount ?? sip.amount)}</b>
+                      <span className={`gt-pill ${pillCls}`}>{pillText}</span>
+                    </span>
+                  </div>
+                )
+              })}
+          </div>
+        </>
       )}
-
-      <p className="gt-sub">
-        Total monthly commitment {inr(summary.totalMonthlyCommitment)} across {summary.items.length} SIP
-        {summary.items.length === 1 ? '' : 's'}.
-      </p>
 
       <button type="button" className="gt-btn ghost" onClick={onOpenBuyList}>
         Open payday buy list

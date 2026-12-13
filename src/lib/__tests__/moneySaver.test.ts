@@ -102,13 +102,17 @@ describe('Money saver — tax calendar + loss harvest', () => {
     expect(tax.unrealisedStcg).toBeCloseTo(-2_000, 5)
     expect(tax.totalStLoss).toBeCloseTo(-2_000, 5)
     expect(tax.losses).toHaveLength(1)
-    // ST loss offsets LT gain pool at 13% incl. cess in the upper-bound estimate
-    expect(tax.estLossBookingSaving).toBeCloseTo(260, 5)
+    // Fault 20 netting: the ₹10,000 LTCG is fully harvestable tax-free
+    // under the exemption, so the ST loss has no taxable pool left to
+    // offset — saving is ₹0, not the old double-counted ₹260.
+    expect(tax.estLossBookingSaving).toBeCloseTo(0, 5)
     expect(tax.harvest.bestCandidate?.holdingId).toBe('g1')
     expect(tax.harvest.bestCandidate?.taxSaved).toBeCloseTo(1_300, 5) // ₹10,000 × 13% incl. cess
     expect(tax.fdTds).toHaveLength(1)
     expect(tax.fdTds[0].estYearlyInterest).toBeCloseTo(7_100, 5)
-    expect(tax.totalEstFdTds).toBeCloseTo(710, 5)
+    // Fault 20: ₹7,100 interest is below the ₹40,000/yr TDS threshold.
+    expect(tax.fdTds[0].belowTdsThreshold).toBe(true)
+    expect(tax.totalEstFdTds).toBe(0)
     expect(tax.nextAdvanceTaxDate).toBe('2026-12-15')
     expect(tax.fyEndDate).toBe('2027-03-31')
     expect(tax.daysToFyEnd).toBeGreaterThan(100)
@@ -294,7 +298,7 @@ describe('Money saver — goal rescue', () => {
 })
 
 describe('Money saver — whole screen', () => {
-  it('hero sums leak estimate + harvest saving + loss-booking estimate', () => {
+  it('hero separates recurring leak/yr from one-off tax saving (fault 20)', () => {
     const r = computeMoneySaver(
       base({
         holdings: [
@@ -307,12 +311,16 @@ describe('Money saver — whole screen', () => {
         ],
       }),
     )
-    expect(r.heroEstSavingPerYear).toBeCloseTo(1_500 + 1_300, 5)
+    expect(r.heroRecurringPerYear).toBeCloseTo(1_500, 5)
+    expect(r.heroOneOffSaving).toBeCloseTo(1_300, 5)
+    expect(r.heroEstSavingPerYear).toBeCloseTo(1_500, 5)
     expect(r.asOf).toBe(AS_OF)
   })
 
   it('empty state is honest zeros, no invented figures', () => {
     const r = computeMoneySaver(base({}))
+    expect(r.heroRecurringPerYear).toBe(0)
+    expect(r.heroOneOffSaving).toBe(0)
     expect(r.heroEstSavingPerYear).toBe(0)
     expect(r.regularLeak.rows).toHaveLength(0)
     expect(r.nominee.missing).toHaveLength(0)

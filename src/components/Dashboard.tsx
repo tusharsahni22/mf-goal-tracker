@@ -7,16 +7,14 @@ import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, type GoalStats, type GoalStatusTone } from '../lib/goals'
 import { CPI_META, realGain, realXirr } from '../lib/cpi'
 import { completeCashflowsForXirr } from '../lib/xirr'
-import { analyzeRefreshReminder, extractSipsFromHoldings, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
-import { isBuyListRowBoughtFromStatement, monthlyBuyList } from '../lib/buyList'
+import { analyzeRefreshReminder, extractSipsFromHoldings, sipFrequencyLabel, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
+import { isBuyListRowBoughtFromStatement, monthlyBuyList, plannedMonthlyInvesting } from '../lib/buyList'
 import { harvestOpportunity } from '../lib/harvest'
 import { computeSafeToSpend } from '../lib/safeToSpend'
 import { detectMissedSips, getExcludedSipIds } from '../lib/sipMissed'
 import { monthsUntil } from '../lib/format'
-import {
-  classifyHolding,
-  dayChangeForHolding,
-} from '../lib/analysis'
+import { classifyHolding } from '../lib/analysis'
+import { computeDayChange, computeGoalDayChange, dayChangeScopeLabel } from '../lib/dayChange'
 import { CHART_COLORS, monthlyCashflowSeries, portfolioValueSeries, toMs } from '../lib/charts'
 import { milestones, streak, todayInsight } from '../lib/insights'
 import { shortHoldingName } from '../lib/activity'
@@ -680,8 +678,8 @@ export default function Dashboard({
   const chipLabel = selectedStat ? selectedStat.goal.name : 'All goals'
   const caption = selectedStat
     ? goalOnTrack(selectedStat)
-      ? `${selectedStat.goal.name} is on its projected path · SIP needed ${inr(selectedStat.sipAt10)}/mo at 10% p.a. · tap a chip to switch the whole dashboard.`
-      : `${selectedStat.goal.name} needs ${inr(selectedStat.sipAt10)}/mo at 10% p.a. to reach ${inrShort(selectedStat.goal.targetAmount)} by ${fmtDate(selectedStat.goal.targetDate)} · tap a chip to switch the whole dashboard.`
+      ? `${selectedStat.goal.name} is on its projected path · SIP needed ${inr(selectedStat.sipNeededAssumed ?? selectedStat.sipAt10)}/mo at ${Math.round((selectedStat.assumedReturn ?? 0.1) * 100)}% p.a. · tap a chip to switch the whole dashboard.`
+      : `${selectedStat.goal.name} needs ${inr(selectedStat.sipNeededAssumed ?? selectedStat.sipAt10)}/mo at ${Math.round((selectedStat.assumedReturn ?? 0.1) * 100)}% p.a. to reach ${inrShort(selectedStat.goal.targetAmount)} by ${fmtDate(selectedStat.goal.targetDate)} · tap a chip to switch the whole dashboard.`
     : `All ${stats.length} goals · ${inr(totalCurrent)} of ${inrShort(totalTarget)} · tap a chip to switch the whole dashboard.`
 
   const lastNavTime = lastNavRefresh
@@ -711,7 +709,7 @@ export default function Dashboard({
       (otherInvested > 0 ? ` · MF ${inr(mfInvested)} · Other ${inr(otherInvested)}` : ''),
     current:
       dayChange != null
-        ? `${dayChange >= 0 ? '▲' : '▼'} ${inr(Math.abs(dayChange))} today`
+        ? `${dayChange >= 0 ? '▲' : '▼'} ${inr(Math.abs(dayChange))} · ${dayChangeScopeLabel(computeDayChange(holdings) ?? { navDateLabel: 'NAV date unknown', coverageLabel: '' } as never)}`
         : 'No 1-day change yet',
     gain: `${gainPct >= 0 ? '+' : ''}${pct(gainPct, 1)} on invested`,
     xirr: 'Money-weighted, real after inflation',
@@ -744,16 +742,9 @@ export default function Dashboard({
     }
     const s = selectedStat
     const gx = goalXirr(s.goal, holdings, allocations)
-    let gDay = 0
-    let gDayKnown = false
-    for (const h of holdings) {
-      const p = allocations[h.id]?.[s.goal.id] ?? 0
-      const dc = dayChangeForHolding(h)
-      if (p > 0 && dc) {
-        gDay += (dc.amount * p) / 100
-        gDayKnown = true
-      }
-    }
+    const goalDay = computeGoalDayChange(holdings, allocations, s.goal.id)
+    const gDay = goalDay?.displayChange ?? 0
+    const gDayKnown = goalDay?.displayChange != null
     return {
       invested: s.invested,
       current: s.current,
@@ -763,7 +754,7 @@ export default function Dashboard({
       xirrStar: false,
       investedSub: `${s.holdingCount} holding${s.holdingCount === 1 ? '' : 's'} · ${pct(s.progressPct, 0)} of ${inrShort(s.goal.targetAmount)}`,
       currentSub: gDayKnown
-        ? `${gDay >= 0 ? '▲' : '▼'} ${inr(Math.abs(gDay))} today`
+        ? `${gDay >= 0 ? '▲' : '▼'} ${inr(Math.abs(gDay))} · ${dayChangeScopeLabel(goalDay as never)}`
         : 'No 1-day change yet',
       gainSub: `${s.gainPct >= 0 ? '+' : ''}${pct(s.gainPct, 1)} on invested`,
       xirrSub: gx != null ? 'Money-weighted, real after inflation' : 'Needs CAS',
@@ -1064,7 +1055,7 @@ export default function Dashboard({
               {visibleHoldings.map((h) => {
                 const g = h.currentValue - h.invested
                 const gpct = h.invested > 0 ? (g / h.invested) * 100 : 0
-                const dc = dayChangeForHolding(h)
+                const dcRow = computeDayChange([h])?.funds[0]; const dc = dcRow ? { amount: dcRow.change } : null
                 return (
                   <tr key={h.id} className="border-t" style={{ borderColor: 'var(--card-border)' }}>
                     <td className="py-2.5 pr-2 font-semibold">{shortHoldingName(h.name)}</td>
@@ -1170,7 +1161,7 @@ export default function Dashboard({
                       </span>
                       <span className="shrink-0 text-xs" style={{ color: 'var(--text-secondary)' }}>
                         {fmtDate(u.dueDate)} ({u.daysAway === 0 ? 'today' : `in ${u.daysAway}d`}) ·{' '}
-                        <strong style={{ color: 'var(--text-primary)' }}>{inr(u.sip.amount)}</strong>
+                        <strong style={{ color: 'var(--text-primary)' }}>{inr(u.amount)}</strong>
                       </span>
                     </li>
                   )
@@ -1424,7 +1415,7 @@ export default function Dashboard({
                       />
                     </span>
                     <span className="mt-1.5 block text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      SIP needed {inr(s.sipAt10)}/mo at 10% p.a. · {pct(s.progressPct, 0)} of {inrShort(s.goal.targetAmount)}
+                      SIP needed {inr(s.sipNeededAssumed ?? s.sipAt10)}/mo at {Math.round((s.assumedReturn ?? 0.1) * 100)}% p.a. · {pct(s.progressPct, 0)} of {inrShort(s.goal.targetAmount)}
                     </span>
                   </button>
                 </li>
@@ -1910,11 +1901,11 @@ export default function Dashboard({
 
           {/* Safe to spend */}
           {(() => {
-            const todayIso = localDateString()
-            const isMar = todayIso >= '2027-03-01'
             const excluded = getExcludedSipIds()
             const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
-            const monthlyInv = isMar ? 50000 : totalMonthlySip(sips)
+            // ₹50,000 only inside the Mar 2027 – Feb 2029 plan window;
+            // detected SIPs outside it (fault 24).
+            const monthlyInv = plannedMonthlyInvesting(sips)
             let takeHome: number | null = 85000
             let fixed: number | null = null
             try {
@@ -1968,21 +1959,26 @@ export default function Dashboard({
             )
           })()}
 
-          {/* SIPs · next 30 days */}
+          {/* SIPs · next 30 days — headline sums exactly the listed
+              instalments (fault 19); no past Done dates. */}
           {(() => {
             const excluded = getExcludedSipIds()
             const sips = extractSipsFromHoldings(holdings).filter((s) => !s.holdingId || !excluded.includes(s.holdingId))
-            const summary = detectMissedSips(holdings, sips)
-            const totalSip = summary.totalMonthlyCommitment || totalMonthlySip(sips)
+            const summary = detectMissedSips(holdings, sips, { excludedHoldingIds: excluded })
+            const upcoming = upcomingSipsNext30Days(sips)
+            const upcomingTotal = upcoming.reduce((sum, u) => sum + u.amount, 0)
             if (sips.length === 0) return null
             return (
               <div>
                 <div className="gt-sec-head">
-                  <h3>SIPs · next 30 days · {inr(totalSip)}/mo</h3>
+                  <h3>SIPs · next 30 days · {inr(upcomingTotal)} due</h3>
                   <button type="button" className="link" onClick={onOpenSips}>
                     See all
                   </button>
                 </div>
+                <p className="gt-sub" style={{ margin: 0 }}>
+                  {upcoming.length} instalment{upcoming.length === 1 ? '' : 's'} listed below · monthly commitment {inr(totalMonthlySip(sips))}/mo
+                </p>
                 {summary.missed.length > 0 && (
                   <button
                     type="button"
@@ -1990,48 +1986,35 @@ export default function Dashboard({
                     style={{ marginTop: 8, marginBottom: 4 }}
                     onClick={onOpenSips}
                   >
-                    <b>{summary.missed.length} SIP{summary.missed.length === 1 ? '' : 's'} missed this month</b>
-                    <p>{summary.missed[0].sip.name} ({inr(summary.missed[0].sip.amount)}) — tap for catch-up plan →</p>
+                    <b>{summary.missed.length} SIP{summary.missed.length === 1 ? '' : 's'} missed</b>
+                    <p>{summary.missed[0].sip.name} ({inr(summary.missed[0].catchUpLumpSum)}) — tap for catch-up plan →</p>
                   </button>
                 )}
                 <div className="gt-rows">
-                  {[...summary.items].sort((a,b)=> (a.expectedDate < localDateString() ? 1:0) - (b.expectedDate < localDateString() ? 1:0) || a.expectedDate.localeCompare(b.expectedDate)).slice(0, 3).map((item) => {
-                    const isMissed = item.status === 'missed'
-                    const isDone = item.status === 'done'
-                    // Next 30 days: a SIP already done this month rolls to next month
-                    const dueDate = (() => {
-                      if (!isDone) return item.expectedDate
-                      const d = new Date(item.expectedDate + 'T00:00:00')
-                      d.setMonth(d.getMonth() + 1)
-                      return d.toISOString().slice(0, 10)
-                    })()
-                    return (
-                      <button key={item.sip.id} type="button" className="gt-row" onClick={onOpenSips}>
-                        <span className={`ic ${isMissed ? 'gt-ic-amber' : isDone ? 'gt-ic-green' : 'gt-ic-blue'}`} aria-hidden>
-                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4" />
-                          </svg>
+                  {upcoming.map((u) => (
+                    <button key={`${u.sip.id}-${u.dueDate}`} type="button" className="gt-row" onClick={onOpenSips}>
+                      <span className="ic gt-ic-blue" aria-hidden>
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 1 0 1 1-1Zm-1 5h16M8 3v4m8-4v4" />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b className="truncate">{u.sip.name}</b>
+                        <span>Due {fmtDate(u.dueDate)}{u.daysAway === 0 ? ' · today' : ` · in ${u.daysAway}d`} · {sipFrequencyLabel(u.sip.frequency)}</span>
+                      </span>
+                      <span className="amt">
+                        <b>{inr(u.amount)}</b>
+                        <span>
+                          <span className="gt-pill gt-pill-grey">Upcoming</span>
                         </span>
-                        <span className="main">
-                          <b className="truncate">{item.sip.name}</b>
-                          <span>Due {fmtDate(dueDate)}</span>
-                        </span>
-                        <span className="amt">
-                          <b>{inr(item.sip.amount)}</b>
-                          <span>
-                            <span className={`gt-pill ${isMissed ? 'gt-pill-amber' : isDone ? 'gt-pill-green' : 'gt-pill-grey'}`}>
-                              {isMissed ? 'Missed' : isDone ? 'Upcoming' : 'Monthly'}
-                            </span>
-                          </span>
-                        </span>
-                        <span className="chev" aria-hidden>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="m9 5 7 7-7 7" />
-                          </svg>
-                        </span>
-                      </button>
-                    )
-                  })}
+                      </span>
+                      <span className="chev" aria-hidden>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m9 5 7 7-7 7" />
+                        </svg>
+                      </span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )
@@ -2090,6 +2073,7 @@ export default function Dashboard({
                           <span>
                             {rowBroker && <><span className="gt-broker-pill">{rowBroker}</span>{' '}</>}
                             {cleanGoalTag}
+                            {row.nextDueDate && row.nextDueDate > localDateString() ? ` · next due ${fmtDate(row.nextDueDate)}` : ''}
                             {stmt.bought && stmt.matchedDate ? ` · CAS ${fmtDate(stmt.matchedDate)}` : ''}
                             {!stmt.bought && stmt.weekendShifted ? ' · next working day (weekend off)' : ''}
                           </span>

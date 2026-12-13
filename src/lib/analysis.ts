@@ -1,5 +1,6 @@
 import type { Holding, Tx } from './types'
 import { localDateString, monthsUntil, pct } from './format'
+import { cleanNavHistory, type NavPoint } from './nav'
 import { isLongTerm, LTCG_EXEMPTION, taxTypeOf } from './tax'
 
 /** True when a holding's current value is still unknown (NAV pending) — its stored currentValue is only the invested placeholder. */
@@ -14,7 +15,91 @@ export function knownCurrentValue(h: Holding): number {
 
 export type AssetClass = 'equity' | 'debt' | 'gold'
 
-/** Simple name-based classification. Liquid / debt funds are the safe bucket; gold funds/ETFs are gold; the rest is equity. */
+/** Lowercase, punctuation to spaces, collapsed — so "Banking & PSU", "ultra-short" and "G-Sec" match plain keywords. */
+function normaliseClassText(s: string): string {
+  return ` ${s.toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim()} `
+}
+
+/**
+ * Debt keywords (fault 23). The old list missed Treasury Advantage,
+ * Savings Fund, Floating Interest/Rate, arbitrage and conservative
+ * hybrids, so debt funds counted as equity in the glide path, rebalance
+ * and tax. Every SEBI debt category name is here; debt must never fall
+ * through to equity.
+ */
+const DEBT_KEYWORDS = [
+  'treasury advantage',
+  'treasury',
+  'savings fund',
+  'floating interest',
+  'floating rate',
+  'floater',
+  'arbitrage',
+  'conservative hybrid',
+  'money market',
+  'money manager',
+  'overnight',
+  'liquid',
+  'ultra short',
+  'low duration',
+  'short duration',
+  'medium duration',
+  'long duration',
+  'duration fund',
+  'corporate bond',
+  'gilt',
+  'g sec',
+  'government securities',
+  'banking psu',
+  'banking and psu',
+  'credit risk',
+  'dynamic bond',
+  'fixed maturity',
+  'income fund',
+  'cash fund',
+  'debt',
+  'bond',
+] as const
+
+/**
+ * Classify from a scheme-category string when the holding carries one
+ * (AMFI style, e.g. "Debt Scheme - Liquid Fund", "Hybrid Scheme -
+ * Conservative Hybrid Fund"). Holdings have no category field today, so
+ * this reads it defensively; returns null when absent/unrecognised and
+ * the name keywords decide instead.
+ */
+function classifyByCategory(h: Holding): AssetClass | null {
+  const raw = h as unknown as Record<string, unknown>
+  const category = [raw.schemeCategory, raw.category, raw.fundCategory].find(
+    (v): v is string => typeof v === 'string' && v.trim().length > 0,
+  )
+  if (!category) return null
+  const c = normaliseClassText(category)
+  if (c.includes(' gold ')) return 'gold'
+  // Hybrid sub-categories first: conservative hybrid and arbitrage are
+  // debt-like for glide/tax; equity savings stays equity (below).
+  if (c.includes(' conservative hybrid ') || c.includes(' arbitrage ')) return 'debt'
+  if (c.includes(' equity savings ')) return 'equity'
+  if (c.startsWith(' debt ') || c.includes(' debt scheme ')) return 'debt'
+  if (c.startsWith(' equity ') || c.includes(' equity scheme ')) return 'equity'
+  return null
+}
+
+/**
+ * Name/category classification. Liquid / debt funds are the safe bucket;
+ * gold funds/ETFs are gold; the rest is equity.
+ *
+ * Order matters:
+ * - "Equity Savings" is checked BEFORE the debt keywords so its
+ *   "savings" never files it as a debt Savings Fund — it is an
+ *   equity-taxed hybrid, so it stays equity here (glide counts it as
+ *   equity, the conservative direction).
+ * - "Conservative Hybrid" / arbitrage are debt-like for glide and tax
+ *   (tax.ts still maps conservative hybrid to its specified-fund rules).
+ * - Aggressive/balanced hybrids contain no debt keyword and stay equity.
+ * - Gold is checked after debt so e.g. a gold bond fund is not equity;
+ *   plain gold funds contain no debt keyword and reach the gold check.
+ */
 export function classifyHolding(h: Holding): AssetClass {
   const t = h.assetType ?? 'mf'
   if (t === 'epf' || t === 'ppf' || t === 'fd' || t === 'rd' || t === 'bond' || t === 'bank') {
@@ -23,9 +108,13 @@ export function classifyHolding(h: Holding): AssetClass {
   if (t === 'gold' || t === 'silver') return 'gold'
   if (t === 'stock') return 'equity'
   if (t === 'nps') return 'equity'
-  const n = h.name.toLowerCase()
-  if (n.includes('liquid') || n.includes('overnight') || n.includes('money market') || n.includes('ultra short') || n.includes('short duration') || n.includes('debt') || n.includes('gilt') || n.includes('bond')) return 'debt'
-  if (n.includes('gold')) return 'gold'
+  const byCategory = classifyByCategory(h)
+  if (byCategory) return byCategory
+  const n = normaliseClassText(h.name)
+  if (n.includes(' equity savings ')) return 'equity'
+  if (n.includes(' gold bond ') || n.includes(' sovereign gold ')) return 'gold'
+  if (DEBT_KEYWORDS.some((k) => n.includes(` ${k} `) || n.includes(` ${k}`))) return 'debt'
+  if (n.includes(' gold ') || n.includes(' goldbees') || n.includes(' silver ')) return 'gold'
   return 'equity'
 }
 
@@ -74,12 +163,8 @@ export function monthsToReach(current: number, target: number, monthlySip: numbe
   return Number.isFinite(n) ? Math.ceil(n) : Infinity
 }
 
-export function finishDateISO(months: number, from = new Date()): string | null {
-  if (!Number.isFinite(months)) return null
-  const d = new Date(from.getFullYear(), from.getMonth() + months, from.getDate())
-  // Local date, not the UTC slice — toISOString() shifts a local-midnight date back a day in IST.
-  return localDateString(d)
-}
+// Month-end clamped implementation lives in format.ts (fault 30: 31 Jan + 1mo = 28 Feb, not 3 Mar).
+export { finishDateISO } from './format'
 
 /**
  * Glide path: target equity % falls as the target date approaches.
@@ -257,23 +342,21 @@ export function riskFromNavHistory(history: { date: string; nav: number }[]): Ri
     return1m: null, return3m: null, return6m: null, return1y: null, return3y: null,
   }
   if (history.length < 30) return empty
-  const navs = history.map((p) => p.nav)
+  // Fault 29: clean the series ONCE, then volatility, drawdown AND period
+  // returns all read the cleaned levels. Previously only volatility
+  // dropped >50% glitch days, so a 100x restatement still showed as a
+  // ~-99% drawdown and poisoned period returns.
+  const cleaned = cleanNavHistory(history)
+  if (cleaned.length < 30) return empty
+  const navs = cleaned.map((p) => p.nav)
   const daily: number[] = []
   for (let i = 1; i < navs.length; i++) daily.push(navs[i] / navs[i - 1] - 1)
-  // Data-glitch guard (found 2 Dec 2026: mfapi.in's HDFC Liquid 119091 history
-  // has one day, 2015-08-30, where the NAV jumps 28.56 -> 2857.24 — a 100x
-  // face-value restatement, not a market move. A single such day inflates the
-  // annualised vol to ~2400% and poisons the portfolio vol to ~850%). A real
-  // mutual fund never moves more than ~25% in a day (worst crash days are
-  // ~-13%), so daily moves beyond +/-50% are data errors, not returns — drop
-  // them from the vol calc. Too many dropped days means unreliable data.
-  const clean = daily.filter((r) => Math.abs(r) <= 0.5)
-  const mean = clean.length > 0 ? clean.reduce((s, v) => s + v, 0) / clean.length : 0
+  const mean = daily.length > 0 ? daily.reduce((s, v) => s + v, 0) / daily.length : 0
   const variance =
-    clean.length > 1
-      ? clean.reduce((s, v) => s + (v - mean) ** 2, 0) / (clean.length - 1)
+    daily.length > 1
+      ? daily.reduce((s, v) => s + (v - mean) ** 2, 0) / (daily.length - 1)
       : 0
-  const volatilityPct = clean.length >= 30 ? Math.sqrt(variance) * Math.sqrt(252) * 100 : null
+  const volatilityPct = daily.length >= 30 ? Math.sqrt(variance) * Math.sqrt(252) * 100 : null
 
   let peak = navs[0]
   let maxDd = 0
@@ -283,7 +366,7 @@ export function riskFromNavHistory(history: { date: string; nav: number }[]): Ri
   }
 
   const retOver = (days: number): number | null => {
-    const idx = history.length - 1 - days
+    const idx = navs.length - 1 - days
     if (idx < 0) return null
     return (navs[navs.length - 1] / navs[idx] - 1) * 100
   }
@@ -308,6 +391,142 @@ export function dayChangeForHolding(h: Holding): { amount: number; pct: number }
 
 export function monthsLeftFor(targetDate: string): number {
   return monthsUntil(targetDate)
+}
+
+// ---------------------------------------------------------------------------
+// Portfolio vs Nifty 50 — labels and rolling windows (fault 32)
+// ---------------------------------------------------------------------------
+
+/**
+ * Cumulative NAV return (%) over the last `tradingDays` points, from the
+ * CLEANED series (fault 29) — a restatement inside the window must not
+ * read as a -99% / +9900% return. Null when the history is too short.
+ */
+export function windowReturnPct(
+  history: NavPoint[] | undefined,
+  tradingDays: number,
+): number | null {
+  if (!history || history.length <= tradingDays) return null
+  const cleaned = cleanNavHistory(history)
+  if (cleaned.length <= tradingDays) return null
+  const last = cleaned[cleaned.length - 1].nav
+  const prev = cleaned[cleaned.length - 1 - tradingDays].nav
+  return prev > 0 ? (last / prev - 1) * 100 : null
+}
+
+function signedPct(v: number): string {
+  return `${v >= 0 ? '+' : ''}${pct(v, 1)}`
+}
+
+/**
+ * Vs-Nifty headline that says whose return is whose (fault 32: the old
+ * headline was a bare "1Y +3.9%" — portfolio or benchmark, nobody knew).
+ */
+export function vsNiftyHeadline(
+  portfolio1yPct: number | null,
+  benchmark1yPct: number | null,
+): string {
+  if (portfolio1yPct != null && benchmark1yPct != null) {
+    return `Your portfolio 1Y ${signedPct(portfolio1yPct)} · Nifty 50 benchmark 1Y ${signedPct(benchmark1yPct)}`
+  }
+  if (portfolio1yPct != null) {
+    return `Your portfolio 1Y ${signedPct(portfolio1yPct)} · Nifty 50 benchmark unavailable`
+  }
+  if (benchmark1yPct != null) {
+    return `Your portfolio 1Y unavailable (short history) · Nifty 50 benchmark 1Y ${signedPct(benchmark1yPct)}`
+  }
+  return 'Portfolio vs Nifty 50 — 1Y return unavailable (short history)'
+}
+
+export interface RollingReturnRow {
+  /** Period label, always present (fault 32: first row had none). */
+  period: string
+  years: number
+  /** Cumulative portfolio return (%) over the window, or null. */
+  returnPct: number | null
+  available: boolean
+  /** Plain reading: basis when available, actual history span when not. */
+  reading: string
+}
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+function monthYear(ms: number): string {
+  const d = new Date(ms)
+  return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`
+}
+
+/** "Dec 2025 – Dec 2026 (~1.0 years)" — the actual recorded span. */
+export function historySpanLabel(startMs: number, endMs: number): string {
+  const years = Math.max(0, (endMs - startMs) / (365.25 * 86400000))
+  return `${monthYear(startMs)} – ${monthYear(endMs)} (~${years.toFixed(1)} years)`
+}
+
+/**
+ * Rolling 1Y/3Y/5Y portfolio returns from the user's own TWR index
+ * points ({x: ms, y: index}), gated on the user's RECORDED history
+ * (fault 32: 3Y/5Y were fund-NAV returns from before the user invested,
+ * labelled as "your mutual fund cashflows" on ~1 year of history).
+ *
+ * `historyStart` (earliest recorded transaction, YYYY-MM-DD) bounds the
+ * span from below: points before it are pre-ownership and never count.
+ * A window is available only when recorded history actually covers it
+ * (14 days' grace for NAV-date gaps); otherwise the row is labelled
+ * unavailable with the actual span. Returns are cumulative over the
+ * window, not annualised.
+ */
+export function rollingReturnRows(
+  points: { x: number; y: number }[],
+  opts?: { historyStart?: string | null },
+): RollingReturnRow[] {
+  const startMs = opts?.historyStart
+    ? new Date(`${opts.historyStart}T00:00:00`).getTime()
+    : null
+  const usable = points
+    .filter((p) => Number.isFinite(p.x) && Number.isFinite(p.y) && p.y > 0)
+    .filter((p) => startMs == null || Number.isNaN(startMs) || p.x >= startMs)
+    .slice()
+    .sort((a, b) => a.x - b.x)
+  const windows = [
+    { period: '1Y · last 12 months', years: 1 },
+    { period: '3Y · last 3 years', years: 3 },
+    { period: '5Y · last 5 years', years: 5 },
+  ]
+  if (usable.length < 2) {
+    return windows.map((w) => ({
+      ...w,
+      returnPct: null,
+      available: false,
+      reading: 'Unavailable — no recorded portfolio history yet',
+    }))
+  }
+  const first = usable[0]
+  const last = usable[usable.length - 1]
+  const span = historySpanLabel(first.x, last.x)
+  const graceMs = 14 * 86400000
+  return windows.map((w) => {
+    const cutoff = last.x - w.years * 365.25 * 86400000
+    let anchor: { x: number; y: number } | null = null
+    for (const p of usable) {
+      if (p.x <= cutoff) anchor = p
+      else break
+    }
+    if (!anchor && first.x <= cutoff + graceMs) anchor = first
+    if (!anchor) {
+      return {
+        ...w,
+        returnPct: null,
+        available: false,
+        reading: `Unavailable — recorded history ${span}`,
+      }
+    }
+    return {
+      ...w,
+      returnPct: (last.y / anchor.y - 1) * 100,
+      available: true,
+      reading: 'Your portfolio · cumulative, not per year',
+    }
+  })
 }
 
 export type { Tx }

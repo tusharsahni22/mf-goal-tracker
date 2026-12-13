@@ -2,15 +2,16 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PrototypeLineChart } from './charts'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, isSafeGoal, isSafeGoalName, type GoalStats } from '../lib/goals'
+import { assumedReturnForGoal, computeGoalStats, goalOnTrack, goalStatusPill, goalXirrDetail, isSafeGoal, isSafeGoalName, type GoalStats } from '../lib/goals'
 import GoalCharts from './GoalCharts'
 import GoalIcon from './GoalIcon'
 import { GOAL_ICONS } from '../lib/goalIcons'
 import CashOutPlanSection from './CashOutPlanSection'
 import Explain from './Explain'
 import { bucketValue } from '../lib/buckets'
-import { dayChangeForHolding, finishDateISO, glideEquityPct, monthsToReach, projectRange } from '../lib/analysis'
-import { fmtDate, inr, inrShort, pct, uid } from '../lib/format'
+import { glideEquityPct, monthsToReach, projectValue } from '../lib/analysis'
+import { computeGoalDayChange, dayChangeScopeLabel, signedInr, signedPct } from '../lib/dayChange'
+import { displayMonths, finishDateISO, fmtDate, inr, inrShort, pct, uid } from '../lib/format'
 import { haptics } from '../lib/haptics'
 import {
   DEFAULT_MC_ASSUMPTIONS,
@@ -188,10 +189,15 @@ export default function GoalsTab({
     setExpandedGoalId((cur) => (cur === id ? null : id))
   }
 
+  // Once the user touches the Safe toggle, name-based auto-safe must never
+  // override it (fault 31: explicit toggle wins over the name).
+  const [safeTouched, setSafeTouched] = useState(false)
   const startEdit = (g: Goal) => {
     setEditingId(g.id)
     setCreating(false)
-    setDraft(cloneGoalDraft(g))
+    // Show the effective safe state; saving writes it back explicitly.
+    setDraft({ ...cloneGoalDraft(g), safe: isSafeGoal(g) })
+    setSafeTouched(false)
     setEditError('')
   }
   const cancelForm = () => {
@@ -235,6 +241,7 @@ export default function GoalsTab({
       note: '',
     })
     setEditingId(null)
+    setSafeTouched(false)
     setCreating(true)
     setEditError('')
   }
@@ -315,25 +322,20 @@ export default function GoalsTab({
   // Edit/Delete and its GoalCharts.
   const renderGoalDetail = (s: GoalStats) => {
     const g = s.goal
-    // 1-day change for this goal, from the holdings allocated to it.
-    let dayChange = 0
-    let dayChangeKnown = false
-    for (const h of holdings) {
-      const p = allocations[h.id]?.[g.id] ?? 0
-      const dc = dayChangeForHolding(h)
-      if (p > 0 && dc) {
-        dayChange += (dc.amount * p) / 100
-        dayChangeKnown = true
-      }
-    }
+    // 1-day change scoped to this goal's slices only, same definition and
+    // NAV-date/coverage labels as Home (fault 26).
+    const goalDayChange = computeGoalDayChange(holdings, allocations, g.id)
     // Effective SIP (detected running SIPs count — fault 11), same figure
     // Monte Carlo, on-track and Money Saver use for this goal.
     const sip = s.effectiveSip
-    const x = goalXirr(g, holdings, allocations)
-    const range = projectRange(s.current, sip, s.monthsLeft)
-    // Finish date uses the same 11% expected rate as the projection chart's
-    // "closes in" line — one source of truth, so the two can never disagree.
-    const monthsToFinish = monthsToReach(s.current, g.targetAmount, sip, 0.11)
+    const xirrDetail = goalXirrDetail(g, holdings, allocations)
+    // ONE assumed return for every figure on this screen (fault 30):
+    // SIP needed, projection, finish date and extra-SIP all use it.
+    const assumedReturn = s.assumedReturn ?? assumedReturnForGoal(g)
+    const assumedPct = Math.round(assumedReturn * 100)
+    const sipNeeded = s.sipNeededAssumed ?? s.sipAt10
+    const projected = projectValue(s.current, sip, s.monthsLeft, assumedReturn)
+    const monthsToFinish = monthsToReach(s.current, g.targetAmount, sip, assumedReturn)
     const finish = monthsToFinish === 0 ? 'Already funded' : monthsToFinish === Infinity ? 'Never at this SIP' : fmtDate(finishDateISO(monthsToFinish) ?? '')
     const targetDate = new Date(g.targetDate + 'T00:00:00')
     const finishDate = monthsToFinish > 0 && Number.isFinite(monthsToFinish) ? new Date(finishDateISO(monthsToFinish) ?? '') : null
@@ -351,9 +353,6 @@ export default function GoalsTab({
       annualVol: inputs.annualVol,
     })
 
-    void dayChange
-    void dayChangeKnown
-    void x
     void finish
     void ahead
     void confirmDeleteId
@@ -474,7 +473,7 @@ export default function GoalsTab({
           </button>
         </div>
 
-        {/* Per-goal SIP needed at 10% p.a. */}
+        {/* Per-goal SIP needed at the one assumed return for this goal */}
         <div className="gt-rows" style={{ marginTop: 10 }}>
           {sip > 0 && (
             <div className="gt-row">
@@ -487,26 +486,61 @@ export default function GoalsTab({
           )}
           <div className="gt-row">
             <span className="main">
-              <b>SIP needed (at 10% p.a.)</b>
-              <span>Monthly SIP required to hit the target at 10% p.a.</span>
+              <b>SIP needed (at {assumedPct}% p.a.)</b>
+              <span>
+                Monthly SIP required to hit the target by {fmtDate(g.targetDate)} (
+                {displayMonths(s.monthsLeft)} months left), crediting growth of money already saved
+              </span>
             </span>
-            <span className="amt"><b>{inr(s.sipAt10)}/mo</b></span>
+            <span className="amt"><b>{inr(sipNeeded)}/mo</b></span>
+          </div>
+          {goalDayChange?.displayChange != null && (
+            <div className="gt-row">
+              <span className="main">
+                <b>Latest NAV change · {g.name} only</b>
+                <span>{dayChangeScopeLabel(goalDayChange)} · goal slices only, not the whole portfolio</span>
+              </span>
+              <span className="amt">
+                <b style={{ color: goalDayChange.displayChange >= 0 ? 'var(--green)' : 'var(--red)' }}>
+                  {signedInr(goalDayChange.displayChange)}
+                </b>
+                <span>{signedPct(goalDayChange.pct)}</span>
+              </span>
+            </div>
+          )}
+          <div className="gt-row">
+            <span className="main">
+              <b>Goal XIRR (real, after inflation)</b>
+              <span>
+                {xirrDetail.included > 0
+                  ? `From ${xirrDetail.included} linked holding${xirrDetail.included === 1 ? '' : 's'} with full purchase history`
+                  : 'Needs a Detailed CAS with full purchase history'}
+                {xirrDetail.excluded > 0
+                  ? ` · ${xirrDetail.excluded} excluded (incomplete history): ${xirrDetail.excludedNames.join(', ')}`
+                  : ''}
+              </span>
+            </span>
+            <span className="amt">
+              <b>{xirrDetail.xirr != null ? pct(xirrDetail.xirr * 100, 2) : '—'}</b>
+            </span>
           </div>
         </div>
         <p className="gt-sub" style={{ margin: '8px 0 0' }}>
-          SIP needed assumes a 10% p.a. return and equal monthly SIPs — illustrative only, not a guarantee.
+          Every projection on this screen — SIP needed, where it lands, finish date and extra SIP —
+          assumes the same {assumedPct}% p.a. return{isSafeGoal(g) ? ' for a safe (liquid/debt) goal' : ''} and
+          equal monthly SIPs. Illustrative only, not a guarantee.
         </p>
 
         {/* Where it lands */}
         <div>
           <div className="gt-sec-head">
-            <h3>Where it lands (at 11% p.a.)</h3>
+            <h3>Where it lands (at {assumedPct}% p.a.)</h3>
           </div>
           <div className="gt-chart">
             {(() => {
               const steps = [0, 0.18, 0.36, 0.54, 0.72, 0.88, 1]
               const projData = steps.map((f) =>
-                Math.round(s.current + (range.expected - s.current) * Math.pow(f, sip > 0 ? 1.15 : 1.35)),
+                Math.round(s.current + (projected - s.current) * Math.pow(f, sip > 0 ? 1.15 : 1.35)),
               )
               const targetData = steps.map(() => g.targetAmount)
               const endLabel = fmtDate(g.targetDate)
@@ -527,8 +561,8 @@ export default function GoalsTab({
                   <PrototypeLineChart
                     series={[
                       {
-                        name: 'Projected value at 11% (no extra SIP)',
-                        legend: 'Projected at 11%',
+                        name: `Projected value at ${assumedPct}% (with current SIP)`,
+                        legend: `Projected at ${assumedPct}%`,
                         color: 'var(--primary)',
                         width: 3.2,
                         data: projData,
@@ -542,16 +576,16 @@ export default function GoalsTab({
                       },
                     ]}
                     yMin={0}
-                    yMax={Math.max(g.targetAmount, range.expected) * 1.08}
+                    yMax={Math.max(g.targetAmount, projected) * 1.08}
                     xLabels={xLabels}
                     tipLabels={tipLabels}
                     targetValue={g.targetAmount}
                     targetText={`Target ${inrShort(g.targetAmount)}`}
-                    endText={inrShort(range.expected)}
-                    ariaLabel={`Where ${g.name} lands: projected ${inrShort(range.expected)} against a ${inrShort(g.targetAmount)} target`}
+                    endText={inrShort(projected)}
+                    ariaLabel={`Where ${g.name} lands: projected ${inrShort(projected)} against a ${inrShort(g.targetAmount)} target`}
                   />
                   <p className="gt-sub" style={{ marginTop: 12 }}>
-                    At 11% with no extra SIP you land near <b style={{ color: 'var(--text)' }}>{inrShort(range.expected)}</b> against a {inrShort(g.targetAmount)} target.
+                    At {assumedPct}% p.a. with the current SIP you land near <b style={{ color: 'var(--text)' }}>{inrShort(projected)}</b> against a {inrShort(g.targetAmount)} target.
                   </p>
                 </>
               )
@@ -605,7 +639,7 @@ export default function GoalsTab({
             </div>
           ) : (() => {
             const extra = extraSipByGoal[g.id] ?? 0
-            const growthRate = g.safe ? 0.06 : 0.12
+            const growthRate = assumedReturn
             const baseMonths = monthsToReach(s.current, g.targetAmount, sip, growthRate)
             const withExtraMonths = monthsToReach(s.current, g.targetAmount, sip + extra, growthRate)
             const soonerMonths = Number.isFinite(baseMonths) && Number.isFinite(withExtraMonths)
@@ -622,7 +656,7 @@ export default function GoalsTab({
                   : `This goal finishes ${soonerMonths} month${soonerMonths === 1 ? '' : 's'} sooner.`
             return (
               <div className="gt-mc-card">
-                <b style={{ fontSize: 17, color: 'var(--text)' }}>Extra SIP (at {g.safe ? '6' : '12'}% p.a.): {inr(extra)}/month</b>
+                <b style={{ fontSize: 17, color: 'var(--text)' }}>Extra SIP (at {assumedPct}% p.a.): {inr(extra)}/month</b>
                 <input
                   type="range"
                   min={0}
@@ -636,7 +670,7 @@ export default function GoalsTab({
                 />
                 <p className="gt-sub" style={{ margin: '4px 0 0' }}>{soonerText}</p>
                 <p className="gt-sub" style={{ margin: '6px 0 0' }}>
-                  On top of the current {sip > 0 ? `${inr(sip)}/month SIP` : '₹0 SIP'} · assumes {g.safe ? '6' : '12'}%/yr growth.
+                  On top of the current {sip > 0 ? `${inr(sip)}/month SIP` : '₹0 SIP'} · assumes {assumedPct}%/yr growth, the same rate as every projection above.
                 </p>
               </div>
             )
@@ -727,9 +761,10 @@ export default function GoalsTab({
     const ringRadius = 21
     const ringCirc = 2 * Math.PI * ringRadius
     const ringOffset = ringCirc * (1 - p / 100)
-    const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${s.monthsLeft} months left` : ''}`
+    const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${displayMonths(s.monthsLeft)} months left` : ''}`
     const onTrack = goalOnTrack(s)
-    const sipLine = `${s.effectiveSip > 0 ? `SIP ${inr(s.effectiveSip)}/mo ${s.sipSource === 'detected' ? 'running' : 'planned'} · needed ` : 'no SIP yet · needed '}${inr(s.sipAt10)}/mo (10% p.a.)`
+    const rowAssumedPct = Math.round((s.assumedReturn ?? assumedReturnForGoal(g)) * 100)
+    const sipLine = `${s.effectiveSip > 0 ? `SIP ${inr(s.effectiveSip)}/mo ${s.sipSource === 'detected' ? 'running' : 'planned'} · needed ` : 'no SIP yet · needed '}${inr(s.sipNeededAssumed ?? s.sipAt10)}/mo (${rowAssumedPct}% p.a.)`
     return (
       <div key={g.id} className="gt-goal-item">
         <div className="gt-goal-row-wrap">
@@ -866,8 +901,13 @@ export default function GoalsTab({
                 value={draft.name}
                 onChange={(e) => {
                   const name = e.target.value
-                  // Emergency / Gold Reserve goals default to Safe on creation.
-                  setDraft({ ...draft, name, safe: creating && isSafeGoalName(name) ? true : draft.safe })
+                  // Emergency / Gold goals default to Safe on creation — only
+                  // until the user touches the toggle themselves (fault 31).
+                  setDraft({
+                    ...draft,
+                    name,
+                    safe: creating && !safeTouched && isSafeGoalName(name) ? true : draft.safe,
+                  })
                 }}
                 autoComplete="off"
               />
@@ -970,6 +1010,7 @@ export default function GoalsTab({
                   aria-pressed={Boolean(draft.safe)}
                   onClick={() => {
                     haptics.tap()
+                    setSafeTouched(true)
                     setDraft({ ...draft, safe: !draft.safe })
                   }}
                 />
@@ -1167,10 +1208,11 @@ export default function GoalsTab({
       </Explain>
 
       <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-        * SIP needed assumes a 10% p.a. return and equal monthly SIPs — illustrative only, not a guarantee.
-        Projections use 8% / 11% / 14% p.a. on the current value plus the planned SIP; they are not
-        predictions. Progress % uses current value ÷ target amount. Per-goal XIRR is allocation-weighted
-        from CAS transactions
+        * SIP needed and every goal projection assume one labelled return — 11% p.a. for equity
+        goals, 6% p.a. for safe goals — and equal monthly SIPs; illustrative only, not a guarantee.
+        Months left is rounded up for display; the maths uses exact fractional months. Progress %
+        uses current value ÷ target amount. Per-goal XIRR is allocation-weighted from CAS transactions
+        with complete purchase history (incomplete holdings are excluded and named in the goal detail)
         {holdings.some((h) => (h.transactions ?? []).length > 0)
           ? '.'
           : ' — it shows “—” until a Detailed CAS is uploaded.'}

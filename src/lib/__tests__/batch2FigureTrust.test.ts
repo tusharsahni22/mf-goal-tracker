@@ -44,7 +44,8 @@ describe('Batch 2 fault 10 — SIP needed credits growth of money already saved'
   it('₹9L saved, ₹10L target, 12 months → ~₹454/mo, not ₹7,892/mo', () => {
     const h = mf({ invested: 800_000, currentValue: 900_000 })
     const [s] = computeGoalStats([goal({})], [h], { h1: { g1: 100 } })
-    expect(s.monthsLeft).toBe(12)
+    // Fractional months for maths (fault 30): 365 days ≈ 11.99, displays as 12.
+    expect(s.monthsLeft).toBeCloseTo(11.99, 1)
     expect(s.sipAt10).toBeGreaterThan(400)
     expect(s.sipAt10).toBeLessThan(520)
   })

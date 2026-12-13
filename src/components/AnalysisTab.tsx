@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
-import { classifyHolding, dayChangeForHolding, fifoGains, knownCurrentValue, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
+import { classifyHolding, fifoGains, knownCurrentValue, rebalanceRecommendation, riskFromNavHistory, rollingReturnRows, vsNiftyHeadline, windowReturnPct, type RebalanceAction } from '../lib/analysis'
 import { riskVerdict } from '../lib/riskVerdict'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
@@ -22,7 +22,9 @@ import {
 } from '../lib/charts'
 import { GroupedBars, LineChart, PrototypeLineChart } from './charts'
 import SlabSelector from './SlabSelector'
-import { signedInr } from '../lib/dayChange'
+import { computeDayChange, dayChangeScopeLabel, signedInr } from '../lib/dayChange'
+import { countedHoldings } from '../lib/holdingsSet'
+import { capRedeemAmount, capRedeemUnits, defaultRedeemAmount, redeemOptionLabel } from '../lib/redeemUi'
 import ConfirmSheet from './ConfirmSheet'
 import { deleteBucketCascade } from '../lib/dataSafety'
 import {
@@ -266,6 +268,7 @@ export default function AnalysisTab({
   const [showSplit, setShowSplit] = useState(false)
   const [redeemSheetOpen, setRedeemSheetOpen] = useState(false)
   const [redeemCapped, setRedeemCapped] = useState(false)
+  const [redeemCapMessage, setRedeemCapMessage] = useState<string | null>(null)
 
   useEffect(() => {
     if (!bucketDraft) return
@@ -387,14 +390,64 @@ export default function AnalysisTab({
   const splitPlan = redeemHolding
     ? redeemTaxSplitPlan(redeemHolding, redeemUnits, { slabRate, exemptionRemaining, exitLoadRule })
     : null
-  // The summary rowline always shows the default preview: sell up to ₹50,000 from
-  // the first fund with transactions, at the selected slab rate.
+  // The summary rowline always shows the default preview: sell up to ₹50,000
+  // — never more than the holding is worth (fault 34) — at the selected slab.
   const defaultRedeemPreview = useMemo(() => {
     if (!redeemHolding) return null
     const price = priceOf(redeemHolding)
     if (price <= 0) return null
-    return redeemPreview(redeemHolding, 50000 / price, { slabRate, exemptionRemaining })
+    return redeemPreview(redeemHolding, defaultRedeemAmount(redeemHolding.currentValue) / price, {
+      slabRate,
+      exemptionRemaining,
+    })
   }, [redeemHolding, slabRate, exemptionRemaining])
+  void defaultRedeemPreview
+
+  // Fault 34: whenever the sheet opens or the fund changes (including the
+  // deep-link path), the field must never read more than the holding is
+  // worth — cap it visibly, with the message, instead of silently capping
+  // only the units. The ₹50,000 default against a ₹10,111 holding now opens
+  // reading 10111 with the capped message showing.
+  useEffect(() => {
+    if (!redeemSheetOpen || !redeemHolding) return
+    const n = parseFloat(redeemInput) || 0
+    if (redeemMode === 'units') {
+      const price = priceOf(redeemHolding)
+      const avail =
+        redeemHolding.units != null && redeemHolding.units > 0
+          ? redeemHolding.units
+          : price > 0
+            ? redeemHolding.currentValue / price
+            : 0
+      const capped = capRedeemUnits(n, avail)
+      if (capped.capped) {
+        setRedeemInput(capped.amount.toFixed(3))
+        setRedeemCapped(true)
+        setRedeemCapMessage(capped.message)
+      }
+    } else {
+      const capped = capRedeemAmount(n, redeemHolding.currentValue)
+      if (capped.capped) {
+        setRedeemInput(String(capped.amount))
+        setRedeemCapped(true)
+        setRedeemCapMessage(capped.message)
+      }
+    }
+    // Only on open / fund change — typing is capped in the input handler.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [redeemSheetOpen, redeemHolding?.id])
+
+  // Fault 34: the redeem dialog must not survive navigation. It portals to
+  // <body>, so close it when the bottom nav is tapped and on unmount.
+  useEffect(() => {
+    if (!redeemSheetOpen) return
+    const onNavTap = (e: Event) => {
+      if ((e.target as HTMLElement)?.closest('.gt-app-nav')) setRedeemSheetOpen(false)
+    }
+    document.addEventListener('click', onNavTap, true)
+    return () => document.removeEventListener('click', onNavTap, true)
+  }, [redeemSheetOpen])
+  useEffect(() => () => setRedeemSheetOpen(false), [])
 
   // --- Charts from NAV history (portfolio value needs units; else "needs CAS") ---
   const valueSeries = useMemo(() => portfolioValueSeries(holdings, histories), [holdings, histories])
@@ -411,8 +464,8 @@ export default function AnalysisTab({
     () => normalizeTo100(niftyPoints.filter((p) => p.x >= vsCutoff)),
     [niftyPoints, vsCutoff],
   )
-  const rolling = useMemo(() => rollingReturns(twrPoints.length > 0 ? twrPoints : valuePoints), [twrPoints, valuePoints])
-  const drawdown = useMemo(() => drawdownSeries(twrPoints.length > 0 ? twrPoints : valuePoints), [twrPoints, valuePoints])
+  const rolling = useMemo(() => rollingReturns(twrPoints), [twrPoints])
+  const drawdown = useMemo(() => drawdownSeries(twrPoints), [twrPoints])
   const monthlyFlows = useMemo(() => monthlyFlowSeries(holdings, histories, 12), [holdings, histories])
   const dayChanges = useMemo(() => dailyChangeSeries(holdings, histories, 30), [holdings, histories])
 
@@ -500,12 +553,9 @@ export default function AnalysisTab({
   // --- Risk + vs Nifty, from NAV history ---
   // Portfolio volatility is a value-weighted average of holding volatilities —
   // simplified, labelled as such in the UI; computed per holding in the table below.
-  const windowReturn = (hist: NavPoint[] | undefined, tradingDays: number): number | null => {
-    if (!hist || hist.length <= tradingDays) return null
-    const last = hist[hist.length - 1].nav
-    const prev = hist[hist.length - 1 - tradingDays].nav
-    return (last / prev - 1) * 100
-  }
+  // Cleaned-series window return (fault 29) — see windowReturnPct.
+  const windowReturn = (hist: NavPoint[] | undefined, tradingDays: number): number | null =>
+    windowReturnPct(hist, tradingDays)
   const portfolioWindowReturn = (tradingDays: number): number | null => {
     const total = totalCurrent
     if (total <= 0) return null
@@ -549,9 +599,17 @@ export default function AnalysisTab({
     () => (drawdown.length > 0 ? Math.min(...drawdown.map((p) => p.y)) : null),
     [drawdown],
   )
-  const rolling1y = portfolioWindowReturn(252)
-  const rolling3y = portfolioWindowReturn(756)
-  const rolling5y = portfolioWindowReturn(1260)
+  // Fault 32: rolling rows come from the user's own TWR index, gated on
+  // recorded history (earliest transaction) — 3Y/5Y are unavailable, with
+  // the actual span labelled, until that much history exists. They are
+  // no longer fund-NAV returns from before the user invested.
+  const earliestTxnDate = holdings
+    .flatMap((h) => (h.transactions ?? []).map((t) => t.date))
+    .filter(Boolean)
+    .sort()[0]
+  const rollingRows = rollingReturnRows(twrPoints, { historyStart: earliestTxnDate ?? null })
+  const rolling1y = rollingRows[0].returnPct
+  const vs1yNifty = windowReturn(nifty ?? undefined, 252)
   const vs1mPortfolio = portfolioWindowReturn(21)
   const vs1mNifty = windowReturn(nifty ?? undefined, 21)
   const growth12m = monthlyFlows.reduce((s, m) => s + m.growth, 0)
@@ -995,7 +1053,7 @@ export default function AnalysisTab({
         <div className="gt-sec-head">
           <h3 style={{ fontSize: 19 }}>Risk</h3>
           <span className="gt-pill gold">
-            {rolling1y != null ? `1Y ${rolling1y >= 0 ? '+' : ''}${pct(rolling1y, 1)}` : 'Risk & return'}
+            {rolling1y != null ? `Your portfolio 1Y ${rolling1y >= 0 ? '+' : ''}${pct(rolling1y, 1)}` : 'Risk & return'}
           </span>
         </div>
         <p className="gt-sub" style={{ margin: '2px 0 0' }}>
@@ -1210,10 +1268,10 @@ export default function AnalysisTab({
           </button>
         </div>
         <div style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 4 }}>
-          {rolling1y != null
-            ? `1Y ${rolling1y >= 0 ? '+' : ''}${pct(rolling1y, 1)}`
+          {rolling1y != null || vs1yNifty != null
+            ? vsNiftyHeadline(rolling1y, vs1yNifty)
             : valueSeries.length > 1
-              ? inr(totalCurrent)
+              ? `${inr(totalCurrent)} · 1Y return unavailable (short history)`
               : 'Portfolio history'}
         </div>
         <div className="gt-seg">
@@ -1341,24 +1399,16 @@ export default function AnalysisTab({
             <span className="num">Portfolio</span>
             <span className="num">Reading</span>
           </div>
-          <div className="gt-fifo-row" role="row">
-            <span>1Y</span>
-            <span className="num">{rolling1y != null ? pct(rolling1y, 1) : '—'}</span>
-            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling1y != null ? 'Last year' : 'Needs 1Y'}</span>
-          </div>
-          <div className="gt-fifo-row" role="row">
-            <span>3Y</span>
-            <span className="num">{rolling3y != null ? pct(rolling3y, 1) : '—'}</span>
-            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling3y != null ? '3-year window' : 'Needs 3Y'}</span>
-          </div>
-          <div className="gt-fifo-row" role="row">
-            <span>5Y</span>
-            <span className="num">{rolling5y != null ? pct(rolling5y, 1) : '—'}</span>
-            <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{rolling5y != null ? '5-year window' : 'Needs 5Y'}</span>
-          </div>
+          {rollingRows.map((row) => (
+            <div className="gt-fifo-row" role="row" key={row.period}>
+              <span>{row.period}</span>
+              <span className="num">{row.returnPct != null ? pct(row.returnPct, 1) : '—'}</span>
+              <span className="num" style={{ color: 'var(--muted)', fontWeight: 600 }}>{row.reading}</span>
+            </div>
+          ))}
         </div>
         <p className="gt-sub" style={{ margin: '8px 0 0' }}>
-          Rolling returns are cumulative over each window (1Y, 3Y, 5Y) from your mutual fund cashflows and AMFI NAV history — not annualised, and exclude other assets.
+          Rolling returns are your portfolio’s cumulative return over each window (1Y, 3Y, 5Y) from your recorded history — not annualised, and exclude other assets. A window shows only when your recorded history actually covers it.
         </p>
 
         <div className="gt-sub-head">Per-fund volatility &amp; drawdown</div>
@@ -1386,11 +1436,16 @@ export default function AnalysisTab({
           }
           const ddRows = riskRows.filter((x) => x.r?.maxDrawdownPct != null)
           const maxDdAbs = Math.max(1, ...ddRows.map((x) => Math.abs(x.r?.maxDrawdownPct ?? 0)))
-          const todayRows = holdings
-            .map((h) => ({ h, dc: dayChangeForHolding(h) }))
-            .filter((x) => x.dc != null)
-          const todaySum = todayRows.reduce((s, x) => s + (x.dc?.amount ?? 0), 0)
-          const todaySumPct = totalCurrent > 0 && totalCurrent - todaySum > 0 ? (todaySum / (totalCurrent - todaySum)) * 100 : 0
+          // One day-change definition (fault 26): counted holdings only
+          // (never raw/hidden), fresh NAV pairs only, same total and labels
+          // as Home and the day-change sheet.
+          const dayChange = computeDayChange(countedHoldings(holdings))
+          const todayRows = (dayChange?.funds ?? []).map((f) => ({
+            h: f.holding,
+            dc: { amount: f.change, pct: f.changePct },
+          }))
+          const todaySum = dayChange?.displayChange ?? 0
+          const todaySumPct = dayChange?.pct ?? 0
 
           return (
             <>
@@ -1456,9 +1511,11 @@ export default function AnalysisTab({
                 </>
               )}
 
-              {todayRows.length > 0 && (
+              {todayRows.length > 0 && dayChange && (
                 <>
-                  <div className="gt-sub-head">Today’s change by fund</div>
+                  <div className="gt-sub-head">
+                    Latest NAV change by fund · {dayChangeScopeLabel(dayChange)}
+                  </div>
                   <div className="gt-rows">
                     {todayRows.map(({ h, dc }) => {
                       const pos = (dc?.amount ?? 0) >= 0
@@ -1480,7 +1537,10 @@ export default function AnalysisTab({
                       )
                     })}
                     <div className="gt-row">
-                      <span className="main"><b>Mutual funds today (FD/Gold do not move daily)</b></span>
+                      <span className="main">
+                        <b>Mutual funds at latest NAV (FD/Gold do not move daily)</b>
+                        <span>{dayChangeScopeLabel(dayChange)}{dayChange.isPartial ? ' — partial total, same as Home' : ''}</span>
+                      </span>
                       <span className="amt">
                         <b className={todaySum >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
                           {todaySum >= 0 ? '+' : '−'}{inr(Math.abs(todaySum))}
@@ -2151,16 +2211,23 @@ export default function AnalysisTab({
                   const next = holdings.find((h) => h.id === e.target.value)
                   setRedeemId(e.target.value)
                   setRedeemMode('amount')
-                  setRedeemCapped(false)
-                  if (next && (parseFloat(redeemInput) || 0) > next.currentValue) {
-                    setRedeemInput(String(Math.round(next.currentValue)))
+                  // Cap visibly against the newly picked holding (fault 34).
+                  const capped = next
+                    ? capRedeemAmount(parseFloat(redeemInput) || 0, next.currentValue)
+                    : null
+                  if (capped?.capped) {
+                    setRedeemInput(String(capped.amount))
                     setRedeemCapped(true)
+                    setRedeemCapMessage(capped.message)
+                  } else {
+                    setRedeemCapped(false)
+                    setRedeemCapMessage(null)
                   }
                 }}
               >
                 {holdings.filter((h) => (h.currentValue > 0 || h.id === redeemHolding.id) && (h.transactions ?? []).length > 0).map((h) => (
                   <option key={h.id} value={h.id}>
-                    {h.name} · {inr(h.currentValue)}
+                    {redeemOptionLabel(h, allocations, goals)}
                   </option>
                 ))}
               </select>
@@ -2192,6 +2259,7 @@ export default function AnalysisTab({
                   }
                   setRedeemMode('amount')
                   setRedeemCapped(false)
+                  setRedeemCapMessage(null)
                 }}
               >
                 Amount ₹
@@ -2209,6 +2277,7 @@ export default function AnalysisTab({
                   }
                   setRedeemMode('units')
                   setRedeemCapped(false)
+                  setRedeemCapMessage(null)
                 }}
               >
                 Units
@@ -2225,19 +2294,27 @@ export default function AnalysisTab({
                     const clean = e.target.value.replace(/[^0-9.]/g, '')
                     const n = parseFloat(clean) || 0
                     if (redeemMode === 'units' && availUnits > 0) {
-                      if (n > availUnits) {
-                        setRedeemInput(availUnits.toFixed(3))
+                      const capped = capRedeemUnits(n, availUnits)
+                      if (capped.capped) {
+                        setRedeemInput(capped.amount.toFixed(3))
                         setRedeemCapped(true)
+                        setRedeemCapMessage(capped.message)
                       } else {
                         setRedeemInput(clean)
                         setRedeemCapped(false)
+                        setRedeemCapMessage(null)
                       }
-                    } else if (n > maxVal) {
-                      setRedeemInput(String(Math.round(maxVal)))
-                      setRedeemCapped(true)
                     } else {
-                      setRedeemInput(clean)
-                      setRedeemCapped(false)
+                      const capped = capRedeemAmount(n, maxVal)
+                      if (capped.capped) {
+                        setRedeemInput(String(capped.amount))
+                        setRedeemCapped(true)
+                        setRedeemCapMessage(capped.message)
+                      } else {
+                        setRedeemInput(clean)
+                        setRedeemCapped(false)
+                        setRedeemCapMessage(null)
+                      }
                     }
                   }}
                   aria-label={redeemMode === 'units' ? 'Redeem units' : 'Redeem amount'}
@@ -2249,6 +2326,7 @@ export default function AnalysisTab({
                 onClick={() => {
                   haptics.tap()
                   setRedeemCapped(false)
+                  setRedeemCapMessage(null)
                   setRedeemInput(
                     redeemMode === 'units' && availUnits > 0
                       ? availUnits.toFixed(3)
@@ -2260,7 +2338,11 @@ export default function AnalysisTab({
               </button>
             </div>
             {equivText && <p className="gt-redeem-equiv">{equivText}</p>}
-            {redeemCapped && <p className="gt-redeem-cap">Capped at your available balance</p>}
+            {redeemCapped && (
+              <p className="gt-redeem-cap" role="status">
+                {redeemCapMessage ?? `Capped at your available balance of ${inr(maxVal)}`}
+              </p>
+            )}
             {preview ? (
               <div className="gt-rows" style={{ marginTop: 14 }}>
                 <div className="gt-row">

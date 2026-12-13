@@ -1,7 +1,7 @@
 import type { Allocations, Bucket, BucketMember, Goal, Holding, Tx } from './types'
 import { localDateString, uid } from './format'
 import { dayChangeForHolding } from './analysis'
-import { xirr } from './xirr'
+import { completeFlowsForHolding, holdingCashflowStatus, xirr } from './xirr'
 
 /**
  * Buckets — the single routing layer between holdings and goals.
@@ -31,8 +31,11 @@ export interface BucketValue {
   gainPct: number
   day: number
   dayKnown: boolean
-  /** Live XIRR from the % slices' CAS transactions (null when no transactions exist). */
+  /** Live XIRR from the % slices' CAS transactions (null when no complete history exists). */
   live: number | null
+  /** Slices included in `live` / excluded for incomplete history (fault 27) — label the scope. */
+  liveIncluded: number
+  liveExcluded: number
   /** Invested amount inside this bucket whose NAV is still pending. */
   pendingInvested: number
   /** Holdings with a slice > 0 in this bucket. */
@@ -47,6 +50,11 @@ export function bucketValue(bucket: Bucket, holdings: Holding[]): BucketValue {
   let pendingInvested = 0
   let count = 0
   const txns: Tx[] = []
+  // XIRR corpus is only the included slices' current value — an excluded
+  // slice's value must not be counted against other slices' flows.
+  let xirrCurrent = 0
+  let liveIncluded = 0
+  let liveExcluded = 0
   for (const m of Array.isArray(bucket.members) ? bucket.members : []) {
     if (m.percent <= 0) continue
     const h = holdings.find((x) => x.id === m.holdingId)
@@ -64,11 +72,21 @@ export function bucketValue(bucket: Bucket, holdings: Holding[]): BucketValue {
       day += dc.amount * p
       dayKnown = true
     }
-    // NAV-pending transactions stay out of XIRR: their current value is
-    // unknown, so including the flows would fake a loss (fault 17).
-    if (h.valuePending) continue
+    // Same completeness guard as portfolio/goal XIRR (fault 27): a slice
+    // whose holding has an opening-balance gap or no purchase history is
+    // excluded entirely — its value is not pure gain. NAV-pending slices
+    // stay out too (fault 17).
+    const status = holdingCashflowStatus(h)
+    if (status === 'pending' || status === 'zero') continue
+    const flows = completeFlowsForHolding(h)
+    if (!flows) {
+      liveExcluded += 1
+      continue
+    }
+    liveIncluded += 1
+    xirrCurrent += h.currentValue * p
     // XIRR is allocation-weighted: each transaction is scaled by the slice %.
-    for (const t of h.transactions ?? []) {
+    for (const t of flows) {
       txns.push({
         ...t,
         amount: (t.amount * m.percent) / 100,
@@ -85,7 +103,9 @@ export function bucketValue(bucket: Bucket, holdings: Holding[]): BucketValue {
         : 0,
     day,
     dayKnown,
-    live: txns.length > 0 ? xirr(txns, current, localDateString()) : null,
+    live: txns.length > 0 && xirrCurrent > 0 ? xirr(txns, xirrCurrent, localDateString()) : null,
+    liveIncluded,
+    liveExcluded,
     pendingInvested,
     count,
   }
@@ -213,25 +233,69 @@ export function bucketsFromAllocations(
 }
 
 /**
- * Remap bucket members through a holdings combine (old id → merged id).
- * When two folios of one fund merge, their slices in the same bucket add up
- * (capped at 100%). If the merged slices ever exceed 100% (the two folios
- * were split differently across goals), the over-cap flag in the UI asks the
- * user to fix the split by hand — never silently reassigned.
+ * Remap bucket members through a holdings combine (old id → merged id),
+ * VALUE-WEIGHTED like linkShares (fault 28). A member percent is a % of ONE
+ * folio, so percents of different folios must never be added: folio A
+ * (₹1,00,000) 100% in Goal 1's bucket + folio B (₹1,00,000) 100% in Goal 2's
+ * bucket is 50% of the combined ₹2,00,000 in each goal — not 100% in both.
+ * Slice ₹ = percent × folio value; new percent = slice ₹ ÷ combined value.
+ * Weight basis: current value, then invested, then equal weights (same
+ * fallback as combinedLinkShares). Pass the pre-combine holdings for true
+ * weights; without them equal weights are assumed — still never a sum.
  */
 export function remapBucketHoldingIds(
   buckets: Bucket[],
   idMap: Record<string, string>,
+  holdings: Holding[] = [],
 ): Bucket[] {
+  const byId = new Map(holdings.map((h) => [h.id, h]))
+  // Combined weight per merged id, over every source folio mapping to it.
+  const weightOf = (h: Holding | undefined, basis: 'current' | 'invested' | 'equal'): number =>
+    !h || basis === 'equal'
+      ? 1
+      : basis === 'current'
+        ? Math.max(0, h.currentValue || 0)
+        : Math.max(0, h.invested || 0)
+  const sourcesByMerged = new Map<string, string[]>()
+  for (const [oldId, mergedId] of Object.entries(idMap)) {
+    const list = sourcesByMerged.get(mergedId) ?? []
+    list.push(oldId)
+    sourcesByMerged.set(mergedId, list)
+  }
+  const combinedWeight = (mergedId: string): { total: number; weight: (oldId: string) => number } => {
+    const sources = sourcesByMerged.get(mergedId) ?? [mergedId]
+    const basis: 'current' | 'invested' | 'equal' =
+      sources.reduce((sum, id) => sum + weightOf(byId.get(id), 'current'), 0) > 0 &&
+      sources.every((id) => byId.has(id))
+        ? 'current'
+        : sources.reduce((sum, id) => sum + weightOf(byId.get(id), 'invested'), 0) > 0 &&
+            sources.every((id) => byId.has(id))
+          ? 'invested'
+          : 'equal'
+    const total = sources.reduce((sum, id) => sum + weightOf(byId.get(id), basis), 0)
+    return { total, weight: (oldId) => weightOf(byId.get(oldId), basis) }
+  }
   return buckets.map((b) => {
-    const merged = new Map<string, number>()
+    const sliceRupees = new Map<string, number>()
     for (const m of Array.isArray(b.members) ? b.members : []) {
       const nextId = idMap[m.holdingId] ?? m.holdingId
-      merged.set(nextId, Math.min(100, (merged.get(nextId) ?? 0) + m.percent))
+      // The merged holding keeps the primary folio's id, so identity alone
+      // does not mean unmerged — only a group of one is truly unmerged.
+      if ((sourcesByMerged.get(nextId)?.length ?? 0) <= 1) {
+        // Unmerged holding: its percent is already a % of itself.
+        sliceRupees.set(nextId, (sliceRupees.get(nextId) ?? 0) + m.percent)
+        continue
+      }
+      const { total, weight } = combinedWeight(nextId)
+      const sharePct = total > 0 ? (m.percent * weight(m.holdingId)) / total : 0
+      sliceRupees.set(nextId, (sliceRupees.get(nextId) ?? 0) + sharePct)
     }
     return {
       ...b,
-      members: [...merged.entries()].map(([holdingId, percent]) => ({ holdingId, percent })),
+      members: [...sliceRupees.entries()].map(([holdingId, percent]) => ({
+        holdingId,
+        percent: Math.min(100, Math.round(percent * 10) / 10),
+      })),
     }
   })
 }

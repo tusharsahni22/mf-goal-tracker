@@ -1,5 +1,5 @@
 import type { Holding } from './types'
-import type { NavPoint } from './nav'
+import { cleanNavHistory, type NavPoint } from './nav'
 import { localDateString } from './format'
 
 export interface SeriesPoint {
@@ -329,12 +329,20 @@ export function normalizeTo100(points: SeriesPoint[]): SeriesPoint[] {
  */
 export function twrSeries(
   holdings: Holding[],
-  histories: Record<number, NavPoint[]>,
+  rawHistories: Record<number, NavPoint[]>,
 ): SeriesPoint[] {
   const withUnits = holdings.filter(
     (h) => h.schemeCode != null && ((h.units ?? 0) > 0 || (h.transactions ?? []).length > 0),
   )
   if (withUnits.length === 0) return []
+  // Fault 29: TWR is return-based, so clean each NAV series once — a 100x
+  // restatement must not permanently jump the index (and with it the
+  // drawdown / rolling returns read off it).
+  const histories: Record<number, NavPoint[]> = {}
+  for (const h of withUnits) {
+    const code = h.schemeCode as number
+    if (!histories[code]) histories[code] = cleanNavHistory(rawHistories[code] ?? [])
+  }
 
   const datesSet = new Set<string>()
   for (const h of withUnits) {

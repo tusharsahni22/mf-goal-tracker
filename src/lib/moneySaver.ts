@@ -2,7 +2,7 @@ import { monthsToReach } from './analysis'
 import { ASSET_TYPE_LABELS, fdMaturityValue, rdMaturityValue } from './assets'
 import { realXirr } from './cpi'
 import { localDateString } from './format'
-import { computeGoalStats, goalOnTrack, isSafeGoalName } from './goals'
+import { computeGoalStats, goalOnTrack, pickEmergencyStat } from './goals'
 import { harvestOpportunity, type HarvestSummary } from './harvest'
 import { normalizeFolioKey } from './nominees'
 import {
@@ -163,7 +163,14 @@ export interface FdTdsRow {
   /** Approx yearly interest (principal × rate) — labelled an estimate. */
   estYearlyInterest: number | null
   estTds: number | null
+  /** True when est. yearly interest is at/below the ₹40,000/yr TDS
+   *  threshold, so no tax is deducted (fault 20). */
+  belowTdsThreshold: boolean
 }
+
+/** Banks deduct TDS on FD interest only when yearly interest exceeds
+ *  ₹40,000 (per bank). At/below it the deduction is ₹0, not 10%. */
+export const FD_TDS_INTEREST_THRESHOLD = 40_000
 
 export interface TaxCalendar {
   fyLabel: string
@@ -245,8 +252,16 @@ export function taxCalendar(input: MoneySaverInput, asOf: string): TaxCalendar {
   // (20.8% equity rate incl. cess used as the estimate) and then LTCG; LT loss
   // only LTCG (13% incl. cess). Labelled an estimate in the UI — actual saving depends on the
   // gains actually booked and on filing to carry losses forward.
+  //
+  // Pools are NETTED against the harvest plan (fault 20): long-term gain
+  // the harvest would book tax-free under the ₹1.25L exemption cannot also
+  // absorb a loss saving — that rupee of gain is already tax-free, so
+  // counting both double-counts the same pool. Likewise the exempt part
+  // of already-realised LTCG is not a taxable pool.
   const stGainPool = Math.max(0, realised.stcg) + Math.max(0, unrealisedStcg)
-  const ltGainPool = Math.max(0, realised.ltcg) + Math.max(0, unrealisedLtcg)
+  const taxableRealisedLtcg = Math.max(0, realised.ltcg - harvest.exemptionUsed)
+  const taxableUnrealisedLtcg = Math.max(0, unrealisedLtcg - harvest.planGain)
+  const ltGainPool = taxableRealisedLtcg + taxableUnrealisedLtcg
   const stOffset = Math.min(Math.abs(totalStLoss), stGainPool)
   const ltOffset = Math.min(Math.abs(totalLtLoss) + Math.max(0, Math.abs(totalStLoss) - stOffset), ltGainPool)
   const estLossBookingSaving = stOffset * EQUITY_STCG_RATE + ltOffset * EQUITY_LTCG_RATE
@@ -257,13 +272,23 @@ export function taxCalendar(input: MoneySaverInput, asOf: string): TaxCalendar {
     const principal = h.invested || h.currentValue
     const ratePct = h.interestRatePct ?? null
     const estYearlyInterest = ratePct != null && principal > 0 ? (principal * ratePct) / 100 : null
+    const belowTdsThreshold =
+      estYearlyInterest != null && estYearlyInterest <= FD_TDS_INTEREST_THRESHOLD
     fdTds.push({
       holdingId: h.id,
       name: h.nickname?.trim() || h.name,
       principal,
       ratePct,
       estYearlyInterest,
-      estTds: estYearlyInterest != null ? (estYearlyInterest * fdTdsRate) / 100 : null,
+      // Above the threshold TDS applies to the full interest; at/below
+      // it (e.g. ₹5,000 interest) the deduction is ₹0.
+      estTds:
+        estYearlyInterest == null
+          ? null
+          : belowTdsThreshold
+            ? 0
+            : (estYearlyInterest * fdTdsRate) / 100,
+      belowTdsThreshold,
     })
   }
 
@@ -505,6 +530,10 @@ export interface MaturityRow {
   amount: number
   amountIsEstimate: boolean
   interest: number | null
+  /** RD monthly instalment when recorded; null = unknown, maturity not
+   *  estimated (total invested is never used as the instalment). */
+  monthlyInstalment: number | null
+  instalmentUnknown: boolean
 }
 
 export interface MaturityAlerts {
@@ -549,19 +578,26 @@ export function maturityAlerts(holdings: Holding[], asOf: string): MaturityAlert
     let interest: number | null = null
     const tenure = h.tenureMonths ?? 0
     const rate = h.interestRatePct ?? 0
+    const monthlyInstalment =
+      t === 'rd' && h.monthlyContribution != null && h.monthlyContribution > 0
+        ? h.monthlyContribution
+        : null
+    const instalmentUnknown = t === 'rd' && monthlyInstalment == null
     if (t === 'fd' && tenure > 0) {
       const principal = h.invested || h.currentValue
       const gross = fdMaturityValue(principal, rate, tenure / 12, h.compoundingPerYear ?? 4)
       interest = Math.max(0, gross - principal)
       amount = h.fdPayout === 'payout' ? principal : gross
       amountIsEstimate = true
-    } else if (t === 'rd' && tenure > 0) {
-      const monthly = h.monthlyContribution ?? h.invested
-      const gross = rdMaturityValue(monthly, rate, tenure, h.compoundingPerYear ?? 4)
-      interest = Math.max(0, gross - monthly * tenure)
+    } else if (t === 'rd' && tenure > 0 && monthlyInstalment != null) {
+      const gross = rdMaturityValue(monthlyInstalment, rate, tenure, h.compoundingPerYear ?? 4)
+      interest = Math.max(0, gross - monthlyInstalment * tenure)
       amount = gross
       amountIsEstimate = true
     }
+    // RD with no recorded instalment: amount stays at current value and
+    // interest stays null — total invested (e.g. ₹60,000) is never treated
+    // as a monthly instalment (which fabricated a ~₹7.4L maturity).
 
     rows.push({
       holdingId: h.id,
@@ -572,6 +608,8 @@ export function maturityAlerts(holdings: Holding[], asOf: string): MaturityAlert
       amount,
       amountIsEstimate,
       interest,
+      monthlyInstalment,
+      instalmentUnknown,
     })
   }
   rows.sort((a, b) => a.maturityDate.localeCompare(b.maturityDate))
@@ -597,10 +635,9 @@ export interface EmergencyGap {
 
 export function emergencyGap(input: MoneySaverInput): EmergencyGap {
   const stats = computeGoalStats(input.goals, input.holdings, input.allocations)
-  const emergency =
-    stats.find((s) => /\bemergency\b/i.test(s.goal.name)) ??
-    stats.find((s) => isSafeGoalName(s.goal.name)) ??
-    null
+  // Fault 31: emergency cover only from an emergency goal — never fall back
+  // to a safe-by-name goal (a Gold Reserve is not an emergency fund).
+  const emergency = pickEmergencyStat(stats)
   const current = emergency?.current ?? 0
   const monthlyExpense =
     input.monthlyExpense != null && input.monthlyExpense > 0 ? input.monthlyExpense : null
@@ -666,8 +703,8 @@ export function goalRescue(input: MoneySaverInput): GoalRescueRow[] {
       target: s.goal.targetAmount,
       gap: s.gap,
       currentSip,
-      sipNeededTotal: s.sipAt10,
-      extraSip: Math.max(0, s.sipAt10 - currentSip),
+      sipNeededTotal: s.sipNeededAssumed ?? s.sipAt10,
+      extraSip: Math.max(0, (s.sipNeededAssumed ?? s.sipAt10) - currentSip),
       monthsToFinishAtCurrentSip:
         monthsToFinish != null && Number.isFinite(monthsToFinish) ? monthsToFinish : null,
       extendMonths:
@@ -686,8 +723,13 @@ export function goalRescue(input: MoneySaverInput): GoalRescueRow[] {
 
 export interface MoneySaverResult {
   asOf: string
-  /** Estimated saving + tax protected: Regular leak est. + best harvest
-   *  tax saved + loss-booking saving est. Labelled an estimate in the UI. */
+  /** Recurring saving: Regular-plan leak estimate, per year. */
+  heroRecurringPerYear: number
+  /** One-off saving this FY: harvest tax saved + netted loss-booking
+   *  saving. Kept separate from the recurring leak (fault 20) — adding a
+   *  one-off to a per-year figure overstates every future year. */
+  heroOneOffSaving: number
+  /** @deprecated Alias of heroRecurringPerYear (the only true /yr figure). */
   heroEstSavingPerYear: number
   regularLeak: RegularLeak
   tax: TaxCalendar
@@ -703,12 +745,12 @@ export function computeMoneySaver(input: MoneySaverInput): MoneySaverResult {
   const asOf = input.asOf ?? localDateString()
   const regularLeak = regularDirectLeak(input.holdings, input.goals, input.allocations, input.buckets ?? [])
   const tax = taxCalendar(input, asOf)
+  const heroOneOffSaving = tax.harvest.planTaxSaved + tax.estLossBookingSaving
   return {
     asOf,
-    heroEstSavingPerYear:
-      regularLeak.totalEstLeakPerYear +
-      tax.harvest.planTaxSaved +
-      tax.estLossBookingSaving,
+    heroRecurringPerYear: regularLeak.totalEstLeakPerYear,
+    heroOneOffSaving,
+    heroEstSavingPerYear: regularLeak.totalEstLeakPerYear,
     regularLeak,
     tax,
     nominee: nomineeCheck(input),

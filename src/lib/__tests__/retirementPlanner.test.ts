@@ -23,7 +23,8 @@ describe('retirement planner — one retirement date', () => {
 
   it('months left runs to the retire-age date, not the goal target date', () => {
     const from = new Date(2026, 11, 13)
-    expect(monthsUntil(retirementDateFor('2000-07-22', 50), from)).toBe(283)
+    // Display months round UP (fault 30): 283.27 fractional months reads 284.
+    expect(monthsUntil(retirementDateFor('2000-07-22', 50), from)).toBe(284)
     expect(monthsUntil('2048-12-31', from)).toBe(265)
   })
 })

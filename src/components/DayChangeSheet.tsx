@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { HeaderDayChange, signedInr, signedPct } from '../lib/dayChange'
+import { HeaderDayChange, dayChangeScopeLabel, signedInr, signedPct } from '../lib/dayChange'
 import { fmtDate, inr, inrPrecise } from '../lib/format'
 import { haptics } from '../lib/haptics'
 
@@ -59,14 +59,29 @@ export default function DayChangeSheet({
   const refreshDate = lastNavRefresh
     ? new Date(lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
     : null
-  const headlineChange = dayChange?.complete ? signedInr(dayChange.totalChange) : '—'
-  const headlineColor = dayChange?.complete
-    ? dayChange.totalChange > 0
-      ? 'var(--green)'
-      : dayChange.totalChange < 0
-        ? 'var(--red)'
-        : 'var(--text)'
-    : 'var(--text)'
+  // One definition with the Home KPI (fault 26): the headline is the same
+  // total Home shows, labelled with its NAV date and coverage when partial
+  // instead of hiding behind "—" while Home showed a number.
+  const headlineChange =
+    dayChange?.displayChange != null ? signedInr(dayChange.displayChange) : '—'
+  const headlineColor =
+    dayChange?.displayChange != null
+      ? dayChange.displayChange > 0
+        ? 'var(--green)'
+        : dayChange.displayChange < 0
+          ? 'var(--red)'
+          : 'var(--text)'
+      : 'var(--text)'
+  const notCounted = dayChange
+    ? [
+        ...dayChange.missing.map((h) => ({ h, reason: 'NAV history not available yet — refresh NAV' })),
+        ...dayChange.stale.map((h) => ({
+          h,
+          reason: `NAV too old to be a 1-day move${h.navDate ? ` (dated ${fmtDate(h.navDate)})` : ''} — refresh NAV`,
+        })),
+        ...dayChange.excludedNoCode.map((h) => ({ h, reason: 'No scheme linked, so no daily NAV' })),
+      ]
+    : []
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end justify-center sm:items-center">
@@ -82,7 +97,7 @@ export default function DayChangeSheet({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="Today's change"
+        aria-label="Latest NAV change"
         className="gt-sheet-panel relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
         style={{
           background: 'var(--surface)',
@@ -97,18 +112,26 @@ export default function DayChangeSheet({
           aria-hidden
         />
         <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
-          Today&rsquo;s change
+          Latest NAV change
         </h3>
         <p className="gt-sub mt-1">
-          Fund-wise move at the {refreshDate ? `${refreshDate} close` : 'latest NAV close'}.
+          {dayChange
+            ? `${dayChangeScopeLabel(dayChange)}${refreshDate ? ` · refreshed ${refreshDate}` : ''}. Fund-wise 1-day move at those NAVs.`
+            : 'Fund-wise move at the latest NAV close.'}
         </p>
 
         <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: '-0.02em', marginTop: 14, color: headlineColor }}>
           {headlineChange}{' '}
-          {dayChange?.complete && (
+          {dayChange?.displayChange != null && (
             <span style={{ fontSize: 16 }}>{signedPct(dayChange.pct)}</span>
           )}
         </div>
+        {dayChange?.isPartial && dayChange.displayChange != null && (
+          <p className="gt-sub" style={{ marginTop: 4 }}>
+            Partial total — covers {dayChange.coverageLabel}. The funds below marked
+            &ldquo;not counted&rdquo; are left out, on Home and here alike.
+          </p>
+        )}
 
         <div className="gt-search">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -150,7 +173,7 @@ export default function DayChangeSheet({
           </select>
         </div>
 
-        {!dayChange?.complete && (
+        {dayChange && !dayChange.complete && (
           <button
             type="button"
             className="gt-banner amber"
@@ -200,6 +223,26 @@ export default function DayChangeSheet({
             <b>No funds here</b>
             <p className="gt-sub">Nothing in this filter today.</p>
           </div>
+        )}
+
+        {notCounted.length > 0 && (
+          <>
+            <div className="gt-sub-head">Not counted in this change</div>
+            <div className="gt-rows">
+              {notCounted.map(({ h, reason }) => (
+                <div key={h.id} className="gt-row">
+                  <span className="main">
+                    <b>{shortName(h.name)}</b>
+                    <span>{reason}</span>
+                  </span>
+                  <span className="amt">
+                    <b>{inr(h.currentValue)}</b>
+                    <span>Current value</span>
+                  </span>
+                </div>
+              ))}
+            </div>
+          </>
         )}
 
         <button

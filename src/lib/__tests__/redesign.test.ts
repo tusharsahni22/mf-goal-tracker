@@ -117,19 +117,24 @@ describe('redesign — rebalance safe-goal rule', () => {
     expect(r.action).toBe('safe-to-equity')
   })
 
-  it('Emergency / Gold Reserve goals are safe by name even when the flag was never set', () => {
+  it('Emergency / Gold Reserve goals are safe by name only when the toggle was never set (fault 31)', () => {
+    // safe: false is an explicit user choice and wins over the name — an
+    // Emergency goal can be un-safed. Only safe === undefined defaults by name.
     const emergency = { id: 'e', name: 'Emergency fund', targetAmount: 1000000, targetDate: '2027-12-31', safe: false }
+    const emergencyUnset = { id: 'e2', name: 'Emergency fund', targetAmount: 1000000, targetDate: '2027-12-31' }
     const gold = { id: 'g', name: 'Gold Reserve', targetAmount: 500000, targetDate: '2036-11-30' }
     const marriage = { id: 'm', name: 'Marriage', targetAmount: 1500000, targetDate: '2030-03-31', safe: false }
-    expect(isSafeGoal(emergency)).toBe(true)
+    expect(isSafeGoal(emergency)).toBe(false)
+    expect(isSafeGoal(emergencyUnset)).toBe(true)
     expect(isSafeGoal(gold)).toBe(true)
     expect(isSafeGoal(marriage)).toBe(false)
-    const migrated = withSafeGoalDefaults([emergency, gold, marriage])
-    expect(migrated[0].safe).toBe(true)
+    const migrated = withSafeGoalDefaults([emergency, emergencyUnset, gold, marriage])
+    expect(migrated[0].safe).toBe(false)
     expect(migrated[1].safe).toBe(true)
-    expect(migrated[2].safe).toBe(false)
-    // The migrated Emergency goal can never be told to move into equity.
-    const r = rebalanceRecommendation({ currentEquityPct: 0, monthsLeft: 13, current: 10105, safe: isSafeGoal(migrated[0]) })
+    expect(migrated[2].safe).toBe(true)
+    expect(migrated[3].safe).toBe(false)
+    // A safe-by-name goal whose flag was never set can never be told to move into equity.
+    const r = rebalanceRecommendation({ currentEquityPct: 0, monthsLeft: 13, current: 10105, safe: isSafeGoal(migrated[1]) })
     expect(r.action).toBe('on-track')
     expect(r.targetEquityPct).toBe(0)
   })

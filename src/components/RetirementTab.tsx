@@ -387,7 +387,7 @@ export default function RetirementTab({
                     ? ' (the amount you set below)'
                     : ' (nothing running or planned)'}
               ; the SIP needed to reach {inrShort(goal.targetAmount)} by the goal date{' '}
-              {fmtDate(goal.targetDate)} is {inr(s.sipAt10)}/mo at 10% p.a. — putting in more each month
+              {fmtDate(goal.targetDate)} is {inr(s.sipNeededAssumed ?? s.sipAt10)}/mo at {Math.round((s.assumedReturn ?? 0.1) * 100)}% p.a. — putting in more each month
               closes the gap fastest.
             </li>
           )}

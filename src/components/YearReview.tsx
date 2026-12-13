@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
-import { buildYearReview } from '../lib/yearReview'
+import { buildYearReview, lastCompletedReviewYear } from '../lib/yearReview'
 import { haptics } from '../lib/haptics'
+import { useNavHistories } from '../lib/useNavHistory'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 
 interface YearReviewProps {
@@ -42,10 +43,23 @@ export default function YearReview({
   buckets,
   onDone,
 }: YearReviewProps) {
-  const year = new Date().getFullYear() - 1
+  // Review year = last completed calendar year, labelled as such in the
+  // heading and slides (fault 22). NAV histories let the XIRR value
+  // holdings at 31 Dec of that year instead of mixing in today's value.
+  const year = lastCompletedReviewYear()
+  const schemeCodes = useMemo(
+    () => holdings.map((h) => h.schemeCode).filter((c): c is number => c != null),
+    [holdings],
+  )
+  const { data: histories, loading: historiesLoading } = useNavHistories(schemeCodes)
   const review = useMemo(
-    () => buildYearReview(holdings, goals, allocations, buckets, { year }),
-    [holdings, goals, allocations, buckets, year],
+    () =>
+      buildYearReview(holdings, goals, allocations, buckets, {
+        year,
+        histories,
+        historiesLoading,
+      }),
+    [holdings, goals, allocations, buckets, year, histories, historiesLoading],
   )
   const [slideIdx, setSlideIdx] = useState(0)
   const [copied, setCopied] = useState(false)
@@ -75,7 +89,7 @@ export default function YearReview({
     const text = review.slides.map((sl) => `${sl.label}: ${sl.big} — ${sl.body}`).join('\n')
     try {
       if (navigator.share) {
-        await navigator.share({ title: `My ${year} in money`, text })
+        await navigator.share({ title: `My ${year} in money (last completed year)`, text })
       } else {
         await navigator.clipboard.writeText(text)
         setCopied(true)
@@ -88,6 +102,12 @@ export default function YearReview({
 
   return (
     <div>
+      <div className="gt-hero-label" style={{ textAlign: 'center' }}>
+        Year in review · {year}
+      </div>
+      <p className="gt-sub" style={{ textAlign: 'center', marginTop: 2 }}>
+        Last completed calendar year · valued at 31 Dec {year}
+      </p>
       <div className="gt-big-slide">
         <div className="orb">
           <SlideIcon name={s.icon} />

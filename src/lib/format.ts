@@ -69,12 +69,52 @@ export function fmtDate(iso: string): string {
   return d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
-export function monthsUntil(targetDate: string, from = new Date()): number {
+/**
+ * Fractional months until a target date — THE value for maths (fault 30).
+ * Rounding to whole months first distorted near-term goals: 15 days read as
+ * 0 months (SIP needed = the whole gap) and 44 vs 46 days flipped 1 → 2
+ * months, halving the SIP needed overnight. Fractional months move smoothly
+ * day by day, so every derived figure does too.
+ */
+export function monthsUntilFractional(targetDate: string, from = new Date()): number {
   const t = new Date(targetDate + 'T00:00:00')
   if (Number.isNaN(t.getTime())) return 0
   const start = new Date(from.getFullYear(), from.getMonth(), from.getDate())
   const days = (t.getTime() - start.getTime()) / 86_400_000
-  return Math.max(0, Math.round(days / 30.4375))
+  return Math.max(0, days / 30.4375)
+}
+
+/**
+ * Whole months until a target date — for DISPLAY only ("3 months left"),
+ * always rounded UP so a goal 15 days away never reads "0 months" and every
+ * screen rounds the same way (fault 30). Maths must use
+ * monthsUntilFractional instead.
+ */
+export function monthsUntil(targetDate: string, from = new Date()): number {
+  return Math.ceil(monthsUntilFractional(targetDate, from))
+}
+
+/** Display months for a fractional maths value: ceil, never below 0. */
+export function displayMonths(fractionalMonths: number): number {
+  return Math.max(0, Math.ceil(fractionalMonths))
+}
+
+/**
+ * Add whole months to a date, clamping the day to the target month's last
+ * day. Plain `new Date(y, m + n, 31)` overflows: 31 Jan + 1 month lands on
+ * 3 Mar, so a finish date could jump a whole extra month (fault 30).
+ */
+export function addMonthsClamped(from: Date, months: number): Date {
+  const whole = Math.trunc(months)
+  const first = new Date(from.getFullYear(), from.getMonth() + whole, 1)
+  const lastDay = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate()
+  return new Date(first.getFullYear(), first.getMonth(), Math.min(from.getDate(), lastDay))
+}
+
+/** ISO date `months` whole months from `from`, month-end clamped (fault 30). */
+export function finishDateISO(months: number, from = new Date()): string | null {
+  if (!Number.isFinite(months)) return null
+  return localDateString(addMonthsClamped(from, months))
 }
 
 /**
@@ -85,9 +125,12 @@ export function monthsUntil(targetDate: string, from = new Date()): number {
 export function sipNeeded(gap: number, months: number, annualRate = 0.1): number {
   if (gap <= 0) return 0
   if (months <= 0) return gap
-  if (annualRate <= 0) return gap / months
+  // Under one month there is at most one instalment to pay, so the monthly
+  // SIP can never need to exceed the gap itself (fractional-months maths,
+  // fault 30 — the raw annuity formula overshoots past the gap as n → 0).
+  if (annualRate <= 0) return Math.min(gap, gap / months)
   const r = annualRate / 12
-  return (gap * r) / ((Math.pow(1 + r, months) - 1) * (1 + r))
+  return Math.min(gap, (gap * r) / ((Math.pow(1 + r, months) - 1) * (1 + r)))
 }
 
 export function uid(prefix = 'id'): string {

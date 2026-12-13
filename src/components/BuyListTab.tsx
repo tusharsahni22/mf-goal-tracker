@@ -7,7 +7,7 @@ import {
   type BuyListRow,
   type WindfallSplitItem,
 } from '../lib/buyList'
-import { inr } from '../lib/format'
+import { fmtDate, inr, localDateString } from '../lib/format'
 import { getInvestLink, getPreferredBroker, saveInvestLink } from '../lib/investLinks'
 import type { Holding, SipEntry } from '../lib/types'
 
@@ -127,7 +127,16 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
                     {r.fund}
                     {r.isNew && <span className="gt-pill gt-pill-blue ml-1.5">New</span>}
                   </b>
-                  <span>{r.goalTag}</span>
+                  <span>
+                    {r.goalTag}
+                    {r.nextDueDate && r.nextDueDate > localDateString()
+                      ? ` · next due ${fmtDate(r.nextDueDate)}`
+                      : ''}
+                    {r.instalmentAmount != null && r.instalmentAmount !== r.amount
+                      ? ` · ${inr(r.instalmentAmount)} per instalment`
+                      : ''}
+                    {stmt.bought && stmt.matchedDate ? ` · bought ${fmtDate(stmt.matchedDate)}` : ''}
+                  </span>
                   {resolved && (
                     <span className="text-[11px]">
                       opens {resolved.host}{' '}
@@ -148,6 +157,7 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
                 </span>
                 <span className="amt">
                   <b>{inr(r.amount)}</b>
+                  <span>{isDone ? 'Bought' : 'per month'}</span>
                 </span>
                 {!r.isManualRd &&
                   (resolved ? (

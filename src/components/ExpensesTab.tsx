@@ -8,7 +8,8 @@ import {
   saveFixedOutflows,
   saveTakeHome,
 } from '../lib/plannerInputs'
-import { extractSipsFromHoldings, totalMonthlySip } from '../lib/sips'
+import { extractSipsFromHoldings } from '../lib/sips'
+import { march2027PlanActive, plannedMonthlyInvesting } from '../lib/buyList'
 import { getExcludedSipIds, setSipExcluded } from '../lib/sipMissed'
 import type { Holding } from '../lib/types'
 
@@ -60,13 +61,14 @@ export default function ExpensesTab({
   const [excludedIds, setExcludedIds] = useState<string[]>(() => getExcludedSipIds())
 
   const todayIso = localDateString()
-  const isMarchPlan = todayIso >= '2027-03-01'
+  // ₹50,000 plan only inside its Mar 2027 – Feb 2029 window (fault 24).
+  const isMarchPlan = march2027PlanActive(todayIso)
   const detectedSips = useMemo(() => extractSipsFromHoldings(holdings), [holdings])
   const activeSips = useMemo(
     () => detectedSips.filter((s) => !s.holdingId || !excludedIds.includes(s.holdingId)),
     [detectedSips, excludedIds],
   )
-  const monthlyInvesting = isMarchPlan ? 50000 : totalMonthlySip(activeSips)
+  const monthlyInvesting = plannedMonthlyInvesting(activeSips, todayIso)
   const safeRes = computeSafeToSpend({ takeHome, monthlyInvesting, fixedOutflows })
   const leftAfterPurchase = safeRes.safe - purchaseAmt
 
@@ -149,7 +151,7 @@ export default function ExpensesTab({
           >
             <span className="main">
               <b>SIPs &amp; goal investing</b>
-              <span>{isMarchPlan ? 'March plan' : `Detected SIPs (${activeSips.length})`}</span>
+              <span>{isMarchPlan ? 'March 2027 plan (to Feb 2029)' : `Detected SIPs (${activeSips.length})`}</span>
             </span>
             <span className="amt"><b>− {inr(monthlyInvesting)}</b></span>
             <span aria-hidden style={{ color: 'var(--muted)', fontSize: 18, lineHeight: 1 }}>›</span>
@@ -243,7 +245,12 @@ export default function ExpensesTab({
                   <div key={s.id} className="gt-row" style={{ opacity: isExcluded ? 0.55 : 1 }}>
                     <span className="main">
                       <b>{s.name}</b>
-                      <span>{isExcluded ? 'Excluded (not a SIP)' : 'Included in committed investing'}</span>
+                      <span>
+                        {isExcluded ? 'Excluded (not a SIP)' : 'Included in committed investing'}
+                        {s.instalmentAmount != null && s.instalmentAmount !== s.amount
+                          ? ` · ${inr(s.instalmentAmount)} per instalment`
+                          : ''}
+                      </span>
                     </span>
                     <span className="amt"><b>{inr(s.amount)}</b></span>
                     <button

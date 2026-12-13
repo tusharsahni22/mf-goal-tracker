@@ -26,6 +26,46 @@ export interface NavPoint {
 }
 
 /**
+ * Clean a NAV history ONCE for return-based maths (volatility, drawdown,
+ * period/rolling returns, group simulation, TWR) — fault 29.
+ *
+ * mfapi.in histories contain data glitches and face-value restatements
+ * (e.g. HDFC Liquid 119091, 2015-08-30: NAV 28.56 -> 2857.24, a 100x
+ * restatement, not a market move). A real mutual fund never moves more
+ * than ~25% in a day (worst crash days are ~-13%), so a daily move beyond
+ * +/-50% is a data error: that day's return is dropped (treated as 0) and
+ * the series is chain-linked from there, so later genuine moves still
+ * count and a permanent 100x restatement neither inflates volatility nor
+ * shows up as a -99% drawdown / period return. A one-day spike that
+ * reverts the next day is neutralised the same way.
+ *
+ * The cleaned levels are on the ORIGINAL scale, so this is for returns
+ * only — never for valuing units held today (units x raw NAV), where the
+ * post-restatement NAV level is the real one.
+ */
+export function cleanNavHistory(history: NavPoint[]): NavPoint[] {
+  // Histories are oldest-first (fetchNavHistory sorts); preserve that
+  // order — chain-linking is sequential.
+  const rows = history.filter((p) => p && p.date && Number.isFinite(p.nav) && p.nav > 0)
+  // Duplicate dates: keep the last row for that date.
+  const deduped = rows.filter((p, i) => i === rows.length - 1 || rows[i + 1].date !== p.date)
+  const out: NavPoint[] = []
+  let prevRaw: number | null = null
+  let level = 0
+  for (const p of deduped) {
+    if (prevRaw == null || level <= 0) {
+      level = p.nav
+    } else {
+      const r = p.nav / prevRaw - 1
+      level = level * (1 + (Math.abs(r) > 0.5 ? 0 : r))
+    }
+    out.push({ date: p.date, nav: level })
+    prevRaw = p.nav
+  }
+  return out
+}
+
+/**
  * Fetch with retries for transient failures. On a phone the mfapi.in download
  * for a long-lived fund (UTI Nifty 50: 3,421 rows / ~135 KB) is the one most
  * likely to drop mid-flight — Safari reports that as a bare "Load failed".

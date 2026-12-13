@@ -147,12 +147,14 @@ describe('buckets — migration (never lose user data)', () => {
     expect(buckets.find((b) => b.goalId === 'g2')?.members).toEqual([{ holdingId: 'h1', percent: 30 }])
   })
 
-  it('combining holdings remaps bucket members onto the merged id, summing %s', () => {
+  it('combining holdings remaps bucket members onto the merged id, value-weighted (fault 28)', () => {
+    // Percents are per-folio and must never be added: 40% of folio A plus
+    // 60% of folio B (equal values) is 50% of the combined holding, not 100%.
     const buckets: Bucket[] = [
       { id: 'b1', name: 'A', goalId: 'g1', members: [{ holdingId: 'h1', percent: 40 }, { holdingId: 'h2', percent: 60 }] },
     ]
     const remapped = remapBucketHoldingIds(buckets, { h1: 'h-merged', h2: 'h-merged' })
-    expect(remapped[0].members).toEqual([{ holdingId: 'h-merged', percent: 100 }])
+    expect(remapped[0].members).toEqual([{ holdingId: 'h-merged', percent: 50 }])
   })
 })
 

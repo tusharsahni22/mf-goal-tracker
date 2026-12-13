@@ -1,6 +1,6 @@
 import type { Allocations, Goal, Holding } from './types'
 import { fmtDate, inr, localDateDaysAgo, localDateString, pct } from './format'
-import { dayChangeForHolding } from './analysis'
+import { computeDayChange, dayChangeScopeLabel } from './dayChange'
 import { computeGoalStats } from './goals'
 import { shortHoldingName } from './activity'
 
@@ -11,16 +11,15 @@ export function todayInsight(
   allocations: Allocations,
 ): string | null {
   const candidates: string[] = []
-  // Biggest mover today.
-  const movers = holdings
-    .map((h) => ({ h, dc: dayChangeForHolding(h) }))
-    .filter((r): r is { h: Holding; dc: { amount: number; pct: number } } => r.dc != null)
-    .sort((a, b) => Math.abs(b.dc.amount) - Math.abs(a.dc.amount))
-  if (movers.length > 0) {
-    const top = movers[0]
-    const total = movers.reduce((s, m) => s + m.dc.amount, 0)
+  // Biggest mover at the latest NAV — the same one day-change definition as
+  // Home/Analysis (fault 26): counted holdings only, fresh NAV pairs only,
+  // and the NAV date/coverage stated instead of a blanket "today".
+  const dayChange = computeDayChange(holdings)
+  if (dayChange && dayChange.displayChange != null && dayChange.funds.length > 0) {
+    const top = [...dayChange.funds].sort((a, b) => Math.abs(b.change) - Math.abs(a.change))[0]
+    const total = dayChange.displayChange
     candidates.push(
-      `Your funds are ${total >= 0 ? 'up' : 'down'} ${inr(Math.abs(total))} today, driven by ${shortHoldingName(top.h.name)} (${top.dc.amount >= 0 ? '+' : ''}${inr(top.dc.amount)}, ${top.dc.pct >= 0 ? '+' : ''}${pct(top.dc.pct)}).`,
+      `Your funds are ${total >= 0 ? 'up' : 'down'} ${inr(Math.abs(total))} at the latest NAV (${dayChangeScopeLabel(dayChange)}), driven by ${shortHoldingName(top.holding.name)} (${top.change >= 0 ? '+' : ''}${inr(top.change)}, ${top.changePct >= 0 ? '+' : ''}${pct(top.changePct)}).`,
     )
   }
   // Biggest SIP in the last 30 days.

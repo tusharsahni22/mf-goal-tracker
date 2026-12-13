@@ -1,5 +1,6 @@
 import type { Allocations, Goal, Holding, Tx } from './types'
-import { localDateString, monthsUntil, sipNeeded } from './format'
+import { localDateString, monthsUntilFractional, sipNeeded } from './format'
+import { completeFlowsForHolding, holdingCashflowStatus } from './xirr'
 import { monthsToReach } from './analysis'
 import { realXirr } from './cpi'
 import { extractSipsFromHoldings } from './sips'
@@ -8,32 +9,73 @@ import { effectiveMonthlySip, type SipSource } from './retirementPlanner'
 /** A goal is "on track" when it is already funded, or when its effective SIP
  *  (detected running SIPs or planned, whichever is larger — fault 11)
  *  at an 11% expected return reaches the target on or before the target date. */
+/**
+ * THE assumed return for goal projections (fault 30). Goal detail used to
+ * show three rates on one screen — SIP needed at 10%, projection/finish at
+ * 11%, extra-SIP at 12% — so the same goal finished in different months
+ * depending on which card you read. One labelled rate now drives SIP
+ * needed, projection, finish date, extra-SIP and on-track: 11% p.a. for
+ * equity goals, 6% p.a. for safe (liquid/debt) goals.
+ */
+export const ASSUMED_GOAL_RETURN = 0.11
+export const ASSUMED_SAFE_GOAL_RETURN = 0.06
+
+export function assumedReturnForGoal(goal: Goal): number {
+  return isSafeGoal(goal) ? ASSUMED_SAFE_GOAL_RETURN : ASSUMED_GOAL_RETURN
+}
+
 export function goalOnTrack(s: GoalStats): boolean {
   if (s.gap <= 0) return true
   if (s.monthsLeft <= 0) return false
   const sip = s.effectiveSip
   if (sip <= 0) return false
-  const months = monthsToReach(s.current, s.goal.targetAmount, sip, 0.11)
+  const months = monthsToReach(s.current, s.goal.targetAmount, sip, assumedReturnForGoal(s.goal))
   return Number.isFinite(months) && months <= s.monthsLeft
 }
 
 /** Goal names that must always stay in liquid/safe funds. Emergency money and
  *  a gold reserve are never equity money, whatever the glide path says. */
 export function isSafeGoalName(name: string): boolean {
-  return /\bemergency\b/i.test(name) || /gold reserve/i.test(name)
+  // Emergency money, a gold reserve, or a goal named just "Gold" (or
+  // starting "Gold …") — fault 31: "Gold" alone used to miss.
+  return /\bemergency\b/i.test(name) || /^\s*gold\b/i.test(name) || /gold reserve/i.test(name)
 }
 
-/** Effective safe flag: explicit toggle, or a safe-by-name goal whose flag was
- *  never set (new goals defaulted to not-safe, so an "Emergency fund" created
- *  in the UI was told to move money into equity — Dec 2026 bug). */
+/**
+ * Effective safe flag (fault 31): an explicit Safe toggle ALWAYS wins over
+ * the name — an "Emergency" goal the user deliberately un-safed stays
+ * un-safed. The name only supplies the default when the toggle was never
+ * set (safe === undefined, e.g. goals created before the toggle existed).
+ */
 export function isSafeGoal(goal: Goal): boolean {
-  return goal.safe === true || isSafeGoalName(goal.name)
+  return goal.safe !== undefined ? goal.safe : isSafeGoalName(goal.name)
 }
 
-/** Migration: persist safe=true on safe-by-name goals so the flag is explicit
- *  in saved/cloud data from now on. Idempotent. */
+/** Migration: persist safe=true on safe-by-name goals whose toggle was never
+ *  set, so the flag is explicit in saved/cloud data from now on. An explicit
+ *  safe=false is the user's choice and is never overwritten. Idempotent. */
 export function withSafeGoalDefaults(goals: Goal[]): Goal[] {
-  return goals.map((g) => (g.safe !== true && isSafeGoalName(g.name) ? { ...g, safe: true } : g))
+  return goals.map((g) => (g.safe === undefined && isSafeGoalName(g.name) ? { ...g, safe: true } : g))
+}
+
+/** True only for an emergency goal by name — never a gold/safe goal. */
+export function isEmergencyGoalName(name: string): boolean {
+  return /\bemergency\b/i.test(name)
+}
+
+/**
+ * The emergency goal, for months-of-cover maths (fault 31): emergency cover
+ * may only come from an emergency goal. The old fallback to any safe-by-name
+ * goal let a Gold Reserve pose as the emergency fund. No emergency goal →
+ * null, and the UI must say so instead of borrowing another goal's money.
+ */
+export function findEmergencyGoal(goals: Goal[]): Goal | null {
+  return goals.find((g) => isEmergencyGoalName(g.name)) ?? null
+}
+
+/** Same rule over goal stats rows (Money Saver's shape). */
+export function pickEmergencyStat<T extends { goal: Goal }>(stats: T[]): T | null {
+  return stats.find((s) => isEmergencyGoalName(s.goal.name)) ?? null
 }
 
 const MONTH_RE = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+20(\d\d)\b/
@@ -62,9 +104,14 @@ export interface GoalStats {
   gainPct: number
   progressPct: number
   gap: number
+  /** Fractional months to the target date — for maths; ceil for display (fault 30). */
   monthsLeft: number
   /** Monthly SIP to close the gap by target date at an assumed 10% p.a. — illustrative. */
   sipAt10: number
+  /** Monthly SIP needed at THE assumed goal return (11% equity / 6% safe, fault 30). */
+  sipNeededAssumed?: number
+  /** The assumed return behind sipNeededAssumed, as a decimal (0.11 = 11% p.a.). */
+  assumedReturn?: number
   /** Plain gap ÷ months, no return assumed. */
   sipPlain: number
   holdingCount: number
@@ -118,13 +165,19 @@ export function computeGoalStats(
     // a pending-only goal must not read as -100% (fault 17).
     const knownInvested = invested - pendingInvested
     const gain = current - knownInvested
-    const monthsLeft = monthsUntil(goal.targetDate)
+    // Fractional months for maths (fault 30): whole-month rounding made a
+    // goal 15 days away read "0 months" and halved SIP needed overnight at
+    // the 44→46-day boundary. Display sites ceil this value.
+    const monthsLeft = monthsUntilFractional(goal.targetDate)
     const gap = Math.max(0, goal.targetAmount - current)
     // SIP needed credits growth of money already saved at the same assumed
-    // 10% p.a. (fault 10): only the shortfall after the current corpus has
+    // rate (fault 10): only the shortfall after the current corpus has
     // grown to the target date needs fresh SIPs.
     const grownCurrent = current * Math.pow(1 + 0.1 / 12, monthsLeft)
     const sipGap = Math.max(0, goal.targetAmount - grownCurrent)
+    const assumedReturn = assumedReturnForGoal(goal)
+    const grownAtAssumed = current * Math.pow(1 + assumedReturn / 12, monthsLeft)
+    const sipGapAssumed = Math.max(0, goal.targetAmount - grownAtAssumed)
     const detectedSip = Math.round(detectedByGoal.get(goal.id) ?? 0)
     const eff = effectiveMonthlySip({
       planned: goal.monthlySip ?? 0,
@@ -141,32 +194,55 @@ export function computeGoalStats(
       gap,
       monthsLeft,
       sipAt10: sipNeeded(sipGap, monthsLeft, 0.1),
+      sipNeededAssumed: sipNeeded(sipGapAssumed, monthsLeft, assumedReturn),
+      assumedReturn,
       effectiveSip: eff.amount,
       sipSource: eff.source,
       detectedSip,
-      sipPlain: monthsLeft > 0 ? gap / monthsLeft : gap,
+      sipPlain: monthsLeft > 0 ? Math.min(gap, gap / monthsLeft) : gap,
       holdingCount,
       pendingInvested,
     }
   })
 }
 
+export interface GoalXirrDetail {
+  /** Real (inflation-adjusted) XIRR as a decimal, or null when it cannot be computed honestly. */
+  xirr: number | null
+  /** Linked holdings whose cashflows are included. */
+  included: number
+  /** Linked holdings excluded for incomplete history (opening gap / no history) — label these. */
+  excluded: number
+  /** Names of the excluded holdings, for the scope label. */
+  excludedNames: string[]
+}
+
 /**
- * Per-goal XIRR: every holding's CAS transactions scaled by the % allocated to
- * this goal, with the goal's current value as the final flow. Allocation-weighted,
- * so it is an approximation — and null (needs CAS) when no transactions exist.
+ * Per-goal XIRR with the SAME opening-balance guard as portfolio XIRR
+ * (fault 27): a linked holding whose units exceed its transaction history
+ * (mid-life import) is excluded entirely — value and flows — instead of
+ * treating its opening balance as pure gain. Included holdings' flows and
+ * current value are scaled by the % allocated to this goal.
  */
-export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocations): number | null {
+export function goalXirrDetail(goal: Goal, holdings: Holding[], allocations: Allocations): GoalXirrDetail {
   const txns: Tx[] = []
   let current = 0
+  let included = 0
+  const excludedNames: string[] = []
   for (const h of holdings) {
     const p = allocations[h.id]?.[goal.id] ?? 0
     if (p <= 0) continue
-    // NAV-pending placeholder is not corpus (fault 17) — exclude the holding
-    // entirely so its transactions never inflate/deflate the goal XIRR.
-    if (h.valuePending) continue
+    const status = holdingCashflowStatus(h)
+    // NAV-pending placeholder is not corpus (fault 17); settled ₹0 is not either.
+    if (status === 'pending' || status === 'zero') continue
+    const flows = completeFlowsForHolding(h)
+    if (!flows) {
+      excludedNames.push(h.name)
+      continue
+    }
+    included += 1
     current += (h.currentValue * p) / 100
-    for (const t of h.transactions ?? []) {
+    for (const t of flows) {
       txns.push({
         ...t,
         amount: (t.amount * p) / 100,
@@ -174,10 +250,19 @@ export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocatio
       })
     }
   }
-  if (txns.length === 0) return null
-  // Real (inflation-adjusted) XIRR — the same basis as fund detail and the
-  // headline, which is what every label claiming "real" must mean (fault 12).
-  return realXirr(txns, current, localDateString())
+  return {
+    // Real (inflation-adjusted) XIRR — the same basis as fund detail and the
+    // headline, which is what every label claiming "real" must mean (fault 12).
+    xirr: txns.length > 0 && current > 0 ? realXirr(txns, current, localDateString()) : null,
+    included,
+    excluded: excludedNames.length,
+    excludedNames,
+  }
+}
+
+/** Per-goal XIRR (decimal) or null — see goalXirrDetail for the scope counts. */
+export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocations): number | null {
+  return goalXirrDetail(goal, holdings, allocations).xirr
 }
 
 export function allocationTotalForHolding(

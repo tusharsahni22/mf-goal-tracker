@@ -1,84 +1,189 @@
-import { localDateString, uid } from './format'
+import { localDateString } from './format'
 import type { Holding, SipEntry } from './types'
 
 /**
- * Extract active SIPs from CAS transactions:
- * Looks for systematic/SIP descriptions or repeated equal-amount purchases in the last 90 days.
+ * SIP detection (fault 19).
+ *
+ * A stream is only an active SIP when ALL of these hold:
+ * - at least 2 instalments of the same amount (one systematic purchase —
+ *   e.g. a stopped SIP's last instalment — is not an active SIP);
+ * - the instalments follow a recognisable cadence (weekly / fortnightly /
+ *   monthly / quarterly), detected from the median gap;
+ * - it has not expired: today is within ~45 days after the last expected
+ *   instalment (last instalment + one cadence interval).
+ *
+ * Separate streams on the same holding (different amounts and/or dates)
+ * are detected and summed separately. STP-in rows (systematic transfer /
+ * STP) never count as SIP instalments.
+ *
+ * `SipEntry.amount` is the MONTHLY-normalised amount (weekly x52/12,
+ * fortnightly x26/12, quarterly /3) so every screen that sums `amount`
+ * gets a true monthly commitment. The per-instalment figure lives in
+ * `instalmentAmount`.
  */
+
+export type SipFrequency = 'weekly' | 'fortnightly' | 'monthly' | 'quarterly'
+
+declare module './types' {
+  interface SipEntry {
+    /** Per-instalment amount (amount is monthly-normalised). */
+    instalmentAmount?: number
+    frequency?: SipFrequency
+    /** Most recent instalment seen in the statement (YYYY-MM-DD). */
+    lastInstalmentDate?: string
+    /** Next expected instalment date (YYYY-MM-DD); may be in the past if
+     *  the instalment is missing from the latest statement. */
+    nextDueDate?: string
+  }
+}
+
 export function cleanSipFundName(name: string): string {
   return name.replace(/(\d)(Index\b)/g, '$1 $2')
 }
 
+/** STP-in is a transfer between schemes, not fresh SIP money. */
+export function isStpDescription(description: string | undefined | null): boolean {
+  return /systematic\s+transfer|\bstp\b/i.test(description ?? '')
+}
+
+function isSipDescription(description: string | undefined | null): boolean {
+  return /systematic|\bsip\b/i.test(description ?? '') && !isStpDescription(description)
+}
+
+const CADENCE: Record<
+  SipFrequency,
+  { minGap: number; maxGap: number; monthlyFactor: number; label: string }
+> = {
+  weekly: { minGap: 5, maxGap: 10, monthlyFactor: 52 / 12, label: 'Weekly' },
+  fortnightly: { minGap: 11, maxGap: 20, monthlyFactor: 26 / 12, label: 'Fortnightly' },
+  monthly: { minGap: 21, maxGap: 45, monthlyFactor: 1, label: 'Monthly' },
+  quarterly: { minGap: 71, maxGap: 120, monthlyFactor: 1 / 3, label: 'Quarterly' },
+}
+
+export function sipFrequencyLabel(f: SipFrequency | undefined): string {
+  return f ? CADENCE[f].label : 'Monthly'
+}
+
+function classifyCadence(medianGap: number): SipFrequency | null {
+  for (const f of Object.keys(CADENCE) as SipFrequency[]) {
+    if (medianGap >= CADENCE[f].minGap && medianGap <= CADENCE[f].maxGap) return f
+  }
+  return null
+}
+
+function addDaysIso(iso: string, delta: number): string {
+  const d = new Date(`${iso}T00:00:00`)
+  d.setDate(d.getDate() + delta)
+  return localDateString(d)
+}
+
+/** Add whole months, clamping the day to 28 so Feb never overflows. */
+function addMonthsIso(iso: string, months: number): string {
+  const [y, m, d] = iso.split('-').map(Number)
+  const total = y * 12 + (m - 1) + months
+  const ny = Math.floor(total / 12)
+  const nm = (total % 12) + 1
+  return `${ny}-${String(nm).padStart(2, '0')}-${String(Math.min(28, d)).padStart(2, '0')}`
+}
+
+/** Date of the instalment one cadence step after `iso`. */
+export function nextInstalmentDate(iso: string, frequency: SipFrequency | undefined): string {
+  switch (frequency) {
+    case 'weekly':
+      return addDaysIso(iso, 7)
+    case 'fortnightly':
+      return addDaysIso(iso, 14)
+    case 'quarterly':
+      return addMonthsIso(iso, 3)
+    default:
+      return addMonthsIso(iso, 1)
+  }
+}
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
 export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date()): SipEntry[] {
-  const cutoff = new Date(asOfDate)
-  cutoff.setDate(cutoff.getDate() - 120)
-  const cutoffIso = localDateString(cutoff)
+  const asOfIso = localDateString(asOfDate)
+  // Long look-back so quarterly streams (and the expiry rule) have history;
+  // expiry below decides what is still active, not the window.
+  const cutoffIso = addDaysIso(asOfIso, -540)
   const out: SipEntry[] = []
 
   for (const h of holdings) {
     const txns = (h.transactions ?? [])
-      .filter((t) => t.amount > 0 && t.date >= cutoffIso)
+      .filter(
+        (t) =>
+          t.amount > 0 &&
+          t.date >= cutoffIso &&
+          t.date <= asOfIso &&
+          !isStpDescription(t.description),
+      )
       .sort((a, b) => a.date.localeCompare(b.date))
-    if (txns.length === 0) continue
+    if (txns.length < 2) continue
 
-    const sipTxns = txns.filter((t) => /systematic|sip/i.test(t.description ?? ''))
-    const candidate = sipTxns[sipTxns.length - 1]
-    if (candidate) {
-      const day = parseInt(candidate.date.slice(8, 10), 10) || 1
+    // One stream per instalment amount: Rs5,000 + Rs3,000 SIPs on the same
+    // holding are two streams and both count.
+    const byAmount = new Map<number, { dates: string[]; labelled: number }>()
+    for (const t of txns) {
+      const amt = Math.round(t.amount)
+      if (amt <= 0) continue
+      const entry = byAmount.get(amt) ?? { dates: [], labelled: 0 }
+      entry.dates.push(t.date)
+      if (isSipDescription(t.description)) entry.labelled += 1
+      byAmount.set(amt, entry)
+    }
+
+    for (const [amt, { dates, labelled }] of byAmount.entries()) {
+      if (dates.length < 2) continue
+      // Cadence from the most recent instalments (an old amount/cadence
+      // change should not poison the current stream's rhythm).
+      const recent = dates.slice(-6)
+      const gaps: number[] = []
+      for (let i = 1; i < recent.length; i++) {
+        const gap = daysBetweenIso(recent[i - 1], recent[i])
+        if (gap > 0) gaps.push(gap)
+      }
+      if (gaps.length === 0) continue
+      const frequency = classifyCadence(median(gaps))
+      if (!frequency) continue
+      // Unlabelled repeats must actually follow the cadence: at least half
+      // the recent gaps inside the band. (Two lump sums 3 days apart have
+      // no cadence at all and never reach here.)
+      const inBand = gaps.filter(
+        (g) => g >= CADENCE[frequency].minGap && g <= CADENCE[frequency].maxGap,
+      ).length
+      if (labelled < 2 && inBand * 2 < gaps.length) continue
+
+      const lastDate = dates[dates.length - 1]
+      const nextDueDate = nextInstalmentDate(lastDate, frequency)
+      // Expire ~45 days after the last expected instalment.
+      if (asOfIso > addDaysIso(nextDueDate, 45)) continue
+
+      const day = parseInt(lastDate.slice(8, 10), 10) || 1
       out.push({
-        id: uid('sip'),
+        // Stable id (holding + amount + cadence + anchor day) so buy-list
+        // done-ticks and exclusions survive re-extraction.
+        id: `sip-${h.id}-${amt}-${frequency}-${Math.min(28, Math.max(1, day))}`,
         holdingId: h.id,
         name: cleanSipFundName(h.name),
-        amount: Math.round(candidate.amount),
+        amount: Math.round(amt * CADENCE[frequency].monthlyFactor),
+        instalmentAmount: amt,
+        frequency,
+        lastInstalmentDate: lastDate,
+        nextDueDate,
         dayOfMonth: Math.min(28, Math.max(1, day)),
         active: true,
         source: 'cas',
       })
-      continue
-    }
-
-    // Fallback: repeated equal-amount purchases that follow a regular SIP-like cadence
-    // (either 3+ purchases with median gap 5-35 days, or 2 purchases ~1 month apart [25-35 days]).
-    // This avoids mistaking two irregular lump-sum transfers (e.g. ₹49,998) for a monthly SIP.
-    const byAmt = new Map<number, string[]>()
-    for (const t of txns) {
-      const amt = Math.round(t.amount)
-      if (amt <= 0) continue
-      const dates = byAmt.get(amt) ?? []
-      dates.push(t.date)
-      byAmt.set(amt, dates)
-    }
-    for (const [amt, rawDates] of byAmt.entries()) {
-      const uniqueDates = Array.from(new Set(rawDates)).sort()
-      if (uniqueDates.length < 2) continue
-      const gaps: number[] = []
-      for (let i = 1; i < uniqueDates.length; i++) {
-        gaps.push(daysBetweenIso(uniqueDates[i - 1], uniqueDates[i]))
-      }
-      gaps.sort((a, b) => a - b)
-      const mid = Math.floor(gaps.length / 2)
-      const medianGap = gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2
-      const looksLikeSip =
-        uniqueDates.length >= 3
-          ? medianGap >= 5 && medianGap <= 35
-          : medianGap >= 25 && medianGap <= 35
-      if (looksLikeSip) {
-        const lastDate = uniqueDates[uniqueDates.length - 1]
-        const day = parseInt(lastDate.slice(8, 10), 10) || 1
-        out.push({
-          id: uid('sip'),
-          holdingId: h.id,
-          name: cleanSipFundName(h.name),
-          amount: amt,
-          dayOfMonth: Math.min(28, Math.max(1, day)),
-          active: true,
-          source: 'cas',
-        })
-        break
-      }
     }
   }
-  return out
+  return out.sort((a, b) =>
+    (a.nextDueDate ?? '').localeCompare(b.nextDueDate ?? '') || a.name.localeCompare(b.name),
+  )
 }
 
 export function totalMonthlySip(sips: SipEntry[]): number {
@@ -89,29 +194,42 @@ export interface UpcomingSip {
   sip: SipEntry
   dueDate: string // YYYY-MM-DD
   daysAway: number
+  /** Per-instalment amount due on dueDate. */
+  amount: number
 }
 
-/** Upcoming active SIPs due within the next 30 days from `fromDate`. */
+/**
+ * Every instalment due in the next 30 days (today .. today+30), one entry
+ * per instalment — a weekly SIP contributes 4-5 entries. The Home headline
+ * sums exactly these entries, so headline and list always agree. Past
+ * (already-done or missed) dates never appear: a stream whose expected
+ * date has passed rolls forward to its next future instalment (missed
+ * instalments are reported separately by detectMissedSips).
+ */
 export function upcomingSipsNext30Days(sips: SipEntry[], fromDate = new Date()): UpcomingSip[] {
-  const start = new Date(fromDate.getFullYear(), fromDate.getMonth(), fromDate.getDate())
-  const end = new Date(start)
-  end.setDate(end.getDate() + 30)
-
+  const startIso = localDateString(fromDate)
+  const endIso = addDaysIso(startIso, 30)
   const out: UpcomingSip[] = []
+
   for (const s of sips) {
     if (!s.active || s.amount <= 0) continue
-    const day = Math.min(28, Math.max(1, s.dayOfMonth))
-    let candidate = new Date(start.getFullYear(), start.getMonth(), day)
-    if (candidate < start) {
-      candidate = new Date(start.getFullYear(), start.getMonth() + 1, day)
+    const instalment = s.instalmentAmount ?? s.amount
+    let due = s.nextDueDate
+    if (!due) {
+      const day = Math.min(28, Math.max(1, s.dayOfMonth))
+      due = `${startIso.slice(0, 8)}${String(day).padStart(2, '0')}`
+      if (due < startIso) due = addMonthsIso(due, 1)
     }
-    if (candidate <= end) {
-      const daysAway = Math.round((candidate.getTime() - start.getTime()) / (24 * 3600 * 1000))
-      const dueDate = `${candidate.getFullYear()}-${String(candidate.getMonth() + 1).padStart(2, '0')}-${String(candidate.getDate()).padStart(2, '0')}`
-      out.push({ sip: s, dueDate, daysAway })
+    // Roll past expected dates forward to the next future instalment.
+    let guard = 0
+    while (due < startIso && guard++ < 60) due = nextInstalmentDate(due, s.frequency)
+    guard = 0
+    while (due <= endIso && guard++ < 10) {
+      out.push({ sip: s, dueDate: due, daysAway: daysBetweenIso(startIso, due), amount: instalment })
+      due = nextInstalmentDate(due, s.frequency)
     }
   }
-  return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
+  return out.sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.sip.name.localeCompare(b.sip.name))
 }
 
 export type OrderFrequency = 'daily' | 'weekly' | 'fortnightly' | 'monthly' | 'quarterly' | 'none'
@@ -183,7 +301,7 @@ export function analyzeRefreshReminder(
 
   for (const h of holdings) {
     const buys = (h.transactions ?? [])
-      .filter((t) => t.amount > 0)
+      .filter((t) => t.amount > 0 && !isStpDescription(t.description))
       .sort((a, b) => a.date.localeCompare(b.date))
     if (buys.length === 0) continue
 
@@ -209,7 +327,7 @@ export function analyzeRefreshReminder(
         const median = gaps.length % 2 === 1 ? gaps[mid] : (gaps[mid - 1] + gaps[mid]) / 2
         detected = classifyGapDays(median)
       }
-    } else if (buys.some((t) => /systematic|sip/i.test(t.description ?? ''))) {
+    } else if (buys.filter((t) => isSipDescription(t.description)).length >= 2) {
       detected = 'monthly'
     }
 

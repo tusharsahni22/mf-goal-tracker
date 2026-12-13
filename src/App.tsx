@@ -8,7 +8,7 @@ import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
 import { completeCashflowsForXirr } from './lib/xirr'
 import { realXirr } from './lib/cpi'
 import { countedHoldings } from './lib/holdingsSet'
-import { classifyHolding, dayChangeForHolding } from './lib/analysis'
+import { classifyHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
 import { computeGoalStats, withSafeGoalDefaults } from './lib/goals'
 import { addHoldingToGoalBucket, allocationsFromBuckets } from './lib/buckets'
@@ -29,7 +29,7 @@ import {
 } from './lib/dataSafety'
 import { DEFAULT_MC_ASSUMPTIONS, type MonteCarloAssumptions } from './lib/montecarlo'
 import { allocationMoveEvents } from './lib/activity'
-import { computeHeaderDayChange } from './lib/dayChange'
+import { computeDayChange, computeHeaderDayChange } from './lib/dayChange'
 import { mergeCasHoldings } from './lib/cas'
 import { haptics } from './lib/haptics'
 import { getNominees, saveNominee } from './lib/nominees'
@@ -912,18 +912,9 @@ export default function App() {
   }, [visibleHoldings, inflationPct])
   const liveXirr = liveXirrInfo.value
 
-  const dayChange = useMemo(() => {
-    let amount = 0
-    let known = false
-    for (const h of visibleHoldings) {
-      const dc = dayChangeForHolding(h)
-      if (dc) {
-        amount += dc.amount
-        known = true
-      }
-    }
-    return known ? amount : null
-  }, [visibleHoldings])
+  // One day-change definition everywhere (fault 26): counted set, fresh
+  // NAV pairs only — same figure as the sheet, Analysis and goal views.
+  const dayChange = useMemo(() => computeDayChange(visibleHoldings)?.displayChange ?? null, [visibleHoldings])
 
   // Header chip: today's portfolio change — only when EVERY priceable fund
   // has a NAV + previous NAV (complete). Falls back to the date chip otherwise.

@@ -1,6 +1,44 @@
 import type { Holding, Tx } from './types'
 
 /**
+ * Is one holding's purchase history complete enough for XIRR? (fault 27)
+ * THE completeness test, shared by portfolio, goal and bucket XIRR so they
+ * can never disagree about which holdings count:
+ * - 'complete': transactions cover the units held (or a dated purchase with
+ *   an invested amount stands in for them).
+ * - 'opening-gap': units held exceed the units the transactions explain —
+ *   a mid-life import whose opening balance has no purchase cashflow.
+ *   Counting its current value against only the known purchases would
+ *   treat the opening balance as pure gain (fantasy XIRR), so it is
+ *   excluded everywhere and labelled.
+ * - 'no-history': no transactions and no dated purchase to stand in.
+ * - 'pending' / 'zero': NAV-pending placeholder or settled ₹0 holding.
+ */
+export type HoldingCashflowStatus = 'complete' | 'opening-gap' | 'no-history' | 'pending' | 'zero'
+
+export function holdingCashflowStatus(h: Holding): HoldingCashflowStatus {
+  if (h.valuePending) return 'pending'
+  if (Math.round(h.currentValue) <= 0) return 'zero'
+  const hTxns = h.transactions ?? []
+  if (hTxns.length > 0) {
+    const txUnitsSum = hTxns.reduce((sum, t) => sum + (t.units ?? 0), 0)
+    return h.units != null && h.units > txUnitsSum + 0.05 ? 'opening-gap' : 'complete'
+  }
+  return h.purchaseDate && h.invested > 0 ? 'complete' : 'no-history'
+}
+
+/**
+ * The dated cashflows XIRR may use for one holding, or null when the
+ * holding must be excluded (see holdingCashflowStatus). A holding with no
+ * transactions but a dated purchase contributes one synthetic flow.
+ */
+export function completeFlowsForHolding(h: Holding): Tx[] | null {
+  if (holdingCashflowStatus(h) !== 'complete') return null
+  const hTxns = h.transactions ?? []
+  return hTxns.length > 0 ? hTxns : [{ date: h.purchaseDate as string, amount: h.invested }]
+}
+
+/**
  * Collect dated cashflows and matching current value for portfolio XIRR / real XIRR.
  * Excludes pending-NAV, ₹0-value, undated, and opening-balance-gap holdings so
  * missing purchase cashflows never inflate XIRR.
@@ -17,25 +55,18 @@ export function completeCashflowsForXirr(holdings: Holding[]): {
   let included = 0
   let excluded = 0
   for (const h of holdings) {
-    if (h.valuePending || Math.round(h.currentValue) <= 0) continue
-    const hTxns = h.transactions ?? []
-    if (hTxns.length > 0) {
-      const txUnitsSum = hTxns.reduce((s, t) => s + (t.units ?? 0), 0)
-      const hasOpeningGap = h.units != null && h.units > txUnitsSum + 0.05
-      if (hasOpeningGap) {
-        excluded += 1
-        continue
-      }
-      txns.push(...hTxns)
-      total += h.currentValue
-      included += 1
-    } else if (h.purchaseDate && h.invested > 0) {
-      txns.push({ date: h.purchaseDate, amount: h.invested })
-      total += h.currentValue
-      included += 1
-    } else {
+    const status = holdingCashflowStatus(h)
+    // Pending / settled-₹0 holdings are not "excluded for missing history" —
+    // they simply are not corpus yet / any more, so they stay out of both counts.
+    if (status === 'pending' || status === 'zero') continue
+    const flows = completeFlowsForHolding(h)
+    if (!flows) {
       excluded += 1
+      continue
     }
+    txns.push(...flows)
+    total += h.currentValue
+    included += 1
   }
   return { txns, total, included, excluded }
 }

@@ -1,4 +1,4 @@
-import type { NavPoint } from './nav'
+import { cleanNavHistory, type NavPoint } from './nav'
 
 export type RebalanceFreq = 'never' | 'quarterly' | 'half-yearly' | 'yearly'
 
@@ -86,7 +86,13 @@ export function simulateFundGroup(
   rebalance: RebalanceFreq = 'yearly',
   monthlySip = 10_000,
 ): GroupSimulationResult {
-  const active = members.filter((m) => m.weightPct > 0 && m.history.length >= 2)
+  // Fault 29: clean each member's NAV series once — volatility,
+  // drawdown, CAGR and the synthetic index must not read a 100x
+  // restatement as a -99% crash.
+  const active = members
+    .filter((m) => m.weightPct > 0 && m.history.length >= 2)
+    .map((m) => ({ ...m, history: cleanNavHistory(m.history) }))
+    .filter((m) => m.history.length >= 2)
   if (active.length === 0) {
     return {
       cagrPct: null,

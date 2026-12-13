@@ -124,6 +124,8 @@ describe('Money saver summary statuses', () => {
         amount: 100,
         amountIsEstimate: true,
         interest: 7,
+        monthlyInstalment: null,
+        instalmentUnknown: false,
       },
     ]
     expect(moneySaverStatuses(result, 1, 10).maturity).toBe('check-soon')

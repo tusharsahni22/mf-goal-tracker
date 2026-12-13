@@ -13,6 +13,13 @@ import {
   type CasSnapshotRecord,
 } from '../lib/api'
 
+/** Folio numbers belong on a holding's own detail screen only — lists show …last4. */
+function maskedFolio(folio: string | null | undefined): string {
+  if (!folio) return '—'
+  const clean = folio.replace(/\s+/g, '')
+  return clean.length > 4 ? `…${clean.slice(-4)}` : clean
+}
+
 export default function CasTab({
   holdings,
   onApplyParsed,
@@ -135,6 +142,12 @@ export default function CasTab({
     })
   }, [parsed])
 
+  // Home-basis mutual-fund total for snapshot reconciliation: counted
+  // holdings at latest NAV (the holdings prop is already the counted set).
+  const homeMfCurrent = holdings
+    .filter((h) => (h.assetType ?? 'mf') === 'mf' && !h.valuePending)
+    .reduce((sum, h) => sum + h.currentValue, 0)
+
   const apply = (mode: 'replace' | 'merge') => {
     if (!parsed) return
     haptics.success()
@@ -155,7 +168,13 @@ export default function CasTab({
           <a href="https://www.mfcentral.com" target="_blank" rel="noreferrer" className="font-medium underline" style={{ color: 'var(--primary)' }}>
             mfcentral.com
           </a>{' '}
-          (CAMS / KFintech). Parsed <strong>entirely in your browser</strong> — nothing is uploaded, and your password is never stored.
+          (CAMS / KFintech). The PDF is parsed <strong>entirely in your browser</strong> — the file
+          itself and its password are never uploaded or stored.
+        </p>
+        <p className="gt-sub" style={{ marginTop: 6 }}>
+          {user
+            ? 'You are signed in: when you apply an import below, the parsed holdings (fund names, folios, units, invested/current values and transactions) are saved to your account in MongoDB as a CAS snapshot, and your tracker data syncs there too — that is what the history below reads. Nothing is saved until you tap Merge or Replace.'
+            : 'You are not signed in: parsed holdings stay on this device only. If you sign in and apply an import, the parsed holdings are saved to your account in MongoDB as a CAS snapshot so history can be shown across devices.'}
         </p>
 
         <div>
@@ -194,7 +213,7 @@ export default function CasTab({
                   ? 'Drop the PDF to parse it'
                   : 'Drop a CAS PDF here'}
             </b>
-            <p>CAMS or KFintech consolidated statement. Parsed on this device.</p>
+            <p>CAMS or KFintech consolidated statement. The PDF is parsed on this device; only parsed holdings are saved, and only when you apply an import while signed in.</p>
           </label>
           <div className="gt-field">
             <label htmlFor="cas-pw-input">PDF password (if any)</label>
@@ -254,7 +273,7 @@ export default function CasTab({
             {folioXirr.map((f) => (
               <div key={f.folio} className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
                 <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                  Folio {f.folio} <span className="text-xs font-normal" style={{ color: 'var(--muted)' }}>· {f.amc ?? ''} · {f.schemes} scheme{f.schemes === 1 ? '' : 's'}</span>
+                  Folio {maskedFolio(f.folio)} <span className="text-xs font-normal" style={{ color: 'var(--muted)' }}>· {f.amc ?? ''} · {f.schemes} scheme{f.schemes === 1 ? '' : 's'}</span>
                 </p>
                 <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
                   Value {inr(f.value)} · XIRR{' '}
@@ -267,7 +286,7 @@ export default function CasTab({
             {parsed.holdings.map((p, i) => (
               <div key={`${p.folio ?? ''}-${i}`} className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
                 <p className="font-medium" style={{ color: 'var(--text)' }}>{p.name}</p>
-                <p className="text-xs" style={{ color: 'var(--muted)' }}>Folio {p.folio ?? '—'} · {p.transactions.length} transactions</p>
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>Folio {maskedFolio(p.folio)} · {p.transactions.length} transactions</p>
                 <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
                   {p.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {p.currentValue != null ? inr(p.currentValue) : '—'}
                 </p>
@@ -289,7 +308,7 @@ export default function CasTab({
                 {parsed.holdings.map((p, i) => (
                   <tr key={`${p.folio ?? ''}-${i}`} className="border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
                     <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text)' }}>{p.name}</td>
-                    <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.folio ?? '—'}</td>
+                    <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{maskedFolio(p.folio)}</td>
                     <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td>
                     <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.currentValue != null ? inr(p.currentValue) : '—'}</td>
                     <td className="py-2" style={{ color: 'var(--text-2)' }}>{p.transactions.length}</td>
@@ -352,7 +371,10 @@ export default function CasTab({
           <div>
             <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Saved CAS History &amp; Older Assets</h2>
             <p className="mt-0.5 text-xs" style={{ color: 'var(--muted)' }}>
-              Every CAS import is archived to MongoDB so you keep historical CAS values and older/exited funds.
+              When you are signed in and apply a CAS import, the parsed holdings are archived to
+              MongoDB under your account (the PDF and its password are not). Snapshot figures are
+              the values printed in that CAS at import time — they will differ from Home, which uses
+              the latest NAV and also counts non-mutual-fund assets.
             </p>
           </div>
           {!user && onOpenAuth && (
@@ -389,11 +411,15 @@ export default function CasTab({
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <div className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                          CAS on {fmtDate(snap.statementDate)}
+                          CAS imported {fmtDate(snap.statementDate)}
                         </div>
                         <div className="text-xs" style={{ color: 'var(--muted)' }}>
                           Uploaded {new Date(snap.uploadedAt).toLocaleString('en-IN')} · {snap.holdingsCount} funds ·{' '}
                           <span className="uppercase">{snap.mode}</span>
+                        </div>
+                        <div className="text-xs" style={{ color: 'var(--muted)', marginTop: 2 }}>
+                          Figures below are as printed in that CAS — not today&rsquo;s Home value.
+                          Home mutual funds at latest NAV: {inr(homeMfCurrent)}.
                         </div>
                       </div>
                       <div className="flex items-center gap-2">
@@ -419,7 +445,7 @@ export default function CasTab({
                         <div className="font-semibold" style={{ color: 'var(--text)' }}>{inr(snap.totalInvested)}</div>
                       </div>
                       <div>
-                        <span style={{ color: 'var(--muted)' }}>CAS Value</span>
+                        <span style={{ color: 'var(--muted)' }}>Value in that CAS</span>
                         <div className="font-semibold" style={{ color: 'var(--text)' }}>{inr(snap.totalCurrentValue)}</div>
                       </div>
                       <div>
@@ -478,7 +504,7 @@ export default function CasTab({
                     <th className="px-3 py-2 font-medium">Folio</th>
                     <th className="px-3 py-2 font-medium">Last Units</th>
                     <th className="px-3 py-2 font-medium">Invested</th>
-                    <th className="px-3 py-2 font-medium">Last CAS Value</th>
+                    <th className="px-3 py-2 font-medium">Value in last CAS (not today)</th>
                     <th className="px-3 py-2 font-medium">As of</th>
                   </tr>
                 </thead>
@@ -486,7 +512,7 @@ export default function CasTab({
                   {archivedAssets.map((a) => (
                     <tr key={a.assetKey} className="border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
                       <td className="px-3 py-2 font-medium" style={{ color: 'var(--text)' }}>{a.name}</td>
-                      <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>{a.folio ?? '—'}</td>
+                      <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>{maskedFolio(a.folio)}</td>
                       <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>
                         {a.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}
                       </td>

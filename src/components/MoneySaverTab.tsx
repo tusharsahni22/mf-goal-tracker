@@ -268,7 +268,7 @@ export default function MoneySaverTab({
         : `You may lose about ${inr(r.regularLeak.totalEstLeakPerYear)}/year in extra charges`,
     tax:
       taxOpportunity > 0
-        ? `Save about ${inr(taxOpportunity)} tax · ${inr(r.tax.exemptionRemaining)} tax-free long-term gains left`
+        ? `One-off saving about ${inr(taxOpportunity)} this year · ${inr(r.tax.exemptionRemaining)} tax-free long-term gains left`
         : r.tax.exemptionRemaining > 0 && r.tax.unrealisedLtcg > 0
           ? `${inr(r.tax.exemptionRemaining)} tax-free long-term gains left until ${fmtDate(r.tax.fyEndDate)}`
           : r.tax.totalEstFdTds > 0
@@ -340,10 +340,12 @@ export default function MoneySaverTab({
     <div style={{ paddingBottom: 96 }}>
       <div className="gt-banner gold" style={{ marginTop: 0 }}>
         <div className="gt-hero-label">Money you can save</div>
-        <div className="gt-hero-num">{inr(r.heroEstSavingPerYear)}/yr</div>
+        <div className="gt-hero-num">{inr(r.heroRecurringPerYear)}/yr</div>
         <p>
-          Estimated saving from switching to cheaper plans, booking tax-free gains and using
-          losses.
+          Recurring saving every year from switching to cheaper plans (estimated).
+          {r.heroOneOffSaving > 0
+            ? ` Plus a one-off saving of about ${inr(r.heroOneOffSaving)} this financial year from booking tax-free gains and using losses — that part does not repeat every year.`
+            : ''}
           {actNowCount > 0
             ? ` ${actNowCount} check${actNowCount === 1 ? '' : 's'} need${actNowCount === 1 ? 's' : ''} action now.`
             : ' Nothing needs action right now.'}
@@ -539,7 +541,7 @@ export default function MoneySaverTab({
             <span>
               {r.tax.fdTds.length === 0
                 ? 'No FD entries'
-                : `${r.tax.fdTdsRate}% may be deducted from interest · check Form 15G if your total income is below the taxable limit`}
+                : `Banks deduct ${r.tax.fdTdsRate}% only when yearly FD interest is above ₹40,000 · check Form 15G if your total income is below the taxable limit`}
             </span>
           </span>
           <span className="amt">
@@ -559,7 +561,7 @@ export default function MoneySaverTab({
               <span>
                 Principal {inr(fd.principal)}
                 {fd.ratePct != null
-                  ? ` · ${fd.ratePct}% · est. yearly interest ${inr(fd.estYearlyInterest ?? 0)}`
+                  ? ` · ${fd.ratePct}% · est. yearly interest ${inr(fd.estYearlyInterest ?? 0)}${fd.belowTdsThreshold ? ' · below ₹40,000 threshold — no tax deducted' : ''}`
                   : ' · rate not added — tax deduction cannot be estimated'}
               </span>
             </span>
@@ -581,8 +583,9 @@ export default function MoneySaverTab({
       </div>
       <p className="gt-sub" style={{ marginTop: 8 }}>
         Estimates only, not tax advice. The FD estimate assumes yearly interest is about
-        principal × rate. Banks deduct tax only above the yearly interest threshold, and the
-        actual amount depends on total interest across banks and PAN status.
+        principal × rate, and applies the ₹40,000/year interest threshold per FD. Banks apply
+        the threshold per bank, so the actual amount depends on total interest at each bank
+        and PAN status.
       </p>
         <WhatToDo>
           {best && r.tax.harvest.hasWorthwhileHarvest
@@ -854,6 +857,11 @@ export default function MoneySaverTab({
                       ? `Matures today, ${fmtDate(row.maturityDate)}`
                       : `Matures ${fmtDate(row.maturityDate)} · in ${row.daysLeft} days`}
                   {row.interest != null ? ` · interest ≈ ${inr(row.interest)}` : ''}
+                  {row.instalmentUnknown
+                    ? ' · monthly instalment unknown — add it in Holdings to estimate maturity'
+                    : row.monthlyInstalment != null
+                      ? ` · ${inr(row.monthlyInstalment)}/month instalment`
+                      : ''}
                 </span>
               </span>
               <span className="amt">
@@ -861,7 +869,13 @@ export default function MoneySaverTab({
                   {row.amountIsEstimate ? '≈ ' : ''}
                   {inr(row.amount)}
                 </b>
-                <span>{row.amountIsEstimate ? 'maturity amount (est.)' : 'current value'}</span>
+                <span>
+                  {row.amountIsEstimate
+                    ? 'maturity amount (est.)'
+                    : row.instalmentUnknown
+                      ? 'current value — maturity unknown'
+                      : 'current value'}
+                </span>
               </span>
             </button>
           ))}
