@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { fmtDate, inr, pct, signedInr } from '../lib/format'
+import { fmtDate, fmtTimeLeft, inr, pct, signedInr } from '../lib/format'
 import {
   computeMoneySaver,
   insuranceMultiple,
@@ -1016,7 +1016,7 @@ export default function MoneySaverTab({
                 <b>{row.name}</b>
                 <span>
                   {Math.round(row.progressPct)}% funded ·{' '}
-                  {row.monthsLeft > 0 ? `${row.monthsLeft} months left` : 'target date reached'} ·
+                  {row.monthsLeft > 0 ? fmtTimeLeft(row.monthsLeft) : 'target date reached'} ·
                   Current value {inr(row.current)} of {inr(row.target)} · Gap {inr(row.gap)}
                   {row.extendMonths != null && row.extendMonths > 0
                     ? ` · or extend ${row.extendMonths} month${row.extendMonths === 1 ? '' : 's'} at current SIP`

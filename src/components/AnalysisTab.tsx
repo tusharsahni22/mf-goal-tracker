@@ -7,7 +7,7 @@ import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp } from '../lib/uiGuards'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
 import { computeGoalStats, isSafeGoal } from '../lib/goals'
-import { inr, inrShort, pct, uid } from '../lib/format'
+import { fmtTimeLeft, inr, inrShort, pct, uid } from '../lib/format'
 import { buildLots, exemptionUsedFromRealised, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
 import { fetchSchemeExitLoad, type ExitLoadRule } from '../lib/exitLoad'
 import { portfolioValueSeries, twrSeries } from '../lib/charts'
@@ -1500,7 +1500,7 @@ export default function AnalysisTab({
                               {r.action === 'due-soon'
                                 ? 'No move — due soon, keep safe 100%'
                                 : `Target equity ${r.targetEquityPct}% / safe ${100 - r.targetEquityPct}%`}{' '}
-                              · {r.monthsLeft} months left
+                              · {fmtTimeLeft(r.monthsLeft)}
                             </span>
                           )}
                         </span>

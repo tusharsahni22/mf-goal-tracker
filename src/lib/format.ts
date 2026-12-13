@@ -136,3 +136,18 @@ export function sipNeeded(gap: number, months: number, annualRate = 0.1): number
 export function uid(prefix = 'id'): string {
   return `${prefix}_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`
 }
+
+/** Human time left: "2 months 15 days", long horizons "22 years 17 days". */
+export function fmtTimeLeft(months: number): string {
+  if (!Number.isFinite(months) || months <= 0) return 'due now'
+  const totalDays = Math.round(months * 30.4375)
+  const years = Math.floor(totalDays / 365.25)
+  const remAfterYears = totalDays - Math.round(years * 365.25)
+  const m = Math.floor(remAfterYears / 30.4375)
+  const d = Math.max(0, remAfterYears - Math.round(m * 30.4375))
+  const parts: string[] = []
+  if (years > 0) parts.push(`${years} year${years === 1 ? '' : 's'}`)
+  if (m > 0) parts.push(`${m} month${m === 1 ? '' : 's'}`)
+  if (d > 0 || parts.length === 0) parts.push(`${d} day${d === 1 ? '' : 's'}`)
+  return parts.join(' ') + ' left'
+}

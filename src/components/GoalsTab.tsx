@@ -10,7 +10,7 @@ import Explain from './Explain'
 import { bucketValue } from '../lib/buckets'
 import { glideEquityPct, monthsToReach, projectValue } from '../lib/analysis'
 import { computeGoalDayChange, dayChangeScopeLabel, signedInr, signedPct } from '../lib/dayChange'
-import { displayMonths, finishDateISO, fmtDate, inr, inrShort, pct, uid } from '../lib/format'
+import { displayMonths, finishDateISO, fmtDate, fmtTimeLeft, inr, inrShort, pct, uid } from '../lib/format'
 import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp } from '../lib/uiGuards'
 import {
@@ -806,7 +806,7 @@ export default function GoalsTab({
     const g = s.goal
     const open = expandedGoalId === g.id
     const p = Math.min(100, Math.round(s.progressPct))
-      const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${displayMonths(s.monthsLeft)} months left` : ''}`
+      const metaLine = `Target ${inrShort(g.targetAmount)} · by ${fmtDate(g.targetDate)}${s.monthsLeft > 0 ? ` · ${fmtTimeLeft(s.monthsLeft)}` : ''}`
     const onTrack = goalOnTrack(s)
     const rowAssumedPct = Math.round((s.assumedReturn ?? assumedReturnForGoal(g)) * 100)
     const sipLine = `${s.effectiveSip > 0 ? `SIP ${inr(s.effectiveSip)}/mo ${s.sipSource === 'detected' ? 'running' : 'planned'} · needed ` : 'no SIP yet · needed '}${inr(s.sipNeededAssumed ?? s.sipAt10)}/mo (${rowAssumedPct}% p.a.)`
