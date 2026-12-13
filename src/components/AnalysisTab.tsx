@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { classifyHolding, dayChangeForHolding, fifoGains, rebalanceRecommendation, riskFromNavHistory, type RebalanceAction } from '../lib/analysis'
+import { riskVerdict } from '../lib/riskVerdict'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
 import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
@@ -1379,6 +1380,7 @@ export default function AnalysisTab({
                       .sort((a, b) => (b.r?.volatilityPct ?? -1) - (a.r?.volatilityPct ?? -1))
                       .map(({ h, r }) => {
                         const dd = r?.maxDrawdownPct
+                        const verdict = riskVerdict(r?.volatilityPct, dd)
                         const cleanName = h.name.split(' — ')[0].replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')
                         const w = dd != null ? Math.round((Math.abs(dd) / maxDdAbs) * 100) : 0
                         return (
@@ -1391,6 +1393,28 @@ export default function AnalysisTab({
                               <span style={{ display: 'block', height: 6, borderRadius: 99, background: 'var(--highlight)', marginTop: 8, overflow: 'hidden' }}>
                                 <i style={{ display: 'block', height: '100%', width: `${w}%`, background: 'var(--red)', borderRadius: 99 }} />
                               </span>
+                              {verdict && (
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6 }}>
+                                  <i
+                                    aria-hidden="true"
+                                    style={{
+                                      flexShrink: 0,
+                                      width: 8,
+                                      height: 8,
+                                      borderRadius: 99,
+                                      background:
+                                        verdict.tone === 'red'
+                                          ? 'var(--red)'
+                                          : verdict.tone === 'amber'
+                                            ? 'var(--amber)'
+                                            : verdict.tone === 'green'
+                                              ? 'var(--green)'
+                                              : 'var(--muted)',
+                                    }}
+                                  />
+                                  {verdict.label}
+                                </span>
+                              )}
                             </span>
                             <span className="amt">
                               <span className="gt-amt-label">Worst drawdown</span>
