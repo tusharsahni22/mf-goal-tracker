@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { groupFoliosForFamily, maskFolio } from '../nominees'
+import { groupFoliosForFamily } from '../nominees'
 import { buildYearReview } from '../yearReview'
 import type { Goal, Holding } from '../types'
 
 describe('Phase 4: Family view & Year in review', () => {
-  it('groups shared SBI folio 30782206 once and masks folios to last 4 digits', () => {
+  it('groups shared SBI folio 30782206 once, with no folio number exposed for lists (fault 53)', () => {
     const sbiMid: Holding = {
       id: 'sbimid',
       name: 'SBI Midcap Fund',
@@ -25,10 +25,9 @@ describe('Phase 4: Family view & Year in review', () => {
     }
     const grouped = groupFoliosForFamily([sbiMid, sbiGold], { '30782206': 'Mother' })
     expect(grouped).toHaveLength(1)
-    expect(grouped[0].maskedFolio).toBe('…2206')
+    expect(JSON.stringify(grouped[0].funds)).not.toContain('30782206')
     expect(grouped[0].funds).toEqual(['SBI Midcap Fund', 'SBI Gold Fund'])
     expect(grouped[0].nominee).toBe('Mother')
-    expect(maskFolio('51035324033/0')).toBe('…33/0')
   })
 
   it('builds Year in review without goal-reached slide when no goal is funded', () => {

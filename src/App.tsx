@@ -8,6 +8,7 @@ import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
 import { completeCashflowsForXirr } from './lib/xirr'
 import { realXirr } from './lib/cpi'
 import { countedHoldings } from './lib/holdingsSet'
+import { countFolios } from './lib/folios'
 import { classifyHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
 import { computeGoalStats, withSafeGoalDefaults } from './lib/goals'
@@ -1498,7 +1499,18 @@ export default function App() {
             </button>
           )}
           <div className="titles">
-            <div className="kicker">{TABS.find((t) => t.id === tab)?.kicker ?? 'MF Goal Tracker'}</div>
+            <div className="kicker">
+              {(() => {
+                const origin = [...tabStack].reverse().find((t) => t !== tab)
+                const meta = TABS.find((t) => t.id === tab)
+                // Truthful breadcrumb (fault 61): a sub-screen reached from
+                // Home says Home, not its static More grouping.
+                if (origin && meta && !BOTTOM_TABS.includes(tab)) {
+                  return TABS.find((t) => t.id === origin)?.label ?? meta.kicker
+                }
+                return meta?.kicker ?? 'MF Goal Tracker'
+              })()}
+            </div>
             <div className="screen-name">{TABS.find((t) => t.id === tab)?.label ?? 'Home'}</div>
           </div>
           <button
@@ -1696,7 +1708,7 @@ export default function App() {
 
       <main id="gt-app-body" className="gt-app-body">
         {demoMode && (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'var(--accent-border)', background: '#192840', color: 'var(--text)' }} role="status">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'var(--accent-border)', background: 'var(--highlight)', color: 'var(--text)' }} role="status">
             <span><b>Demo data — not saved to your account.</b> Explore freely; your real data is untouched.</span>
             <button type="button" onClick={exitDemo} className="rounded-full px-4 py-2 text-xs font-bold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)', minHeight: 44 }}>
               Exit demo
@@ -1737,7 +1749,7 @@ export default function App() {
           </div>
         )}
         {syncConflict && (
-          <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: '#192840', color: 'var(--text)' }} role="alert">
+          <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--highlight)', color: 'var(--text)' }} role="alert">
             <p><b>This device and your cloud account have different data.</b> Nothing has been overwritten. This device: {state.holdings.length} holdings, {state.goals.length} goals. Cloud: {syncConflict.cloud.holdings.length} holdings, {syncConflict.cloud.goals.length} goals{syncConflict.updatedAt ? `, saved ${fmtLocalDate(syncConflict.updatedAt)}` : ''}.</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button type="button" className="rounded-full px-4 py-2 text-left text-xs font-bold" style={{ minHeight: 44, maxWidth: '100%', whiteSpace: 'normal', background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => applyCloudState(syncConflict.cloud, syncConflict.updatedAt)}>
@@ -2018,6 +2030,7 @@ export default function App() {
             mcAssumptions={mcAssumptions}
             dateOfBirth={dateOfBirth}
             monthlyExpenseToday={monthlyExpenseToday}
+            expenseIsAssumed={expenseIsAssumed}
             retireAge={retireAge}
             inflationPct={inflationPct}
             planToAge={planner.planToAge}
@@ -2239,7 +2252,7 @@ export default function App() {
             user={user}
             totalValue={visibleHoldings.reduce((s, h) => s + (h.valuePending ? 0 : h.currentValue), 0)}
             holdingsCount={visibleHoldings.length}
-            folioCount={new Set(visibleHoldings.filter((h) => (h.assetType ?? 'mf') === 'mf').map((h) => h.folio).filter(Boolean)).size}
+            folioCount={countFolios(visibleHoldings)}
             xirrPct={liveXirr != null ? liveXirr * 100 : state.snapshotXirr > 0 ? state.snapshotXirr : null}
             interestRates={state.interestRates}
             onNavigate={(t) => goTab(t)}
@@ -2259,8 +2272,12 @@ export default function App() {
       <nav className="gt-app-nav fixed inset-x-0 bottom-0 z-40" aria-label="Main navigation">
         {BOTTOM_TABS.map((t) => {
           const meta = TABS.find((x) => x.id === t)!
-          const isMoreActive = t === 'more' && (tab === 'more' || MORE_TABS.includes(tab))
-          const isActive = tab === t || isMoreActive
+          const origin = [...tabStack].reverse().find((x) => x !== tab)
+          const isMoreActive =
+            t === 'more' &&
+            (tab === 'more' || (MORE_TABS.includes(tab) && !(origin && BOTTOM_TABS.includes(origin) && origin !== 'more')))
+          const isOriginActive = t === origin && !BOTTOM_TABS.includes(tab) && BOTTOM_TABS.includes(t)
+          const isActive = tab === t || isMoreActive || isOriginActive
           if (t === 'cas') {
             return (
               <div key={t} className={`gt-fab-wrap${isActive ? ' on' : ''}`}>
@@ -2433,7 +2450,7 @@ export default function App() {
         user={user}
         goalsCount={state.goals.length}
         holdingsCount={visibleHoldings.length}
-        folioCount={new Set(visibleHoldings.map((h) => h.folio).filter(Boolean)).size}
+        folioCount={countFolios(visibleHoldings)}
         totalValue={visibleHoldings.reduce((s, h) => s + (h.valuePending ? 0 : h.currentValue), 0)}
         monthlyCommitment={extractSipsFromHoldings(visibleHoldings).reduce((s, x) => s + x.amount, 0)}
         onOpenBackup={() => goTab('backup')}

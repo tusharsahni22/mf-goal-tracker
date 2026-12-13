@@ -20,6 +20,8 @@ import { CHART_COLORS, monthlyCashflowSeries, portfolioValueSeries, toMs } from 
 import { milestones, streak, todayInsight } from '../lib/insights'
 import { shortHoldingName } from '../lib/activity'
 import { useNavHistories } from '../lib/useNavHistory'
+import { countFolios, stripFolioFromTag } from '../lib/folios'
+import { MASKED_AMOUNT, MASKED_PCT, maskAmountsInText } from '../lib/masking'
 import ActivityFeed from './ActivityFeed'
 import Explain from './Explain'
 import GoalSelector from './GoalSelector'
@@ -420,17 +422,8 @@ export default function Dashboard({
     rowId?: string
     monthKey?: string
   } | null>(null)
-  const folioCount = useMemo(() => {
-    const set = new Set<string>()
-    for (const h of holdings) {
-      if ((h.assetType ?? 'mf') !== 'mf' || !h.folio) continue
-      for (const part of h.folio.split(',')) {
-        const trimmed = part.trim()
-        if (trimmed) set.add(trimmed)
-      }
-    }
-    return set.size
-  }, [holdings])
+  // ONE folio-count rule everywhere (fault 52): lib/folios countFolios.
+  const folioCount = useMemo(() => countFolios(holdings), [holdings])
 
   const assetBreakdown = useMemo(() => {
     let mf = 0
@@ -480,6 +473,16 @@ export default function Dashboard({
   const totalCurrent = stats.reduce((s, x) => s + x.current, 0)
   const allProgress = totalTarget > 0 ? (totalCurrent / totalTarget) * 100 : 0
   const selectedStat = selectedGoalId ? stats.find((s) => s.goal.id === selectedGoalId) ?? null : null
+  // Goal-selected scope counts (fault 52): holdings/folios linked to the
+  // selected goal, not the whole portfolio under a goal label.
+  const goalHoldings = useMemo(
+    () =>
+      selectedStat
+        ? holdings.filter((h) => (allocations[h.id]?.[selectedStat.goal.id] ?? 0) > 0)
+        : holdings,
+    [holdings, allocations, selectedStat],
+  )
+  const goalFolioCount = useMemo(() => countFolios(goalHoldings), [goalHoldings])
   const onTrackCount = stats.filter(goalOnTrack).length
 
   // Value series — the whole portfolio for "All goals", the goal's own slice
@@ -510,6 +513,14 @@ export default function Dashboard({
   const [range, setRange] = useState<Range>('All')
   const [showInvested, setShowInvested] = useState(false)
   const [hideHome, setHideHome] = useState(false)
+  // Hide amounts (fault 51): mask every ₹ amount and money-derived % on
+  // Home before it reaches the DOM (never blur — blur stays in the
+  // accessibility tree). Counts, names and dates stay.
+  const amt = (n: number) => (hideHome ? MASKED_AMOUNT : inr(n))
+  const amtSigned = (n: number) =>
+    hideHome ? MASKED_AMOUNT : `${n >= 0 ? '+' : '−'}${inr(Math.abs(n))}`
+  const pctShown = (formatted: string) => (hideHome ? MASKED_PCT : formatted)
+  const txt = (t: string) => (hideHome ? maskAmountsInText(t) : t)
   type FlowRange = '3M' | '6M' | '1Y' | '3Y' | '5Y' | 'All'
   const FLOW_MONTHS: Record<FlowRange, number | 'all'> = {
     '3M': 3,
@@ -753,6 +764,7 @@ export default function Dashboard({
         current,
         gain,
         gainPct,
+        dayChange,
         xirr: liveXirr != null ? liveXirr * 100 : snapshotXirr > 0 ? snapshotXirr : null,
         xirrStar: liveXirr == null && snapshotXirr > 0,
         investedSub: kpiSub.invested,
@@ -778,16 +790,17 @@ export default function Dashboard({
       current: s.current,
       gain: s.gain,
       gainPct: s.gainPct,
+      dayChange: gDayKnown ? gDay : null,
       xirr: gx != null ? gx * 100 : null,
       xirrStar: false,
-      investedSub: `${s.holdingCount} holding${s.holdingCount === 1 ? '' : 's'} · ${pct(s.progressPct, 0)} of ${inrShort(s.goal.targetAmount)}`,
+      investedSub: `${s.holdingCount} holding${s.holdingCount === 1 ? '' : 's'} · ${goalFolioCount} folio${goalFolioCount === 1 ? '' : 's'} linked to this goal · ${pct(s.progressPct, 0)} of ${inrShort(s.goal.targetAmount)}`,
       currentSub: gDayKnown
         ? `${gDay >= 0 ? '▲' : '▼'} ${inr(Math.abs(gDay))} · ${dayChangeScopeLabel(goalDay as never)}`
         : 'No 1-day change yet',
       gainSub: `${s.gainPct >= 0 ? '+' : ''}${pct(s.gainPct, 1)} on invested`,
-      xirrSub: gx != null ? 'Money-weighted, real after inflation' : 'Needs CAS',
+      xirrSub: gx != null ? `Goal XIRR — ${s.goal.name} slices only, money-weighted, real after inflation` : 'Needs CAS',
     }
-  }, [selectedStat, invested, current, gain, gainPct, liveXirr, liveXirrScope, snapshotXirr, holdings, allocations, kpiSub])
+  }, [selectedStat, invested, current, gain, gainPct, dayChange, goalFolioCount, liveXirr, liveXirrScope, snapshotXirr, holdings, allocations, kpiSub])
 
   // ---- shared cards (rendered once per flow: mobile stack + desktop columns) ----
   const chartCard = (
@@ -1715,12 +1728,12 @@ export default function Dashboard({
                     setInsightOpen((v) => !v)
                   }}
                 >
-                  <b>{activeInsight.text}</b>
+                  <b>{txt(activeInsight.text)}</b>
                 </button>
                 {insightOpen && (
                   <>
                     <p className="gt-sub" style={{ margin: '6px 0 0' }}>
-                      {activeInsight.explain}
+                      {txt(activeInsight.explain)}
                     </p>
                     {activeInsight.cta && activeInsight.onCta && (
                       <button
@@ -1739,19 +1752,25 @@ export default function Dashboard({
                 )}
               </div>
               {insightItems.length > 1 && (
-                <button
-                  type="button"
-                  className="gt-icon-btn"
-                  aria-label="Next insight"
-                  onClick={() => {
-                    haptics.tap()
-                    setInsightIdx((i) => (i + 1) % insightItems.length)
-                  }}
-                >
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                    <path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" />
-                  </svg>
-                </button>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                  <span className="gt-sub" aria-live="polite">
+                    {(insightIdx % insightItems.length) + 1} of {insightItems.length}
+                  </span>
+                  <button
+                    type="button"
+                    className="gt-icon-btn"
+                    aria-label="Next insight"
+                    onClick={() => {
+                      haptics.tap()
+                      setInsightOpen(false)
+                      setInsightIdx((i) => (i + 1) % insightItems.length)
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="m9 5 7 7-7 7" />
+                    </svg>
+                  </button>
+                </span>
               )}
             </div>
           )}
@@ -1759,7 +1778,7 @@ export default function Dashboard({
           {/* Prototype Hero (tapping opens Today's change) */}
           <div>
             <span className="gt-hero-label" style={{ display: 'block' }}>
-              {selectedStat ? `${selectedStat.goal.name} · ` : ''}Current value · {holdings.length} holding{holdings.length === 1 ? '' : 's'} · {folioCount} folio{folioCount === 1 ? '' : 's'}
+              {selectedStat ? `${selectedStat.goal.name} · ` : ''}Current value · {goalHoldings.length} holding{goalHoldings.length === 1 ? '' : 's'} · {goalFolioCount} folio{goalFolioCount === 1 ? '' : 's'}{selectedStat ? ' linked to this goal' : ''}
             </span>
             <div className="flex items-center gap-2.5">
               <button
@@ -1769,7 +1788,7 @@ export default function Dashboard({
                 aria-label="Current value — open today's change"
               >
                 <span className="gt-hero-num" style={{ display: 'block' }}>
-                  {hideHome ? '₹******' : inr(kpi.current)}
+                  {amt(kpi.current)}
                 </span>
               </button>
               <button
@@ -1797,25 +1816,25 @@ export default function Dashboard({
             {!selectedStat && (
               <>
                 <p className="gt-sub" style={{ marginTop: 6 }}>
-                  Mutual funds <b style={{ color: 'var(--text)' }}>{hideHome ? '₹*****' : inr(assetBreakdown.mf)}</b> · Other assets{' '}
-                  <b style={{ color: 'var(--text)' }}>{hideHome ? '₹*****' : inr(assetBreakdown.other)}</b>
+                  Mutual funds <b style={{ color: 'var(--text)' }}>{amt(assetBreakdown.mf)}</b> · Other assets{' '}
+                  <b style={{ color: 'var(--text)' }}>{amt(assetBreakdown.other)}</b>
                 </p>
                 {assetBreakdown.parts.length > 0 && (
                   <p className="gt-sub" style={{ marginTop: 2 }}>
-                    {assetBreakdown.parts.map((p) => `${p.label} ${hideHome ? '₹*****' : inr(p.value)}`).join(' · ')}
+                    {assetBreakdown.parts.map((p) => `${p.label} ${amt(p.value)}`).join(' · ')}
                   </p>
                 )}
               </>
             )}
             <p className="gt-sub" style={{ marginTop: 6 }}>
-              Invested <span>{hideHome ? '₹*****' : inr(kpi.invested)}</span> · Gain{' '}
+              Invested <span>{amt(kpi.invested)}</span> · Gain{' '}
               <span style={{ color: kpi.gain >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                {hideHome ? '₹****' : `${kpi.gain >= 0 ? '+' : '−'}${inr(Math.abs(kpi.gain))}`} ({kpi.gainPct >= 0 ? '+' : ''}{pct(kpi.gainPct, 1)} on {assetBreakdown.other > 0 ? 'all invested' : 'invested'}
-                {!hideHome && assetBreakdown.other > 0 && assetBreakdown.mfInvested > 0
+                {amtSigned(kpi.gain)} ({pctShown(`${kpi.gainPct >= 0 ? '+' : ''}${pct(kpi.gainPct, 1)}`)} on {assetBreakdown.other > 0 && !selectedStat ? 'all invested' : 'invested'}
+                {!hideHome && !selectedStat && assetBreakdown.other > 0 && assetBreakdown.mfInvested > 0
                   ? `; MF ${assetBreakdown.mfGainPct >= 0 ? '+' : ''}${pct(assetBreakdown.mfGainPct, 1)}`
                   : ''})
               </span>{' '}
-              · XIRR {kpi.xirr != null ? pct(kpi.xirr, 2) : '—'} (real, after inflation)
+              · {selectedStat ? 'Goal XIRR' : 'XIRR'} {kpi.xirr != null ? pctShown(pct(kpi.xirr, 2)) : '—'} (real, after inflation{selectedStat ? ', goal slices only' : ''})
             </p>
             <div className="gt-chips">
               <button type="button" onClick={onRefreshNav} disabled={refreshing}>
@@ -1841,22 +1860,21 @@ export default function Dashboard({
             <button type="button" className="gt-kpi" onClick={onOpenDaySheet}>
               <span>Today&rsquo;s change</span>
               <b
-                className={hideHome ? 'gt-blur-amt' : ''}
-                style={{ color: dayChange != null ? (dayChange >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text)' }}
+                style={{ color: kpi.dayChange != null ? (kpi.dayChange >= 0 ? 'var(--green)' : 'var(--red)') : 'var(--text)' }}
               >
-                {dayChange != null ? `${dayChange >= 0 ? '+' : '−'}${inr(Math.abs(dayChange))}` : '—'}
+                {kpi.dayChange != null ? amtSigned(kpi.dayChange) : '—'}
               </b>
-              <small>{kpi.currentSub} · tap for break-up</small>
+              <small>{txt(kpi.currentSub)} · tap for break-up</small>
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('xirr')}>
-              <span>Portfolio XIRR</span>
-              <b>{kpi.xirr != null ? pct(kpi.xirr, 2) : '—'}</b>
-              <small>{kpi.xirrSub} · tap to compare</small>
+              <span>{selectedStat ? 'Goal XIRR' : 'Portfolio XIRR'}</span>
+              <b>{kpi.xirr != null ? pctShown(pct(kpi.xirr, 2)) : '—'}</b>
+              <small>{txt(kpi.xirrSub)} · tap to compare</small>
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('invested')}>
               <span>Invested</span>
-              <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(kpi.invested)}</b>
-              <small>{kpi.investedSub}</small>
+              <b>{amt(kpi.invested)}</b>
+              <small>{txt(kpi.investedSub)}</small>
             </button>
             <button type="button" className="gt-kpi" onClick={onGoGoals}>
               <span>Goals on track</span>
@@ -1906,7 +1924,7 @@ export default function Dashboard({
                   )}
                   {harvest?.hasWorthwhileHarvest && (
                     <button type="button" className="gt-feed-card gold" onClick={onOpenTaxHarvest}>
-                      <b>{inr(harvest.harvestableGain)} tax-free LTCG can be booked</b>
+                      <b>{amt(harvest.harvestableGain)} tax-free LTCG can be booked</b>
                       <p>Harvest before 31 Mar — {harvest.bestCandidate?.name} →</p>
                     </button>
                   )}
@@ -1963,16 +1981,16 @@ export default function Dashboard({
                       <span>
                         {safe.isConfigured
                           ? safe.isOverCommitted
-                            ? `${inr(safe.over)} over committed`
+                            ? `${amt(safe.over)} over committed`
                             : 'After SIPs, rent & card bills'
                           : 'Set your rent + card bills to see what\'s safe to spend'}
                       </span>
                     </span>
                     <span className="amt">
                       <b style={{ color: safe.isOverCommitted ? 'var(--red)' : 'var(--text)' }}>
-                        {safe.isConfigured ? inr(safe.safe) : '—'}
+                        {safe.isConfigured ? amt(safe.safe) : '—'}
                       </b>
-                      {safe.isConfigured && <span>of {inr(takeHome)}{planner.takeHomeIsAssumed ? ' assumed' : ''}</span>}
+                      {safe.isConfigured && <span>of {amt(takeHome)}{planner.takeHomeIsAssumed ? ' assumed' : ''}</span>}
                     </span>
                     <span className="chev" aria-hidden>
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -1997,13 +2015,13 @@ export default function Dashboard({
             return (
               <div>
                 <div className="gt-sec-head">
-                  <h3>SIPs · next 30 days · {inr(upcomingTotal)} due</h3>
+                  <h3>SIPs · next 30 days · {amt(upcomingTotal)} due</h3>
                   <button type="button" className="link" onClick={onOpenSips}>
                     See all
                   </button>
                 </div>
                 <p className="gt-sub" style={{ margin: 0 }}>
-                  {upcoming.length} instalment{upcoming.length === 1 ? '' : 's'} listed below · monthly commitment {inr(totalMonthlySip(sips))}/mo
+                  {upcoming.length} instalment{upcoming.length === 1 ? '' : 's'} listed below · monthly commitment {amt(totalMonthlySip(sips))}/mo
                 </p>
                 {summary.missed.length > 0 && (
                   <button
@@ -2013,7 +2031,7 @@ export default function Dashboard({
                     onClick={onOpenSips}
                   >
                     <b>{summary.missed.length} SIP{summary.missed.length === 1 ? '' : 's'} missed</b>
-                    <p>{summary.missed[0].sip.name} ({inr(summary.missed[0].catchUpLumpSum)}) — tap for catch-up plan →</p>
+                    <p>{summary.missed[0].sip.name} ({amt(summary.missed[0].catchUpLumpSum)}) — tap for catch-up plan →</p>
                   </button>
                 )}
                 <div className="gt-rows">
@@ -2029,7 +2047,7 @@ export default function Dashboard({
                         <span>Due {fmtDate(u.dueDate)}{u.daysAway === 0 ? ' · today' : ` · in ${u.daysAway}d`} · {sipFrequencyLabel(u.sip.frequency)}</span>
                       </span>
                       <span className="amt">
-                        <b>{inr(u.amount)}</b>
+                        <b>{amt(u.amount)}</b>
                         <span>
                           <span className="gt-pill gt-pill-grey">Upcoming</span>
                         </span>
@@ -2067,7 +2085,7 @@ export default function Dashboard({
                   </button>
                 </div>
                 <p className="gt-sub" style={{ margin: 0 }}>
-                  {plan.monthLabel} plan · Left to invest {inr(Math.max(0, plan.total - doneAmt))} of {inr(plan.total)} this month
+                  {plan.monthLabel} plan · Left to invest {amt(Math.max(0, plan.total - doneAmt))} of {amt(plan.total)} this month
                 </p>
                 <div className="gt-rows gt-payday-rows">
                   {plan.rows.map((row) => {
@@ -2079,7 +2097,7 @@ export default function Dashboard({
                         h.name.toLowerCase().includes(row.fund.toLowerCase()),
                     )
                     const rowBroker = brokerDisplayName(matched?.broker) ?? ''
-                    const cleanGoalTag = row.goalTag.replace(/\s*·\s*Folio\s*…[^\s·]+/i, '')
+                    const cleanGoalTag = stripFolioFromTag(row.goalTag)
                     return (
                       <div key={row.id} className="gt-row">
                         <span className={`ic ${done ? 'gt-ic-green' : 'gt-ic-gold'}`} aria-hidden="true">
@@ -2099,7 +2117,7 @@ export default function Dashboard({
                         </span>
                         <span className="amt">
                           <span className="gt-amt-label">This month</span>
-                          <b>{inr(row.amount)}</b>
+                          <b>{amt(row.amount)}</b>
                         </span>
                         <button
                           type="button"
@@ -2123,10 +2141,10 @@ export default function Dashboard({
                   })}
                 </div>
                 <div className="gt-progress">
-                  <i className="green" style={{ width: `${pctDone}%` }} />
+                  <i className="green" style={{ width: hideHome ? '0%' : `${pctDone}%` }} />
                 </div>
                 <p className="gt-sub" style={{ marginTop: 8 }}>
-                  {inr(doneAmt)} invested from this list so far.
+                  {amt(doneAmt)} invested from this list so far.
                 </p>
               </div>
             )
@@ -2162,9 +2180,9 @@ export default function Dashboard({
                           <span>{via ? `${via} · ` : ''}{h.assetType && h.assetType !== 'mf' ? 'Other asset' : 'Mutual fund'}</span>
                         </span>
                         <span className="amt">
-                          <b className={hideHome ? 'gt-blur-amt' : ''}>{inr(h.currentValue)}</b>
+                          <b>{amt(h.currentValue)}</b>
                           <span style={{ color: g >= 0 ? 'var(--green)' : 'var(--red)' }}>
-                            Gain {g >= 0 ? '+' : '−'}{inr(Math.abs(g))}{h.invested > 0 ? ` (${g >= 0 ? '+' : ''}${pct(gp, 1)})` : ''}
+                            Gain {amtSigned(g)}{h.invested > 0 ? ` (${pctShown(`${g >= 0 ? '+' : ''}${pct(gp, 1)}`)})` : ''}
                           </span>
                         </span>
                         <span className="chev" aria-hidden>

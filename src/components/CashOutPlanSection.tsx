@@ -86,10 +86,10 @@ export default function CashOutPlanSection({
   if (plan.readyToWithdraw <= 0) {
     return (
       <div className="pt-2">
-        <p className="gt-sub">No funds linked to {goal.name} yet.</p>
+        <p className="gt-sub">No holdings linked to {goal.name} yet.</p>
         {onLinkFunds && (
           <button type="button" className="gt-btn ghost small mt-3" onClick={onLinkFunds}>
-            Link funds to this goal →
+            Link holdings to this goal →
           </button>
         )}
       </div>
@@ -117,7 +117,7 @@ export default function CashOutPlanSection({
         <div className="gt-banner amber">
           <b>Shortfall of {inr(plan.shortfall)}</b>
           <p>
-            Your linked funds cover {inr(plan.readyToWithdraw)} of {inr(goal.targetAmount)}. The remaining{' '}
+            Your linked holdings cover {inr(plan.readyToWithdraw)} of {inr(goal.targetAmount)}. The remaining{' '}
             {inr(plan.shortfall)} needs to come from bank/FD or family — this plan only redeems what exists.
           </p>
         </div>

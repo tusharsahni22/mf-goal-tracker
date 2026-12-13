@@ -131,3 +131,25 @@ export function nonMfAssetCurrentValue(h: Holding): number {
   }
   return Math.max(0, h.currentValue)
 }
+
+/**
+ * FD/RD terms must be entered by the user (fault 60): the forms used to
+ * prefill invented rates/tenures (7.1%/6.5%, 1 year/12 months) as real
+ * values, so an untouched save recorded terms nobody entered. Returns a
+ * plain-words error, or null when both terms were actually entered.
+ */
+export function fdRdTermsError(
+  kind: 'fd' | 'rd',
+  rateText: string,
+  tenureMonths: number,
+): string | null {
+  const name = kind === 'fd' ? 'FD' : 'RD'
+  const rate = Number(rateText)
+  if (rateText.trim() === '' || !Number.isFinite(rate) || rate <= 0) {
+    return `Enter the ${name} interest rate from your deposit receipt — it is not prefilled, so nothing invented gets saved.`
+  }
+  if (!Number.isFinite(tenureMonths) || tenureMonths <= 0) {
+    return `Enter the ${name} tenure from your deposit receipt — it is not prefilled, so nothing invented gets saved.`
+  }
+  return null
+}

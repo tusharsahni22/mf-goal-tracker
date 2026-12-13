@@ -13,6 +13,7 @@ import {
 import type { Allocations, Bucket, Goal, Holding, PlannerSettings } from '../lib/types'
 import type { EffectivePlanner } from '../lib/plannerSettings'
 import GoalIcon from './GoalIcon'
+import { TaxBasisNote } from './SlabSelector'
 
 interface MoneySaverTabProps {
   holdings: Holding[]
@@ -417,9 +418,12 @@ export default function MoneySaverTab({
         onToggle={() => toggleSection('tax')}
       >
         <PlainIntro>
-          You can book up to {inr(r.tax.exemptionLimit)} of long-term gains tax-free each
-          financial year. Unused limit does not carry forward after {fmtDate(r.tax.fyEndDate)}.
+          You can book up to {inr(r.tax.exemptionLimit)} of equity long-term gains tax-free each
+          financial year — this is called LTCG harvesting: sell long-term units to book the gain
+          inside the free limit, then rebuy, so that gain never gets taxed later. Unused limit
+          does not carry forward after {fmtDate(r.tax.fyEndDate)}.
         </PlainIntro>
+        <TaxBasisNote />
       <div className="gt-rows">
         <div className="gt-row">
           <span className="main">

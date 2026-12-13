@@ -36,3 +36,19 @@ export default function SlabSelector({ slabRate, onChange }: SlabSelectorProps) 
     </div>
   )
 }
+
+/**
+ * Basis line for tax surfaces without the slab picker (fault 54): every
+ * tax figure states its rate incl. cess and the exemption it assumes.
+ * Equity LTCG harvesting figures do not depend on the slab; where a
+ * saving estimate does, the surface says so next to the figure.
+ */
+export function TaxBasisNote() {
+  return (
+    <p className="gt-sub" style={{ marginTop: 6 }}>
+      Tax basis: equity long-term gains 13% incl. 4% cess after the ₹1.25L yearly exemption
+      (equity mutual funds only — not gold, debt or FD); short-term and debt gains at your tax
+      slab + 4% cess (set your slab in the redeem preview). Estimate only, not tax advice.
+    </p>
+  )
+}

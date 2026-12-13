@@ -22,7 +22,7 @@ import {
   twrSeries,
 } from '../lib/charts'
 import { GroupedBars, LineChart, PrototypeLineChart } from './charts'
-import SlabSelector from './SlabSelector'
+import SlabSelector, { TaxBasisNote } from './SlabSelector'
 import { computeDayChange, dayChangeScopeLabel, signedInr } from '../lib/dayChange'
 import { countedHoldings } from '../lib/holdingsSet'
 import { capRedeemAmount, capRedeemUnits, defaultRedeemAmount, redeemOptionLabel } from '../lib/redeemUi'
@@ -771,13 +771,13 @@ export default function AnalysisTab({
           </button>
         </div>
         <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-          Is every rupee assigned to a goal? Each bucket holds % slices of funds and links to one goal.
+          Is every rupee assigned to a goal? Each bucket holds % slices of holdings and links to one goal.
           Slices per fund must total 100% or less — the rest stays Unassigned.
         </p>
         {bucketScope && (
           <div
             className="mt-3 rounded-2xl border px-4 py-3 text-sm"
-            style={{ borderColor: 'var(--accent-border)', background: '#192840', color: 'var(--text)' }}
+            style={{ borderColor: 'var(--accent-border)', background: 'var(--highlight)', color: 'var(--text)' }}
             role="status"
           >
             <p style={{ margin: 0 }}>
@@ -1667,7 +1667,8 @@ export default function AnalysisTab({
                 <span className="gt-pill gold">{suggestionCount} suggestion{suggestionCount === 1 ? '' : 's'}</span>
               </div>
               <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-                The actual moves by goal — glide and rebalance advice in one place.
+                The actual moves by goal — glide and rebalance advice in one place. &ldquo;Safe&rdquo;
+                means liquid/debt holdings; each row shows the actual safe % now and at target.
               </p>
               <div className="gt-rows">
                 {rebalance.map((r) => {
@@ -1700,7 +1701,11 @@ export default function AnalysisTab({
                                 : a.label}
                           {!noHoldings && (
                             <span style={{ display: 'block' }}>
-                              Current equity {Math.round(r.currentEquityPct)}% · {r.action === 'due-soon' ? 'No move — due soon' : `Target ${r.targetEquityPct}%`} · {r.monthsLeft} months left
+                              Now equity {Math.round(r.currentEquityPct)}% / safe {100 - Math.round(r.currentEquityPct)}% ·{' '}
+                              {r.action === 'due-soon'
+                                ? 'No move — due soon, keep safe 100%'
+                                : `Target equity ${r.targetEquityPct}% / safe ${100 - r.targetEquityPct}%`}{' '}
+                              · {r.monthsLeft} months left
                             </span>
                           )}
                         </span>
@@ -1732,6 +1737,7 @@ export default function AnalysisTab({
         <p className="gt-sub" style={{ margin: '2px 0 0' }}>
           Lot-level FIFO detail (mutual funds only — the LTCG exemption does not apply to FD/Gold) — which gains are long-term, and how much exemption is still free.
         </p>
+        <TaxBasisNote />
         <div className="gt-rows" style={{ marginTop: 8 }}>
           <div className="gt-row">
             <span className="main">

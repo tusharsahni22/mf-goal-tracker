@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { allocateHarvestPlan, harvestOpportunity } from '../lib/harvest'
 import { inr } from '../lib/format'
 import type { Holding } from '../lib/types'
+import { TaxBasisNote } from './SlabSelector'
 
 interface TaxHarvestSectionProps {
   holdings: Holding[]
@@ -63,12 +64,18 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
     <div className="space-y-4">
       <div>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="gt-hero-label" style={{ marginBottom: 0 }}>LTCG exemption left this FY</div>
+          <div className="gt-hero-label" style={{ marginBottom: 0 }}>LTCG harvesting — tax-free long-term gains left this FY</div>
           <span className="gt-pill gt-pill-gold">Before 31 Mar</span>
         </div>
         <div className="mt-1 text-3xl font-extrabold tracking-tight" style={{ color: 'var(--text)' }}>
           {inr(summary.exemptionRemaining)}
         </div>
+        <p className="gt-sub mt-1">
+          Harvesting means selling equity units held over 1 year to book up to ₹1.25L of gain
+          tax-free this year, then rebuying — the booked gain leaves the tax net for good, and
+          only growth after the rebuy is taxed later. Rebuy units restart the 1-year clock.
+        </p>
+        <TaxBasisNote />
         <p className="gt-sub mt-1">
           {summary.exemptionUsed > 0
             ? `${inr(summary.exemptionUsed)} already booked this year. `

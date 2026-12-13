@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { fmtDate, inr } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
 import { groupFoliosForFamily } from '../lib/nominees'
+import { MASKED_AMOUNT, MASKED_PCT } from '../lib/masking'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import GoalIcon from './GoalIcon'
 
@@ -43,8 +44,12 @@ export default function FamilyView({
     .filter((h) => !h.valuePending && Math.round(h.currentValue) > 0)
     .reduce((s, h) => s + h.currentValue, 0)
 
-  const amt = (val: string) =>
-    hideAmounts ? <span className="gt-blur-amt">{val}</span> : val
+  // Hide amounts (fault 51): placeholder text replaces the amount before
+  // it reaches the DOM — never blur, so amounts leave the accessibility
+  // tree, print and copied text too. % funded is masked with the amounts,
+  // same rule as Home.
+  const amt = (val: string) => (hideAmounts ? MASKED_AMOUNT : val)
+  const pctFunded = (v: number) => (hideAmounts ? MASKED_PCT : `${Math.round(v)}%`)
 
   const handlePrint = () => {
     document.body.classList.add('printing-family')
@@ -58,12 +63,13 @@ export default function FamilyView({
 
   const handleCopy = async () => {
     const lines = [
-      `Family summary (${folios.length} folios · Total ${inr(totalCurrent)})`,
+      `Family summary (${folios.length} folios · Total ${amt(inr(totalCurrent))})`,
       ...stats.map(
-        (s) => `• ${s.goal.name} (due ${fmtDate(s.goal.targetDate)}): ${inr(s.current)} (${Math.round(s.progressPct)}% of ${inr(s.goal.targetAmount)})`,
+        (s) => `• ${s.goal.name} (due ${fmtDate(s.goal.targetDate)}): ${amt(inr(s.current))} (${pctFunded(s.progressPct)} of ${amt(inr(s.goal.targetAmount))})`,
       ),
+      // No folio numbers in lists (fault 53) — funds + nominee identify it.
       ...folios.map(
-        (f) => `• Folio ${f.maskedFolio} (${f.funds.join(', ')}): Nominee ${f.nominee ?? 'Not set'}`,
+        (f) => `• ${f.funds.join(', ')}: Nominee ${f.nominee ?? 'Not set'} · ${amt(inr(f.totalValue))}`,
       ),
     ]
     try {
@@ -81,7 +87,7 @@ export default function FamilyView({
         <div className="gt-row">
           <span className="main">
             <b>Hide amounts</b>
-            <span>Show structure without numbers</span>
+            <span>Show structure without amounts or percentages</span>
           </span>
           <button
             type="button"
@@ -111,7 +117,7 @@ export default function FamilyView({
             </span>
             <span className="amt">
               <b>{amt(inr(s.current))}</b>
-              <span>{Math.round(s.progressPct)}% funded</span>
+              <span>{pctFunded(s.progressPct)} funded</span>
             </span>
           </div>
         ))}
@@ -149,9 +155,7 @@ export default function FamilyView({
         {folios.map((f) => (
           <div key={f.folioKey} className="gt-row">
             <span className="main">
-              <b>
-                {f.funds.join(' + ')} · Folio {f.maskedFolio}
-              </b>
+              <b>{f.funds.join(' + ')}</b>
               <span style={!f.nominee ? { color: 'var(--amber)' } : undefined}>
                 Nominee: {f.nominee ?? 'Not listed in CAS'}
               </span>

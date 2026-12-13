@@ -140,7 +140,7 @@ export default function MoreTab({
 
       <div className="gt-menu-group">Planning</div>
       <div className="gt-rows">
-        {row('retirement', 'brief', 'blue', 'Retirement', 'Corpus, survival odds and SIP needed')}
+        {row('retirement', 'brief', 'blue', 'Retirement', 'Corpus, chance money lasts to your plan age, and SIP needed')}
         {row('expenses', 'wallet', 'green', 'Expenses', 'Safe-to-spend inputs: pay, rent, cards')}
         {row('goals', 'target', 'gold', 'All goals', 'Goals, splits and glide paths')}
       </div>

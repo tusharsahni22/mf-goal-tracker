@@ -554,8 +554,14 @@ export default function GoalsTab({
           </button>
           <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.({ goalId: g.id, returnToDetail: true })}>
             <span>Glide path</span>
-            <b>{isSafeGoal(g) || s.monthsLeft <= 12 ? 'Safe (liquid / debt)' : 'Equity-heavy'}</b>
-            <small>{isSafeGoal(g) ? 'Safe goal · target equity 0% · Safe = liquid/debt share' : s.monthsLeft <= 12 ? 'Safe = liquid/debt share · under 12 months out' : `Target equity ${equityTarget}% · Safe = liquid/debt share`}</small>
+            <b>{isSafeGoal(g) || s.monthsLeft <= 12 ? 'Safe 100% (liquid / debt)' : `Equity ${equityTarget}% · Safe ${100 - equityTarget}%`}</b>
+            <small>
+              {isSafeGoal(g)
+                ? 'Safe goal · target equity 0%, safe (liquid/debt) 100%'
+                : s.monthsLeft <= 12
+                  ? 'Under 12 months out · target equity 0%, safe (liquid/debt) 100%'
+                  : `Glide path target: equity ${equityTarget}%, safe (liquid/debt) ${100 - equityTarget}% — safe share rises as the date nears`}
+            </small>
           </button>
         </div>
 
@@ -688,7 +694,15 @@ export default function GoalsTab({
           <div className="gt-mc-card">
             <b style={{ fontSize: 17, lineHeight: 1.4, display: 'block' }}>{mc.plainWords}</b>
             <p className="gt-sub" style={{ marginTop: 6 }}>
-              Simulated market paths at the current SIP ({sip > 0 ? `${inr(sip)}/mo${s.sipSource === 'detected' ? ', detected running' : ', planned'}` : '₹0/mo — no SIP detected or planned'}), against the {inr(g.targetAmount)} target.
+              Monte Carlo means trying 10,000 what-if market futures instead of one forecast, at
+              the current SIP ({sip > 0 ? `${inr(sip)}/mo${s.sipSource === 'detected' ? ', detected running' : ', planned'}` : '₹0/mo — no SIP detected or planned'}), against the {inr(g.targetAmount)} target.
+            </p>
+            <p className="gt-sub" style={{ marginTop: 4 }}>
+              Assumptions: equity {mcAssumptions.equity.returnPct}%/yr return with{' '}
+              {mcAssumptions.equity.volPct}% swings, debt {mcAssumptions.debt.returnPct}%/yr with{' '}
+              {mcAssumptions.debt.volPct}% swings, gold {mcAssumptions.gold.returnPct}%/yr with{' '}
+              {mcAssumptions.gold.volPct}% swings. &ldquo;Swings&rdquo; (volatility) is how much
+              yearly returns jump around the average — bigger swings, wider spread of outcomes.
             </p>
             <svg viewBox="0 0 340 150" role="img" aria-label={`Monte Carlo fan chart for ${g.name}`}>
               <line x1="12" y1="34" x2="328" y2="34" stroke="var(--muted)" strokeWidth="1.6" strokeDasharray="5 5" />
@@ -766,7 +780,7 @@ export default function GoalsTab({
         {/* Linked funds / buckets */}
         <div>
           <div className="gt-sec-head">
-            <h3>Linked funds</h3>
+            <h3>Linked holdings</h3>
             {onManageBuckets && (
               <button type="button" className="link" onClick={() => onManageBuckets({ goalId: g.id, returnToDetail: true })}>
                 Edit splits
@@ -795,7 +809,7 @@ export default function GoalsTab({
                     </span>
                     <span className="main">
                       <b>{b.name}</b>
-                      <span>Bucket · folio owner {b.name} · {v.count} mutual fund{v.count === 1 ? '' : 's'} linked to {g.name}</span>
+                      <span>Bucket · folio owner {b.name} · {v.count} holding{v.count === 1 ? '' : 's'} linked to {g.name}</span>
                     </span>
                     <span className="amt">
                       <b>{inr(v.current)}</b>
@@ -1208,7 +1222,7 @@ export default function GoalsTab({
               <span className="amt"><b>{inr(totalTarget)}</b></span>
             </div>
             <div className="gt-row" style={{ padding: '4px 0' }}>
-              <span className="main"><b>Saved so far</b><span>{inr(totalUnlinked)} unlinked (mutual funds)</span></span>
+              <span className="main"><b>Saved so far</b><span>{inr(totalUnlinked)} unlinked (all holdings)</span></span>
               <span className="amt"><b>{inr(totalLinked)}</b></span>
             </div>
             <div className="gt-progress" style={{ marginTop: 10 }}><i style={{ width: `${Math.min(100, savedPct)}%` }} /></div>
@@ -1260,7 +1274,7 @@ export default function GoalsTab({
             <button type="button" className="link" onClick={() => onManageBuckets({})}>Open in Analysis</button>
           </div>
           <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-            {buckets.length} bucket{buckets.length === 1 ? '' : 's'} linked to goals — tap a bucket to manage its fund slices.
+            {buckets.length} bucket{buckets.length === 1 ? '' : 's'} linked to goals — tap a bucket to manage its holding slices.
           </p>
           <div className="gt-rows" style={{ marginTop: 6 }}>
             {buckets.map((b) => {

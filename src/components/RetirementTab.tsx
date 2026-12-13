@@ -78,6 +78,7 @@ export default function RetirementTab({
   mcAssumptions,
   dateOfBirth,
   monthlyExpenseToday,
+  expenseIsAssumed = false,
   retireAge,
   inflationPct,
   planToAge,
@@ -94,6 +95,9 @@ export default function RetirementTab({
   dateOfBirth: string
   /** Monthly spend today — lifted to App so the Expenses tab shares it. */
   monthlyExpenseToday: number
+  /** True when monthlyExpenseToday is the assumed default, not entered
+   *  (fault 54) — assumed spend must never present as real spend. */
+  expenseIsAssumed?: boolean
   /** Age to stop working — lifted to App so the Expenses tab shares it. */
   retireAge: number
   /** Expected price rises, % a year — lifted to App so Expenses shares it. */
@@ -352,8 +356,12 @@ export default function RetirementTab({
           <b>{verdictLine}</b>
           <p>
             Survival rate {survival}: of {pathsLabel} simulated paths, the corpus lasts to age{' '}
-            {planToAge} in {survival} of them. {sipAssumption} Assumes blended{' '}
-            {verdict.blended.returnPct.toFixed(1)}% return, {verdict.blended.volPct.toFixed(1)}% swings,{' '}
+            {planToAge} in {survival} of them. {sipAssumption}
+            {expenseIsAssumed
+              ? ` Monthly spend is an assumed ${inr(monthlyExpenseToday)}/mo — you have not entered your real spend yet, so treat this verdict as a rough guide.`
+              : ''}{' '}
+            Assumes blended{' '}
+            {verdict.blended.returnPct.toFixed(1)}% return, {verdict.blended.volPct.toFixed(1)}% swings (volatility — how much yearly returns jump around the average),{' '}
             {inflationPct}% inflation.
           </p>
         </div>
@@ -361,7 +369,7 @@ export default function RetirementTab({
 
       <div className="gt-rows">
         <div className="gt-row">
-          <span className="main"><b>Survival rate</b><span>Paths lasting to age {planToAge}</span></span>
+          <span className="main"><b>Survival rate</b><span>Share of simulated futures where money is still left at age {planToAge} — higher is safer, it is not a guarantee</span></span>
           <span className="amt"><b>{survival}</b></span>
         </div>
         <div className="gt-row">
@@ -378,7 +386,7 @@ export default function RetirementTab({
         <div className="gt-row">
           <span className="main">
             <b>Starting withdrawal / mo</b>
-            <span>From {fmtDate(plannerDate)} · {inr(monthlyExpenseToday)}/mo today at {inflationPct}% inflation</span>
+            <span>From {fmtDate(plannerDate)} · {expenseIsAssumed ? 'assumed ' : ''}{inr(monthlyExpenseToday)}/mo today{expenseIsAssumed ? ' (not entered yet)' : ''} at {inflationPct}% inflation</span>
           </span>
           <span className="amt"><b>{inr(verdict.monthlyWithdrawalAtRetirement)}</b></span>
         </div>
@@ -446,7 +454,7 @@ export default function RetirementTab({
             <span>
               <span className="block text-base font-semibold" style={{ color: 'var(--text)' }}>Your inputs</span>
               <span className="mt-0.5 block min-w-0 text-xs leading-relaxed" style={{ color: 'var(--muted)', overflowWrap: 'break-word' }}>
-                Retire {retireAge} · plan to {planToAge} · spend {inr(monthlyExpenseToday)}/mo · SIP {inr(sip)}/mo · inflation {inflationPct}%
+                Retire {retireAge} · plan to {planToAge} · spend {expenseIsAssumed ? 'assumed ' : ''}{inr(monthlyExpenseToday)}/mo · SIP {inr(sip)}/mo · inflation {inflationPct}%
               </span>
             </span>
           }
@@ -516,7 +524,7 @@ export default function RetirementTab({
               />
             </label>
             <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
-              Monthly spend today (₹)
+              Monthly spend today (₹){expenseIsAssumed ? ' — assumed, enter yours' : ''}
               <input
                 type="number"
                 min={0}

@@ -103,8 +103,12 @@ export default function EmergencyPlan({
 
           {plan.shortfall > 0 && !plan.needsRetirementConfirm && (
             <div className="gt-banner amber">
-              <b>Portfolio covers {inr(plan.amountRequested)}</b>
-              <p>The remaining {inr(plan.shortfall)} must come from outside investments.</p>
+              <b>Short by {inr(plan.shortfall)} — portfolio does not cover the full amount</b>
+              <p>
+                This plan nets {inr(plan.netKept)} after tax and exit load, of the{' '}
+                {inr(plan.netKept + plan.shortfall)} you asked for. The remaining{' '}
+                {inr(plan.shortfall)} must come from outside investments.
+              </p>
             </div>
           )}
 
@@ -162,7 +166,7 @@ export default function EmergencyPlan({
               <b>Includes {inr(plan.retirementAmountUsed)} of Retirement money</b>
               <p>
                 This plan uses money allocated to your Retirement goal, as confirmed. Only do this
-                if no other funds are available.
+                if no other holdings are available.
               </p>
             </div>
           )}
@@ -173,14 +177,14 @@ export default function EmergencyPlan({
             <div className="gt-banner red">
               <b>Needs {inr(plan.retirementAmountNeeded)} from Retirement</b>
               <p>
-                Your Retirement goal is long-term and excluded by default. Only include it if no other funds are available.
+                Your Retirement goal is long-term and excluded by default. Only include it if no other holdings are available.
               </p>
               <button
                 type="button"
                 className="gt-btn small mt-3"
                 onClick={() => setIncludeRetirement(true)}
               >
-                Include Retirement funds
+                Include Retirement holdings
               </button>
             </div>
           )}

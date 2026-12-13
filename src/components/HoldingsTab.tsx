@@ -32,6 +32,7 @@ import { ppfMaturityFromOpened, projectEpfValue, projectPpfValue } from './Inter
 import {
   ASSET_TYPE_LABELS,
   fdMaturityValue,
+  fdRdTermsError,
   GOLD_PURITIES,
   metalCurrentValue,
   metalPurityFactor,
@@ -48,6 +49,7 @@ import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
 import { goalSelectLabel } from '../lib/pickerLabels'
 import { countedHoldings } from '../lib/holdingsSet'
+import { countFolios } from '../lib/folios'
 
 /** Short display name — same rule as the day-change sheet: text before " — ". */
 function shortName(name: string): string {
@@ -321,12 +323,12 @@ export default function HoldingsTab({
   const [retryingId, setRetryingId] = useState<string | null>(null)
   const [assetType, setAssetType] = useState<AssetType>('mf')
   const [assetName, setAssetName] = useState('')
-  const [assetRate, setAssetRate] = useState('7.1')
+  const [assetRate, setAssetRate] = useState('')
   const [assetCompounding, setAssetCompounding] = useState('4')
   const [assetMaturityDate, setAssetMaturityDate] = useState('')
   const [assetMonthly, setAssetMonthly] = useState('')
   const [assetYearly, setAssetYearly] = useState('')
-  const [assetTenureMonths, setAssetTenureMonths] = useState('12')
+  const [assetTenureMonths, setAssetTenureMonths] = useState('')
   const [assetCurrentVal, setAssetCurrentVal] = useState('')
   const [assetStockPrice, setAssetStockPrice] = useState('')
   const [bankAccountType, setBankAccountType] = useState<'savings' | 'salary' | 'current' | 'sweep'>('savings')
@@ -492,9 +494,11 @@ export default function HoldingsTab({
     return `${start}–${String(start + 1).slice(2)}`
   })
   const [assetBank, setAssetBank] = useState('')
-  const [assetTenure, setAssetTenure] = useState('1')
+  const [assetTenure, setAssetTenure] = useState('')
   const [assetTenureUnit, setAssetTenureUnit] = useState<'months' | 'years'>('years')
   const [assetFormRate, setAssetFormRate] = useState('')
+  const [assetTermsError, setAssetTermsError] = useState('')
+  const [addTermsError, setAddTermsError] = useState('')
   const [assetPayout, setAssetPayout] = useState<'cumulative' | 'payout'>('cumulative')
   const [assetReceipt, setAssetReceipt] = useState('')
   const [assetNickname, setAssetNickname] = useState('')
@@ -812,6 +816,14 @@ export default function HoldingsTab({
           ? metalCurrentValue(grams, liveSpot, assetType, metalPurity)
           : parseFloat(assetCurrentVal) || inv
     if (cur <= 0 && inv <= 0) return
+    if (assetType === 'fd' || assetType === 'rd') {
+      const err = fdRdTermsError(assetType, assetRate, parseInt(assetTenureMonths, 10) || 0)
+      if (err) {
+        setAddTermsError(err)
+        return
+      }
+    }
+    setAddTermsError('')
     const existingPpf = assetType === 'ppf' ? holdings.find((x) => (x.assetType ?? 'mf') === 'ppf') : undefined
     if (existingPpf) {
       const addInv = inv > 0 ? inv : cur
@@ -952,7 +964,7 @@ export default function HoldingsTab({
               <span className="main">
                 <span className="gt-hero-label" style={{ display: 'block' }}>
                   {ASSET_TYPE_LABELS[h.assetType ?? 'mf'] ?? 'Mutual Fund'}
-                  {h.folio ? ` · folio …${h.folio.replace(/\s+/g, '').slice(-4)}` : ''}
+                  
                   {via ? ` · ${via}` : ''}
                 </span>
                 <span className="gt-detail-title" style={{ display: 'block' }}>
@@ -1158,28 +1170,21 @@ export default function HoldingsTab({
       )}
       {/* Prototype Hero: Holdings */}
       {activeHoldings.length > 0 && (() => {
-        const mfFolioSet = new Set<string>()
+        // ONE folio-count rule (fault 52): same counted set + rule as
+        // Home, More and Profile.
+        const folioTotal = countFolios(counted)
         let mfVal = 0
         let otherVal = 0
         for (const x of activeHoldings) {
           if (x.valuePending) continue
-          if ((x.assetType ?? 'mf') === 'mf') {
-            mfVal += x.currentValue
-            if (x.folio) {
-              for (const part of x.folio.split(',')) {
-                const tr = part.trim()
-                if (tr) mfFolioSet.add(tr)
-              }
-            }
-          } else {
-            otherVal += x.currentValue
-          }
+          if ((x.assetType ?? 'mf') === 'mf') mfVal += x.currentValue
+          else otherVal += x.currentValue
         }
         const otherParts = sortedOtherAssets.filter((a) => a.items.length > 0 && a.balance > 0)
         return (
           <div>
             <div className="gt-hero-label">
-              Current value · {activeHoldings.length} holding{activeHoldings.length === 1 ? '' : 's'} · {mfFolioSet.size} folio{mfFolioSet.size === 1 ? '' : 's'}
+              Current value · {activeHoldings.length} holding{activeHoldings.length === 1 ? '' : 's'} · {folioTotal} folio{folioTotal === 1 ? '' : 's'}
               {zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}
             </div>
             <div className="gt-hero-num">{inr(currentTotal)}</div>
@@ -1286,9 +1291,7 @@ export default function HoldingsTab({
                     </svg>
                   </span>
                 </span>
-                <span className="gt-asset-amt-label">
-                  {a.id === 'fd' ? 'Principal' : a.id === 'rd' || a.id === 'gold' || a.id === 'stock' ? 'Amount paid' : 'Current value'}
-                </span>
+                <span className="gt-asset-amt-label">Current value</span>
                 <span className="gt-asset-amt">{inr(a.balance)}</span>
                 {cardMeta && <span className="gt-asset-meta">{cardMeta}</span>}
               </button>
@@ -1413,11 +1416,13 @@ export default function HoldingsTab({
                 onChange={(v) => {
                   const next = v as AssetType
                   setAssetType(next)
+                  // FD/RD/bank rates are never prefilled (fault 60) —
+                  // only the published PPF/EPF statutory rates are, and
+                  // they are labelled as defaults below.
                   if (next === 'epf') setAssetRate(String(STATUTORY_RATES.epf.ratePct))
                   else if (next === 'ppf') setAssetRate(String(STATUTORY_RATES.ppf.ratePct))
-                  else if (next === 'fd' || next === 'rd') setAssetRate('7.0')
-                  else if (next === 'bank') setAssetRate('3.0')
-                  else if (next === 'gold') setMetalPurity('24K')
+                  else setAssetRate('')
+                  if (next === 'gold') setMetalPurity('24K')
                   else if (next === 'silver') setMetalPurity('999')
                 }}
                 label="Asset type"
@@ -1540,6 +1545,7 @@ export default function HoldingsTab({
                     <input
                       type="number"
                       step="0.05"
+                      placeholder={assetType === 'fd' ? 'e.g. 7.1' : assetType === 'rd' ? 'e.g. 6.5' : 'e.g. 3.0'}
                       value={assetRate}
                       onChange={(e) => setAssetRate(e.target.value)}
                       className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
@@ -1635,6 +1641,7 @@ export default function HoldingsTab({
                     Tenure (months)
                     <input
                       type="number"
+                      placeholder="e.g. 12"
                       value={assetTenureMonths}
                       onChange={(e) => setAssetTenureMonths(e.target.value)}
                       className="mt-1 w-full rounded-lg border border-[var(--border-strong)] px-3 py-2 text-sm"
@@ -1686,27 +1693,27 @@ export default function HoldingsTab({
                 </p>
               )}
 
-              {assetType === 'fd' && Number(invested) > 0 && (
+              {assetType === 'fd' && Number(invested) > 0 && Number(assetRate) > 0 && Number(assetTenureMonths) > 0 && (
                 <p className="text-xs font-medium text-[var(--text-secondary)]">
                   Projected maturity value:{' '}
                   {inr(
                     fdMaturityValue(
                       Number(invested),
                       Number(assetRate) || 0,
-                      (Number(assetTenureMonths) || 12) / 12,
+                      (Number(assetTenureMonths) || 0) / 12,
                       Number(assetCompounding) || 4,
                     ),
                   )}
                 </p>
               )}
-              {assetType === 'rd' && Number(assetMonthly) > 0 && (
+              {assetType === 'rd' && Number(assetMonthly) > 0 && Number(assetRate) > 0 && Number(assetTenureMonths) > 0 && (
                 <p className="text-xs font-medium text-[var(--text-secondary)]">
                   Projected RD maturity:{' '}
                   {inr(
                     rdMaturityValue(
                       Number(assetMonthly),
                       Number(assetRate) || 0,
-                      Number(assetTenureMonths) || 12,
+                      Number(assetTenureMonths) || 0,
                       Number(assetCompounding) || 4,
                     ),
                   )}
@@ -1726,6 +1733,11 @@ export default function HoldingsTab({
                     ariaLabel="Link to goal"
                   />
                 </div>
+                {addTermsError && (
+                  <p role="alert" className="w-full text-sm font-medium" style={{ color: 'var(--red)' }}>
+                    {addTermsError}
+                  </p>
+                )}
                 <button
                   onClick={submitNonMf}
                   className="rounded-lg px-4 py-2 text-sm font-semibold" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
@@ -2180,7 +2192,7 @@ export default function HoldingsTab({
                         <span className="amt">
                           <b>{inr(h.currentValue)}</b>
                           <span className={gain >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
-                            {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
+                            Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
                           </span>
                         </span>
                       </div>
@@ -2321,7 +2333,7 @@ export default function HoldingsTab({
                   <span className="amt">
                     <b>{inr(e.currentValue)}</b>
                     <span className={eg >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
-                      {eg >= 0 ? '+' : '−'}{inr(Math.abs(eg))}
+                      Gain {eg >= 0 ? '+' : '−'}{inr(Math.abs(eg))}
                     </span>
                   </span>
                 </div>
@@ -2422,18 +2434,12 @@ export default function HoldingsTab({
                 <span className="gt-detail-title" style={{ display: 'block' }}>{asset.name}</span>
               </span>
             </div>
-            <div className="gt-hero-label" style={{ marginTop: 14, marginBottom: 2 }}>
-              {asset.id === 'fd' ? 'Principal' : asset.id === 'rd' ? 'Amount paid' : 'Current value'}
-            </div>
+            <div className="gt-hero-label" style={{ marginTop: 14, marginBottom: 2 }}>Current value</div>
             <div className="gt-hero-num" style={{ marginTop: 0 }}>{inr(asset.balance)}</div>
             <p className="gt-sub" style={{ marginTop: 8 }}>
-              {asset.id === 'fd'
-                ? `Principal ${inr(asset.invested)} · Current value ${inr(asset.balance)}`
-                : asset.id === 'gold'
-                  ? `Current value ${inr(asset.balance)} · Amount paid ${inr(asset.invested)} · Gain ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
-                  : asset.items.length > 0 || assetTxns.length > 0
-                    ? `Total invested ${inr(asset.invested)} · ${kpi2Label.toLowerCase()} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
-                    : 'No transactions yet — add an entry or transaction below.'}
+              {asset.items.length > 0 || assetTxns.length > 0
+                ? `Invested (money you put in) ${inr(asset.invested)} · Current value ${inr(asset.balance)} · ${kpi2Label} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
+                : 'No transactions yet — add an entry or transaction below.'}
             </p>
             <div className="gt-kpi-pair">
               <div className="gt-kpi">
@@ -2537,6 +2543,13 @@ export default function HoldingsTab({
                           }`
                         : "Projected — today's balance only, future deposits not included."}
                     </p>
+                    {!ppfInfo.opened && (
+                      <p className="gt-proj-note">
+                        Extension options appear once you add the account opened date — a PPF
+                        extension only applies after the 15-year maturity.
+                      </p>
+                    )}
+                    {ppfInfo.opened && (<>
                     <div className="gt-row">
                       <span className="main">
                         <b>Extension</b>
@@ -2571,6 +2584,7 @@ export default function HoldingsTab({
                         </button>
                       )}
                     </div>
+                    {ppfInfo.extensions > 0 && (
                     <div className="gt-row">
                       <span className="main">
                         <b>Fresh deposits during extension</b>
@@ -2587,6 +2601,8 @@ export default function HoldingsTab({
                         }}
                       />
                     </div>
+                    )}
+                    </>)}
                     <label className="gt-field-label" htmlFor="gtPpfPlanned">Planned yearly deposit (₹, optional)</label>
                     <div className="gt-inline-field">
                       <input
@@ -2685,14 +2701,23 @@ export default function HoldingsTab({
                       </span>
                       <span className="amt"><b>{epfInfo.rate}% p.a.</b></span>
                     </div>
-                    <div className="gt-row">
-                      <span className="main">
-                        <b>Projected value at age 58</b>
-                        <span>In 2058, at {epfInfo.rate}% p.a.</span>
-                      </span>
-                      <span className="amt"><b>{epfInfo.projected != null ? inr(epfInfo.projected) : '—'}</b></span>
-                    </div>
-                    <p className="gt-proj-note">Projection — today&apos;s balance only, future contributions not included.</p>
+                    {asset.balance > 0 && epfInfo.projected != null ? (
+                      <>
+                        <div className="gt-row">
+                          <span className="main">
+                            <b>Projected value at age 58</b>
+                            <span>At {epfInfo.rate}% p.a. on today&apos;s balance</span>
+                          </span>
+                          <span className="amt"><b>{inr(epfInfo.projected)}</b></span>
+                        </div>
+                        <p className="gt-proj-note">Projection — today&apos;s balance only, future contributions not included.</p>
+                      </>
+                    ) : (
+                      <p className="gt-proj-note">
+                        Add your EPF balance below to see a projection to age 58 — there is nothing
+                        to project from ₹0.
+                      </p>
+                    )}
                     <div className="gt-row">
                       <span className="main">
                         <b>Pension (EPS) estimate</b>
@@ -2918,9 +2943,12 @@ export default function HoldingsTab({
                 setAssetTxnDate(localDateString())
                 setAssetTxnType('amount')
                 setAssetBank('')
-                setAssetTenure(asset.id === 'fd' ? '1' : '12')
+                // No invented FD/RD terms (fault 60): empty fields,
+                // placeholder examples only, validated on save.
+                setAssetTenure('')
                 setAssetTenureUnit(asset.id === 'fd' ? 'years' : 'months')
-                setAssetFormRate(asset.id === 'fd' ? '7.1' : asset.id === 'rd' ? '6.5' : '')
+                setAssetFormRate('')
+                setAssetTermsError('')
                 setAssetPayout('cumulative')
                 setAssetReceipt('')
                 setAssetNickname('')
@@ -2953,20 +2981,30 @@ export default function HoldingsTab({
               >
                 Withdraw
               </button>
-              <button
-                type="button"
-                className="gt-btn ghost"
-                style={{ color: 'var(--red)' }}
-                onClick={() => {
-                  haptics.tap()
-                  setConfirmRemoveAssetId(asset.id)
-                }}
-              >
-                Remove {asset.name}
-              </button>
+              {(asset.items.length > 0 || asset.hiddenItems.length > 0) && (
+                <button
+                  type="button"
+                  className="gt-btn ghost"
+                  style={{ color: 'var(--red)' }}
+                  disabled={asset.balance <= 0 && asset.invested <= 0}
+                  onClick={() => {
+                    haptics.tap()
+                    setConfirmRemoveAssetId(asset.id)
+                  }}
+                >
+                  Remove {asset.name}
+                </button>
+              )}
             </div>
             {asset.balance <= 0 && (
-              <p className="gt-sub" style={{ marginTop: 8 }}>Withdraw is off because the balance is ₹0 — add a transaction first.</p>
+              <p className="gt-sub" style={{ marginTop: 8 }}>
+                Withdraw is off because the balance is ₹0 — add a transaction first.
+                {asset.items.length === 0 && asset.hiddenItems.length === 0
+                  ? ` There is no ${asset.name} entry to remove yet.`
+                  : asset.invested <= 0
+                    ? ' Remove is off while the entry is ₹0 — remove the single entry from its ⋮ menu if you added it by mistake.'
+                    : ''}
+              </p>
             )}
 
             <div className="gt-sec-head">
@@ -3349,6 +3387,14 @@ export default function HoldingsTab({
 
         const saveAssetTransaction = () => {
           if (parsedTxnAmt <= 0) return
+          if (assetTxnType === 'amount' && (asset.id === 'fd' || asset.id === 'rd')) {
+            const err = fdRdTermsError(asset.id, assetFormRate, computedTenureMonths)
+            if (err) {
+              setAssetTermsError(err)
+              return
+            }
+          }
+          setAssetTermsError('')
           const targetExisting =
             (assetTxnType === 'extra' || assetTxnType === 'instalment') && assetEntrySel
               ? asset.items.find((x) => x.id === assetEntrySel) ?? asset.items[0]
@@ -3480,7 +3526,7 @@ export default function HoldingsTab({
 
               {assetStep === 'account' && (
                 <>
-                  <div className="gt-hero-label">{asset.sub} · {asset.id === 'fd' ? 'Principal' : asset.id === 'rd' ? 'Amount paid' : 'Current value'}</div>
+                  <div className="gt-hero-label">{asset.sub} · Current value</div>
                   <div className="gt-hero-num">{inr(asset.balance)}</div>
                   <p className="gt-sub mt-2">
                     {asset.count > 0
@@ -3829,6 +3875,7 @@ export default function HoldingsTab({
                           <input
                             id="gtAssetTenure"
                             inputMode="decimal"
+                            placeholder={asset.id === 'fd' ? 'e.g. 1' : 'e.g. 12'}
                             value={assetTenure}
                             onChange={(e) => setAssetTenure(e.target.value)}
                           />
@@ -4019,6 +4066,11 @@ export default function HoldingsTab({
                   </button>
                   {parsedTxnAmt <= 0 && (
                     <p className="gt-sub" style={{ marginTop: 8 }}>Enter an amount above ₹0 to turn Save on.</p>
+                  )}
+                  {assetTermsError && (
+                    <p role="alert" className="gt-sub" style={{ marginTop: 8, color: 'var(--red)', fontWeight: 600 }}>
+                      {assetTermsError}
+                    </p>
                   )}
                   <button
                     type="button"

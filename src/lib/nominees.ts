@@ -8,12 +8,6 @@ export function normalizeFolioKey(folio: string | undefined): string {
   return (folio ?? '').replace(/\s+/g, '').trim()
 }
 
-export function maskFolio(folio: string | undefined): string {
-  const clean = normalizeFolioKey(folio)
-  if (!clean) return 'No folio'
-  return `…${clean.slice(-4)}`
-}
-
 /** Legacy localStorage nominee map — migration source only (fault 42). */
 export function getNominees(): NomineeMap {
   try {
@@ -49,7 +43,6 @@ export function nomineeForHolding(
 
 export interface GroupedFolio {
   folioKey: string
-  maskedFolio: string
   funds: string[]
   totalValue: number
   nominee: string | null
@@ -69,7 +62,6 @@ export function groupFoliosForFamily(holdings: Holding[], nominees: NomineeMap):
     } else {
       map.set(key, {
         folioKey: key,
-        maskedFolio: h.folio ? maskFolio(h.folio) : 'Manual',
         funds: [h.name],
         totalValue: h.currentValue,
         nominee,

@@ -10,6 +10,7 @@ import {
 import { fmtDate, inr, localDateString } from '../lib/format'
 import { getInvestLinkFrom, saveInvestLinkTo } from '../lib/investLinks'
 import type { Holding, SipEntry } from '../lib/types'
+import { stripFolioFromTag } from '../lib/folios'
 
 interface BuyListTabProps {
   holdings: Holding[]
@@ -117,7 +118,7 @@ export default function BuyListTab({
                     {r.isNew && <span className="gt-pill gt-pill-blue ml-1.5">New</span>}
                   </b>
                   <span>
-                    {r.goalTag}
+                    {stripFolioFromTag(r.goalTag)}
                     {r.nextDueDate && r.nextDueDate > localDateString()
                       ? ` · next due ${fmtDate(r.nextDueDate)}`
                       : ''}

@@ -13,12 +13,8 @@ import {
   type CasSnapshotRecord,
 } from '../lib/api'
 
-/** Folio numbers belong on a holding's own detail screen only — lists show …last4. */
-function maskedFolio(folio: string | null | undefined): string {
-  if (!folio) return '—'
-  const clean = folio.replace(/\s+/g, '')
-  return clean.length > 4 ? `…${clean.slice(-4)}` : clean
-}
+// Folio numbers belong on a holding's own detail screen only (fault 53) —
+// CAS preview lists/tables identify rows by scheme, AMC, units and value.
 
 export default function CasTab({
   holdings,
@@ -275,7 +271,7 @@ export default function CasTab({
             {folioXirr.map((f) => (
               <div key={f.folio} className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
                 <p className="text-sm font-semibold" style={{ color: 'var(--text)' }}>
-                  Folio {maskedFolio(f.folio)} <span className="text-xs font-normal" style={{ color: 'var(--muted)' }}>· {f.amc ?? ''} · {f.schemes} scheme{f.schemes === 1 ? '' : 's'}</span>
+                  {f.amc ?? 'Folio'} <span className="text-xs font-normal" style={{ color: 'var(--muted)' }}>· {f.schemes} scheme{f.schemes === 1 ? '' : 's'} in this folio</span>
                 </p>
                 <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
                   Value {inr(f.value)} · XIRR{' '}
@@ -288,7 +284,7 @@ export default function CasTab({
             {parsed.holdings.map((p, i) => (
               <div key={`${p.folio ?? ''}-${i}`} className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
                 <p className="font-medium" style={{ color: 'var(--text)' }}>{p.name}</p>
-                <p className="text-xs" style={{ color: 'var(--muted)' }}>Folio {maskedFolio(p.folio)} · {p.transactions.length} transactions</p>
+                <p className="text-xs" style={{ color: 'var(--muted)' }}>{p.transactions.length} transactions</p>
                 <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
                   {p.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })} units · {p.currentValue != null ? inr(p.currentValue) : '—'}
                 </p>
@@ -300,7 +296,6 @@ export default function CasTab({
               <thead>
                 <tr className="border-b text-xs uppercase tracking-wide" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
                   <th className="py-2 pr-3 font-semibold">Scheme</th>
-                  <th className="py-2 pr-3 font-semibold">Folio</th>
                   <th className="py-2 pr-3 font-semibold">Units</th>
                   <th className="py-2 pr-3 font-semibold">Value</th>
                   <th className="py-2 font-semibold">Txns</th>
@@ -310,7 +305,6 @@ export default function CasTab({
                 {parsed.holdings.map((p, i) => (
                   <tr key={`${p.folio ?? ''}-${i}`} className="border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
                     <td className="py-2 pr-3 font-medium" style={{ color: 'var(--text)' }}>{p.name}</td>
-                    <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{maskedFolio(p.folio)}</td>
                     <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}</td>
                     <td className="py-2 pr-3" style={{ color: 'var(--text-2)' }}>{p.currentValue != null ? inr(p.currentValue) : '—'}</td>
                     <td className="py-2" style={{ color: 'var(--text-2)' }}>{p.transactions.length}</td>
@@ -503,7 +497,6 @@ export default function CasTab({
                 <thead>
                   <tr className="border-b" style={{ borderColor: 'var(--border)', color: 'var(--muted)' }}>
                     <th className="px-3 py-2 font-medium">Scheme</th>
-                    <th className="px-3 py-2 font-medium">Folio</th>
                     <th className="px-3 py-2 font-medium">Last Units</th>
                     <th className="px-3 py-2 font-medium">Invested</th>
                     <th className="px-3 py-2 font-medium">Value in last CAS (not today)</th>
@@ -514,7 +507,6 @@ export default function CasTab({
                   {archivedAssets.map((a) => (
                     <tr key={a.assetKey} className="border-b last:border-0" style={{ borderColor: 'var(--border)' }}>
                       <td className="px-3 py-2 font-medium" style={{ color: 'var(--text)' }}>{a.name}</td>
-                      <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>{maskedFolio(a.folio)}</td>
                       <td className="px-3 py-2" style={{ color: 'var(--text-2)' }}>
                         {a.units.toLocaleString('en-IN', { maximumFractionDigits: 3 })}
                       </td>

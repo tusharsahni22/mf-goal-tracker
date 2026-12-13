@@ -3011,10 +3011,7 @@ nav.bottom-nav,
   width: 100%;
   display: block;
 }
-.gt-blur-amt {
-  filter: blur(7px);
-  user-select: none;
-}
+/* Hide-amounts masking is placeholder text, never blur (fault 51). */
 .gt-streak-card {
   background: var(--row);
   border: 1px solid var(--border);
