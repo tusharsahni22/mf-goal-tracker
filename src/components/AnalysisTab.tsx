@@ -41,6 +41,7 @@ import TaxHarvestSection from './TaxHarvestSection'
 import { Collapsible } from './Accordion'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
+import { resolveBucketFocus, type BucketFocus } from '../lib/bucketFocus'
 
 const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmark proxy)
 
@@ -154,10 +155,14 @@ export default function AnalysisTab({
   buckets,
   onUpdateBuckets,
   redeemHoldingId,
-  focusBucketsNonce,
-  focusBucketId,
+  bucketFocus,
+  onBucketFocusConsumed,
   focusTaxNonce,
+  onTaxFocusConsumed,
   focusRedeemNonce,
+  onRedeemFocusConsumed,
+  returnLabel,
+  onReturnToSource,
   onImportCas,
 }: {
   holdings: Holding[]
@@ -166,10 +171,16 @@ export default function AnalysisTab({
   buckets: Bucket[]
   onUpdateBuckets: (b: Bucket[]) => void
   redeemHoldingId?: string | null
-  focusBucketsNonce?: number
-  focusBucketId?: string | null
+  /** Scoped bucket-editor deep link (fault 35); consumed after use. */
+  bucketFocus?: { focus: BucketFocus; nonce: number } | null
+  onBucketFocusConsumed?: () => void
   focusTaxNonce?: number
+  onTaxFocusConsumed?: () => void
   focusRedeemNonce?: number
+  onRedeemFocusConsumed?: () => void
+  /** "Back to <goal/holding>" for the scoped-editor banner. */
+  returnLabel?: string
+  onReturnToSource?: () => void
   /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
   onImportCas?: () => void
 }) {
@@ -199,52 +210,79 @@ export default function AnalysisTab({
   const [deleteBucketId, setDeleteBucketId] = useState<string | null>(null)
   // Hide-and-see groups: one open at a time; Actions open by default (or Tax & buckets when jumped from Goals/Funds).
   const [openGroup, setOpenGroup] = useState<'buckets' | 'actions' | 'performance' | 'tax' | null>(
-    (focusBucketsNonce ?? 0) > 0 ? 'buckets' : 'actions',
+    bucketFocus ? 'buckets' : 'actions',
   )
-  const [expandedBuckets, setExpandedBuckets] = useState<Record<string, boolean>>(() =>
-    focusBucketId ? { [focusBucketId]: true } : {},
-  )
+  const [expandedBuckets, setExpandedBuckets] = useState<Record<string, boolean>>({})
   const [highlightedBucketId, setHighlightedBucketId] = useState<string | null>(null)
+  // Active scoped-editor context (fault 35): banner + filtered bucket
+  // list until the user taps "Show all buckets" or leaves the tab.
+  const [bucketScope, setBucketScope] = useState<{
+    focus: BucketFocus
+    label: string
+    scopedIds: string[]
+  } | null>(null)
   const bucketsSectionRef = useRef<HTMLDivElement>(null)
   const rebalanceSectionRef = useRef<HTMLElement>(null)
   const riskSectionRef = useRef<HTMLElement>(null)
   const taxSectionRef = useRef<HTMLDivElement>(null)
   const redeemBtnRef = useRef<HTMLButtonElement>(null)
+  // Deep-link nonces are consumed after use (fault 39): the parent
+  // clears them, and a per-nonce ref stops a re-render re-firing the
+  // effect within this mount — so sheets never reopen on later visits.
+  const consumedBucketNonceRef = useRef(0)
   useEffect(() => {
-    if (!focusBucketsNonce) return
+    if (!bucketFocus || consumedBucketNonceRef.current === bucketFocus.nonce) return
+    consumedBucketNonceRef.current = bucketFocus.nonce
+    const resolved = resolveBucketFocus(bucketFocus.focus, buckets, goals, holdings)
     setOpenGroup('buckets')
-    if (focusBucketId) {
-      setExpandedBuckets({ [focusBucketId]: true })
-      setHighlightedBucketId(focusBucketId)
+    const hasScope = Boolean(
+      bucketFocus.focus.goalId || bucketFocus.focus.holdingId || bucketFocus.focus.bucketId,
+    )
+    setBucketScope(
+      hasScope
+        ? {
+            focus: bucketFocus.focus,
+            label: resolved.scopeLabel,
+            scopedIds: resolved.scopedBuckets.map((b) => b.id),
+          }
+        : null,
+    )
+    if (resolved.scopedBuckets[0]) {
+      setExpandedBuckets({ [resolved.scopedBuckets[0].id]: true })
+      setHighlightedBucketId(resolved.scopedBuckets[0].id)
+    }
+    if (resolved.draft) {
+      // Open the promised editor, scoped to the source goal/holding.
+      setBucketPickId('')
+      setBucketDraft(resolved.draft)
     }
     const scrollTimer = window.setTimeout(() => {
-      if (focusBucketId) {
-        const el = document.getElementById(`bucket-card-${focusBucketId}`)
-        if (el) {
-          el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-          return
-        }
-      }
       const target = bucketsSectionRef.current ?? document.getElementById('bucketsSection')
       target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, 180)
     const clearTimer = window.setTimeout(() => setHighlightedBucketId(null), 3000)
-    return () => {
-      window.clearTimeout(scrollTimer)
-      window.clearTimeout(clearTimer)
-    }
-  }, [focusBucketsNonce, focusBucketId])
+    void scrollTimer
+    void clearTimer
+    onBucketFocusConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bucketFocus])
+  const consumedTaxNonceRef = useRef(0)
   useEffect(() => {
-    if (!focusTaxNonce) return
+    if (!focusTaxNonce || consumedTaxNonceRef.current === focusTaxNonce) return
+    consumedTaxNonceRef.current = focusTaxNonce
     setOpenGroup('tax')
     const scrollTimer = window.setTimeout(() => {
       const target = taxSectionRef.current ?? document.getElementById('taxSection')
       target?.scrollIntoView({ behavior: 'smooth', block: 'start' })
     }, 180)
-    return () => window.clearTimeout(scrollTimer)
+    void scrollTimer
+    onTaxFocusConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusTaxNonce])
+  const consumedRedeemNonceRef = useRef(0)
   useEffect(() => {
-    if (!focusRedeemNonce) return
+    if (!focusRedeemNonce || consumedRedeemNonceRef.current === focusRedeemNonce) return
+    consumedRedeemNonceRef.current = focusRedeemNonce
     setOpenGroup('tax')
     setRedeemMode('amount')
     setRedeemCapped(false)
@@ -253,7 +291,9 @@ export default function AnalysisTab({
       target?.scrollIntoView({ behavior: 'smooth', block: 'center' })
       setRedeemSheetOpen(true)
     }, 180)
-    return () => window.clearTimeout(scrollTimer)
+    void scrollTimer
+    onRedeemFocusConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusRedeemNonce])
   const toggleGroup = (g: 'buckets' | 'actions' | 'performance' | 'tax') =>
     setOpenGroup((cur) => (cur === g ? null : g))
@@ -721,6 +761,44 @@ export default function AnalysisTab({
           Is every rupee assigned to a goal? Each bucket holds % slices of funds and links to one goal.
           Slices per fund must total 100% or less — the rest stays Unassigned.
         </p>
+        {bucketScope && (
+          <div
+            className="mt-3 rounded-2xl border px-4 py-3 text-sm"
+            style={{ borderColor: 'var(--accent-border)', background: '#192840', color: 'var(--text)' }}
+            role="status"
+          >
+            <p style={{ margin: 0 }}>
+              <b>{bucketScope.label}</b>
+              <span className="block" style={{ color: 'var(--text-secondary)' }}>
+                {bucketScope.scopedIds.length === 0
+                  ? 'No bucket yet — the editor is open with a new one started for you.'
+                  : bucketScope.scopedIds.length === 1
+                    ? 'Showing the 1 bucket in scope. Its editor opens from the bucket row.'
+                    : `Showing only the ${bucketScope.scopedIds.length} buckets in scope — tap a bucket, then Edit, to change its splits.`}
+              </span>
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {onReturnToSource && returnLabel && (
+                <button
+                  type="button"
+                  className="rounded-full px-4 py-2 text-xs font-bold"
+                  style={{ minHeight: 44, maxWidth: '100%', whiteSpace: 'normal', textAlign: 'left', background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}
+                  onClick={onReturnToSource}
+                >
+                  {returnLabel}
+                </button>
+              )}
+              <button
+                type="button"
+                className="rounded-full border px-4 py-2 text-xs font-bold"
+                style={{ minHeight: 44, borderColor: 'var(--accent-border)' }}
+                onClick={() => setBucketScope(null)}
+              >
+                Show all buckets
+              </button>
+            </div>
+          </div>
+        )}
         <div className="gt-bucket-controls">
           <div className="gt-search" style={{ marginTop: 0 }}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -770,8 +848,10 @@ export default function AnalysisTab({
           const q = bucketListSearch.trim().toLowerCase()
           const matches = (txt: string) => !q || txt.toLowerCase().includes(q)
           const showCustom = protoBucketFilter === 'all' || protoBucketFilter === 'custom'
-          const showAuto = protoBucketFilter === 'all' || protoBucketFilter === 'auto'
-          const showUnassigned = protoBucketFilter === 'all' || protoBucketFilter === 'unassigned'
+          // Scoped editor (fault 35): only the source goal/holding's
+          // buckets are listed; auto views / unassigned are hidden.
+          const showAuto = !bucketScope && (protoBucketFilter === 'all' || protoBucketFilter === 'auto')
+          const showUnassigned = !bucketScope && (protoBucketFilter === 'all' || protoBucketFilter === 'unassigned')
 
           const customList = [...buckets]
             .map((b) => {
@@ -795,7 +875,11 @@ export default function AnalysisTab({
                 .join(' · ')
               return { b, total, goalName: g?.name ?? 'Unlinked', members, holdsSummary }
             })
-            .filter((item) => matches(`${item.b.name} ${item.goalName} ${item.holdsSummary}`))
+            .filter(
+              (item) =>
+                (!bucketScope || bucketScope.scopedIds.includes(item.b.id)) &&
+                matches(`${item.b.name} ${item.goalName} ${item.holdsSummary}`),
+            )
             .sort((a, b) => {
               if (protoBucketSort === 'valueAsc') return a.total - b.total
               if (protoBucketSort === 'name') return a.b.name.localeCompare(b.b.name)
@@ -1919,6 +2003,16 @@ export default function AnalysisTab({
           onUpdateBuckets(
             bucketDraft.id ? buckets.map((x) => (x.id === bucketDraft.id ? b : x)) : [...buckets, b],
           )
+          // A bucket created from the scoped editor joins the scope, so
+          // the filtered list behind the sheet shows it straight away.
+          setBucketScope((prev) => {
+            if (!prev || prev.scopedIds.includes(b.id)) return prev
+            const inScope =
+              (prev.focus.goalId && b.goalId === prev.focus.goalId) ||
+              (prev.focus.holdingId &&
+                members.some((m) => m.holdingId === prev.focus.holdingId))
+            return inScope ? { ...prev, scopedIds: [...prev.scopedIds, b.id] } : prev
+          })
           setBucketDraft(null)
         }
         const hint =
@@ -1971,6 +2065,14 @@ export default function AnalysisTab({
               <p className="gt-sub mt-1">
                 Name the bucket, link it to a goal, then add holdings and choose what % of each fund goes here.
               </p>
+              {bucketScope && (
+                <p className="gt-sub mt-1" style={{ color: 'var(--primary)', fontWeight: 700 }}>
+                  {bucketScope.label}
+                  {bucketScope.focus.holdingId
+                    ? ' — the highlighted holding below is the one you came from.'
+                    : ''}
+                </p>
+              )}
 
               <div className="gt-field">
                 <label htmlFor="bucketName">Bucket name</label>
@@ -2044,11 +2146,21 @@ export default function AnalysisTab({
                     const pctVal = bucketDraft.members[h.id] ?? 0
                     const maxAllowed = freePercentForHolding(buckets, h.id, bucketDraft.id ?? undefined)
                     const inBucketAmt = Math.round((knownCurrentValue(h) * pctVal) / 100)
+                    const isScopeHolding = bucketScope?.focus.holdingId === h.id
                     return (
-                      <div key={h.id} className="gt-bucket-hold">
+                      <div
+                        key={h.id}
+                        className="gt-bucket-hold"
+                        style={
+                          isScopeHolding
+                            ? { outline: '2px solid var(--primary)', outlineOffset: 2, borderRadius: 18 }
+                            : undefined
+                        }
+                      >
                         <span className="main">
                           <b>
                             {h.name}
+                            {isScopeHolding && <span className="gt-pill gold" style={{ marginLeft: 8 }}>This holding</span>}
                           </b>
                           <span>
                             {inr(inBucketAmt)} in this bucket

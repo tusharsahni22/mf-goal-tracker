@@ -163,11 +163,19 @@ export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date
       // Expire ~45 days after the last expected instalment.
       if (asOfIso > addDaysIso(nextDueDate, 45)) continue
 
-      const day = parseInt(lastDate.slice(8, 10), 10) || 1
+      // Anchor day = the most common instalment day (clamped to 28), NOT
+      // the last instalment's day: a weekend/holiday shift (5th -> 7th)
+      // must not mint a new id and orphan buy-list done-ticks (fault 37).
+      const dayCounts = new Map<number, number>()
+      for (const d of recent) {
+        const dd = Math.min(28, Math.max(1, parseInt(d.slice(8, 10), 10) || 1))
+        dayCounts.set(dd, (dayCounts.get(dd) ?? 0) + 1)
+      }
+      const day = [...dayCounts.entries()].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]?.[0] ?? 1
       out.push({
         // Stable id (holding + amount + cadence + anchor day) so buy-list
         // done-ticks and exclusions survive re-extraction.
-        id: `sip-${h.id}-${amt}-${frequency}-${Math.min(28, Math.max(1, day))}`,
+        id: `sip-${h.id}-${amt}-${frequency}-${day}`,
         holdingId: h.id,
         name: cleanSipFundName(h.name),
         amount: Math.round(amt * CADENCE[frequency].monthlyFactor),
@@ -175,7 +183,7 @@ export function extractSipsFromHoldings(holdings: Holding[], asOfDate = new Date
         frequency,
         lastInstalmentDate: lastDate,
         nextDueDate,
-        dayOfMonth: Math.min(28, Math.max(1, day)),
+        dayOfMonth: day,
         active: true,
         source: 'cas',
       })

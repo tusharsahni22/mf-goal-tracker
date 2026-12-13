@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   DEFAULT_WINDFALL_SPLITS,
   isBuyListRowBoughtFromStatement,
@@ -44,9 +44,28 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
 
   const preferredBroker = getPreferredBroker()
 
-  const toggleDone = (rowId: string) => {
+  // A tick saved under the old per-extraction row id still counts
+  // (fault 37 migration); new ticks are written under the stable id.
+  const isTicked = (r: BuyListRow) => Boolean(doneMap[r.id] || (r.legacyId && doneMap[r.legacyId]))
+
+  // If the month rolls over while this tab stays mounted, load that
+  // month's ticks instead of showing last month's.
+  const loadedDoneKeyRef = useRef(doneKey)
+  useEffect(() => {
+    if (loadedDoneKeyRef.current === doneKey) return
+    loadedDoneKeyRef.current = doneKey
+    try {
+      const raw = localStorage.getItem(doneKey)
+      setDoneMap(raw ? (JSON.parse(raw) as Record<string, boolean>) : {})
+    } catch {
+      setDoneMap({})
+    }
+  }, [doneKey])
+
+  const toggleDone = (row: BuyListRow) => {
     setDoneMap((prev) => {
-      const next = { ...prev, [rowId]: !prev[rowId] }
+      const next = { ...prev, [row.id]: !(prev[row.id] || (row.legacyId && prev[row.legacyId])) }
+      if (row.legacyId) delete next[row.legacyId]
       try {
         localStorage.setItem(doneKey, JSON.stringify(next))
       } catch {
@@ -66,10 +85,10 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
   }
 
   const doneCount = plan.rows.filter(
-    (r) => doneMap[r.id] || isBuyListRowBoughtFromStatement(r, holdings, sips).bought,
+    (r) => isTicked(r) || isBuyListRowBoughtFromStatement(r, holdings, sips).bought,
   ).length
   const doneAmt = plan.rows.reduce(
-    (s, r) => s + (doneMap[r.id] || isBuyListRowBoughtFromStatement(r, holdings, sips).bought ? r.amount : 0),
+    (s, r) => s + (isTicked(r) || isBuyListRowBoughtFromStatement(r, holdings, sips).bought ? r.amount : 0),
     0,
   )
   const wf = useMemo(() => splitWindfall(windfall, splits), [windfall, splits])
@@ -107,7 +126,7 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
         <div className="gt-rows">
           {plan.rows.map((r) => {
             const stmt = isBuyListRowBoughtFromStatement(r, holdings, sips)
-            const isDone = Boolean(doneMap[r.id]) || stmt.bought
+            const isDone = isTicked(r) || stmt.bought
             const resolved = !r.isManualRd
               ? getInvestLink(r.schemeCode, r.fund, preferredBroker)
               : null
@@ -117,7 +136,7 @@ export default function BuyListTab({ holdings, sips }: BuyListTabProps) {
                 <button
                   type="button"
                   className={`gt-step-dot${isDone ? ' done' : ''}`}
-                  onClick={() => toggleDone(r.id)}
+                  onClick={() => toggleDone(r)}
                   aria-label={`Mark ${r.fund} ${isDone ? 'undone' : 'done'}`}
                 >
                   {isDone ? '✓' : ''}

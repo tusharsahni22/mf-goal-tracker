@@ -4,6 +4,9 @@ import type { Holding, SipEntry } from './types'
 
 export interface BuyListRow {
   id: string
+  /** Pre-fault-37 row id (the SIP entry id) so done-ticks saved under
+   *  the old key still count after the deterministic-id change. */
+  legacyId?: string
   fund: string
   goalTag: string
   /** Monthly amount for this row (normalised for weekly/quarterly SIPs). */
@@ -63,6 +66,19 @@ export const MARCH_2027_PLAN: BuyListRow[] = [
   { id: 'bl-rd', fund: 'Recurring Deposit', goalTag: 'Marriage Â· RD (outside app â manual)', amount: 2828, isManualRd: true },
 ]
 
+/**
+ * Deterministic buy-list row id (fault 37): holding + instalment amount
+ * + anchor day. The same SIP stream always mints the same row id across
+ * renders, reloads and re-extractions, so "I bought it" done-ticks —
+ * stored by row id — stick. (SIP ids minted per extraction used to
+ * change under the tick, which then vanished.)
+ */
+export function buyListRowId(sip: SipEntry): string {
+  const amount = Math.round(sip.instalmentAmount ?? sip.amount)
+  const day = Math.min(28, Math.max(1, sip.dayOfMonth || 1))
+  return `buy-${sip.holdingId}-${amount}-${day}`
+}
+
 export function monthlyBuyList(
   holdings: Holding[],
   sips: SipEntry[],
@@ -95,7 +111,8 @@ export function monthlyBuyList(
     .map((s) => {
       const h = holdings.find((x) => x.id === s.holdingId)
       return {
-        id: s.id,
+        id: buyListRowId(s),
+        legacyId: s.id,
         fund: s.name,
         goalTag: `${sipFrequencyLabel(s.frequency)} SIP`,
         amount: s.amount,
@@ -206,6 +223,7 @@ export function isBuyListRowBoughtFromStatement(
   const matchedSip = sips.find(
     (s) =>
       s.id === row.id ||
+      buyListRowId(s) === row.id ||
       matchingHoldings.some((h) => h.id === s.holdingId) ||
       s.name.toLowerCase().includes(row.fund.toLowerCase()),
   )

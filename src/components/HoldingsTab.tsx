@@ -8,7 +8,9 @@ import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
 import { holdingTaxSplit } from '../lib/tax'
 import { haptics } from '../lib/haptics'
 import { brokerDisplayName } from '../lib/broker'
-import { getNominees, normalizeFolioKey } from '../lib/nominees'
+import { getNominees, nomineeForHolding } from '../lib/nominees'
+import type { BucketFocus } from '../lib/bucketFocus'
+import { applyHoldingEdit, holdingEditDraft } from '../lib/holdingEdit'
 import {
   combineSameHoldings,
   countDuplicateGroups,
@@ -214,8 +216,8 @@ export default function HoldingsTab({
   onAddHolding: (h: Holding, goalId?: string | null) => void
   /** Re-fetch the latest NAV for one holding (used for the pending-NAV retry and after linking a scheme). */
   onRefreshHoldingNav?: (holding: Holding) => void
-  /** Jump to the Analysis tab's buckets — funds reach goals through buckets now. */
-  onManageBuckets?: () => void
+  /** Open the Analysis bucket editor scoped to a holding (fault 35). */
+  onManageBuckets?: (focus: BucketFocus) => void
   onPreviewTax?: (holdingId: string) => void
   /** Jump to the Upload CAS tab (the "Needs your CAS" banner's button). */
   onImportCas?: () => void
@@ -245,7 +247,14 @@ export default function HoldingsTab({
   const [mfFolio, setMfFolio] = useState('')
   const [mfNav, setMfNav] = useState('')
   const [mfBroker, setMfBroker] = useState('')
-  const [folioPickerTarget, setFolioPickerTarget] = useState<{ name: string; rows: Holding[] } | null>(null)
+  // Combined-row actions route through this picker (fault 38): the
+  // chosen folio — never silently the primary under combined totals.
+  const [folioPickerTarget, setFolioPickerTarget] = useState<{
+    name: string
+    rows: Holding[]
+    action: 'detail' | 'edit' | 'redeem' | 'transfer' | 'broker'
+    returnToDetail?: boolean
+  } | null>(null)
   const [investHandoff, setInvestHandoff] = useState<{ fund: string; broker: string } | null>(null)
   const addBoxRef = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
@@ -270,7 +279,7 @@ export default function HoldingsTab({
     setExpandedOrders(null)
   }
   const [editingHoldingId, setEditingHoldingId] = useState<string | null>(null)
-  const [editDraft, setEditDraft] = useState<{ name: string; invested: string; currentValue: string; units: string; rate: string; tenure: string; maturity: string; account: string; ticker: string; grams: string; purity: string; monthly: string; nominee: string }>({
+  const [editDraft, setEditDraft] = useState<ReturnType<typeof holdingEditDraft>>({
     name: '',
     invested: '',
     currentValue: '',
@@ -616,6 +625,82 @@ export default function HoldingsTab({
     haptics.tap()
   }
 
+  // --- Combined-row folio actions (fault 38) ---
+  const openEditFor = (src: Holding) => {
+    setEditDraft(holdingEditDraft(src))
+    setEditingHoldingId(src.id)
+  }
+  const runFolioAction = (
+    action: 'detail' | 'edit' | 'redeem' | 'transfer' | 'broker',
+    row: Holding,
+    name: string,
+    returnToDetail = false,
+  ) => {
+    if (action === 'detail') {
+      setOpenFund(singleFundDetail(row.id))
+      document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+    } else if (action === 'edit') {
+      openEditFor(row)
+    } else if (action === 'redeem') {
+      onPreviewTax?.(row.id)
+    } else if (action === 'transfer') {
+      onManageBuckets?.({ holdingId: row.id, returnToDetail })
+    } else {
+      // Broker tag applies to the chosen folio only — other folios keep
+      // their own tags.
+      setBrokerTagInput(row.broker ?? '')
+      setBrokerTagTarget({ ids: [row.id], name })
+    }
+  }
+  /** Combined row: pick a folio first. Single row: act directly. */
+  const folioAction = (
+    action: 'detail' | 'edit' | 'redeem' | 'transfer' | 'broker',
+    rowHolding: Holding,
+    sourceIds: string[],
+    name: string,
+    returnToDetail = false,
+  ) => {
+    if (combineView && sourceIds.length > 1) {
+      const rows = sourceIds
+        .map((id) => holdings.find((x) => x.id === id))
+        .filter((x): x is Holding => Boolean(x))
+      if (rows.length > 1) {
+        setFolioPickerTarget({ name, rows, action, returnToDetail })
+        return
+      }
+    }
+    const src = holdings.find((x) => x.id === rowHolding.id) ?? rowHolding
+    runFolioAction(action, src, name, returnToDetail)
+  }
+
+  // PPF planned deposit / EPF service years (fault 40): initialise the
+  // inputs from the saved values when the account screen opens, so
+  // Save untouched rewrites the same value instead of wiping it to 0.
+  // (The saved value used to be placeholder-only over an empty field.)
+  const assetInputInitRef = useRef('')
+  useEffect(() => {
+    if (!openAssetScreenId) {
+      assetInputInitRef.current = ''
+      return
+    }
+    if (assetInputInitRef.current === openAssetScreenId) return
+    assetInputInitRef.current = openAssetScreenId
+    if (openAssetScreenId === 'ppf') {
+      const primary =
+        holdings.find((x) => (x.assetType ?? 'mf') === 'ppf' && !x.hidden) ??
+        holdings.find((x) => (x.assetType ?? 'mf') === 'ppf')
+      const saved = primary?.ppfPlannedYearly ?? 0
+      setPpfPlannedInput(saved > 0 ? saved.toLocaleString('en-IN') : '')
+    }
+    if (openAssetScreenId === 'epf') {
+      const primary =
+        holdings.find((x) => (x.assetType ?? 'mf') === 'epf' && !x.hidden) ??
+        holdings.find((x) => (x.assetType ?? 'mf') === 'epf')
+      const saved = primary?.epfServiceYears ?? 0
+      setEpfServiceInput(saved > 0 ? String(saved) : '')
+    }
+  }, [openAssetScreenId, holdings])
+
   const doSearch = async (q: string, forLink: string | null) => {
     if (q.trim().length < 3) return
     setSearching(true)
@@ -902,16 +987,22 @@ export default function HoldingsTab({
                 <small>{linkedDetail}</small>
               </div>
               {(() => {
+                // CAS map first, then the nominee typed in Edit holding
+                // (fault 41) — same resolution Money Saver uses.
                 const nomMap = nomineesProp ?? getNominees()
-                const folioKey = normalizeFolioKey(h.folio ?? undefined)
-                const nomName = folioKey
-                  ? (nomMap[folioKey] ?? nomMap[folioKey.replace(/\/0+$/, '')])?.trim() || null
-                  : null
+                const nomName = nomineeForHolding(h, nomMap)
+                const typedOnly = Boolean(nomName && h.nominee?.trim() === nomName)
                 return (
                   <div className="gt-kpi">
                     <span>Nominee</span>
                     <b style={{ fontSize: 16 }}>{nomName ?? 'Missing'}</b>
-                    <small>{nomName ? 'On record' : 'Add one on the AMC site'}</small>
+                    <small>
+                      {nomName
+                        ? typedOnly
+                          ? 'Added by you — check it is also on the AMC record'
+                          : 'On record'
+                        : 'Add one on the AMC site'}
+                    </small>
                   </div>
                 )
               })()}
@@ -922,7 +1013,19 @@ export default function HoldingsTab({
             <div className="gt-sec-head">
               <h3>Goal split</h3>
               {onManageBuckets && (
-                <button type="button" className="gt-link" onClick={onManageBuckets}>
+                <button
+                  type="button"
+                  className="gt-link"
+                  onClick={() =>
+                    folioAction(
+                      'transfer',
+                      h,
+                      sourceHoldings.map((x) => x.id),
+                      shortName(h.name),
+                      true,
+                    )
+                  }
+                >
                   Edit
                 </button>
               )}
@@ -998,8 +1101,15 @@ export default function HoldingsTab({
                   className="gt-mini-btn"
                   onClick={() => {
                     haptics.tap()
-                    setOpenFund(null)
-                    onManageBuckets()
+                    // Scoped to this holding (fault 35); Back returns
+                    // here — do not clear the detail first.
+                    folioAction(
+                      'transfer',
+                      h,
+                      sourceHoldings.map((x) => x.id),
+                      shortName(h.name),
+                      true,
+                    )
                   }}
                 >
                   Transfer to goal
@@ -1814,7 +1924,7 @@ export default function HoldingsTab({
                         .map((id) => holdings.find((x) => x.id === id))
                         .filter((x): x is Holding => Boolean(x))
                       if (rows.length > 1) {
-                        setFolioPickerTarget({ name: fullSchemeName, rows })
+                        setFolioPickerTarget({ name: fullSchemeName, rows, action: 'detail' })
                         return
                       }
                     }
@@ -1884,7 +1994,7 @@ export default function HoldingsTab({
                               .map((id) => holdings.find((x) => x.id === id))
                               .filter((x): x is Holding => Boolean(x))
                             if (rows.length > 1) {
-                              setFolioPickerTarget({ name: fullSchemeName, rows })
+                              setFolioPickerTarget({ name: fullSchemeName, rows, action: 'detail' })
                               return
                             }
                           }
@@ -1904,7 +2014,7 @@ export default function HoldingsTab({
                           onClick={() => {
                             haptics.tap()
                             setOpenMenuHoldingId(null)
-                            onManageBuckets()
+                            folioAction('transfer', h, sourceIds, fullSchemeName)
                           }}
                         >
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1920,7 +2030,7 @@ export default function HoldingsTab({
                           onClick={() => {
                             haptics.tap()
                             setOpenMenuHoldingId(null)
-                            onPreviewTax(h.id)
+                            folioAction('redeem', h, sourceIds, fullSchemeName)
                           }}
                         >
                           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1935,8 +2045,12 @@ export default function HoldingsTab({
                         onClick={() => {
                           haptics.tap()
                           setOpenMenuHoldingId(null)
-                          setBrokerTagInput(via ?? '')
-                          setBrokerTagTarget({ ids: sourceIds, name: fullSchemeName })
+                          if (isCombinedRow) {
+                            folioAction('broker', h, sourceIds, fullSchemeName)
+                          } else {
+                            setBrokerTagInput(via ?? '')
+                            setBrokerTagTarget({ ids: [h.id], name: fullSchemeName })
+                          }
                         }}
                       >
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1944,7 +2058,7 @@ export default function HoldingsTab({
                         </svg>
                         Broker tag
                       </button>
-<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuHoldingId(null); const src = holdings.find((x) => x.id === h.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? ''), rate: String(src.interestRatePct ?? ''), tenure: String(src.tenureMonths ?? ''), maturity: src.maturityDate ?? '', account: src.accountNumber ?? '', ticker: src.ticker ?? '', grams: String(src.metalGrams ?? ''), purity: src.metalPurity ?? '', monthly: String(src.monthlyContribution ?? ''), nominee: src.nominee ?? '' }); setEditingHoldingId(src.id) } }}>
+<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuHoldingId(null); folioAction('edit', h, sourceIds, fullSchemeName) }}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
                         Edit
                       </button>
@@ -2196,7 +2310,7 @@ export default function HoldingsTab({
                   </button>
                   {openMenuEntryId === e.id && (
                     <div className="gt-goal-menu" role="menu" aria-label={`${e.name} actions`}>
-<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuEntryId(null); const src = holdings.find((x) => x.id === e.id); if (src) { setEditDraft({ name: src.name, invested: String(src.invested ?? ''), currentValue: String(src.currentValue ?? ''), units: String(src.units ?? ''), rate: String(src.interestRatePct ?? ''), tenure: String(src.tenureMonths ?? ''), maturity: src.maturityDate ?? '', account: src.accountNumber ?? '', ticker: src.ticker ?? '', grams: String(src.metalGrams ?? ''), purity: src.metalPurity ?? '', monthly: String(src.monthlyContribution ?? ''), nominee: src.nominee ?? '' }); setEditingHoldingId(src.id) } }}>
+<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuEntryId(null); const src = holdings.find((x) => x.id === e.id); if (src) openEditFor(src) }}>
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
                         Edit
                       </button>
@@ -2437,7 +2551,7 @@ export default function HoldingsTab({
                       <input
                         id="gtPpfPlanned"
                         inputMode="numeric"
-                        placeholder={ppfInfo.plannedYearly > 0 ? ppfInfo.plannedYearly.toLocaleString('en-IN') : 'e.g. 60,000'}
+                        placeholder="e.g. 60,000"
                         value={ppfPlannedInput}
                         onChange={(e) => setPpfPlannedInput(e.target.value)}
                       />
@@ -2554,7 +2668,7 @@ export default function HoldingsTab({
                       <input
                         id="gtEpfServiceYears"
                         inputMode="decimal"
-                        placeholder={epfInfo.serviceYears > 0 ? String(epfInfo.serviceYears) : 'e.g. 10'}
+                        placeholder="e.g. 10"
                         value={epfServiceInput}
                         onChange={(e) => setEpfServiceInput(e.target.value)}
                       />
@@ -2925,8 +3039,7 @@ export default function HoldingsTab({
             {(at === 'gold' || at === 'silver') && (<div className="gt-field"><label>Purity (e.g. 24K)</label><input value={editDraft.purity} onChange={(e) => setEditDraft({ ...editDraft, purity: e.target.value })} /></div>)}
             <div className="gt-field"><label>Nominee name</label><input placeholder="e.g. Mother name" value={editDraft.nominee} onChange={(e) => setEditDraft({ ...editDraft, nominee: e.target.value })} /></div>
             <button type="button" className="gt-btn" onClick={() => {
-              const n = (v: string) => { const x = Number(v); return Number.isFinite(x) && x > 0 ? x : undefined }
-              onUpdateHoldings(holdings.map((x) => x.id === editingHoldingId ? { ...x, name: editDraft.name.trim() || x.name, invested: n(editDraft.invested) ?? x.invested, currentValue: n(editDraft.currentValue) ?? x.currentValue, units: n(editDraft.units) ?? x.units, interestRatePct: n(editDraft.rate) ?? x.interestRatePct, tenureMonths: n(editDraft.tenure) ?? x.tenureMonths, maturityDate: editDraft.maturity || x.maturityDate, monthlyContribution: n(editDraft.monthly) ?? x.monthlyContribution, accountNumber: editDraft.account.trim() || x.accountNumber, ticker: editDraft.ticker.trim() || x.ticker, metalGrams: n(editDraft.grams) ?? x.metalGrams, metalPurity: editDraft.purity.trim() || x.metalPurity, nominee: editDraft.nominee.trim() || x.nominee } : x))
+              onUpdateHoldings(holdings.map((x) => x.id === editingHoldingId ? applyHoldingEdit(x, editDraft) : x))
               setEditingHoldingId(null)
             }}>Save changes</button>
             <button type="button" className="gt-btn ghost" onClick={() => setEditingHoldingId(null)}>Cancel</button></>) })()}
@@ -4074,8 +4187,21 @@ export default function HoldingsTab({
               }}
             >
               <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
-              <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 700 }}>Choose holding</h3>
-              <p className="gt-sub" style={{ margin: '0 0 14px' }}>{folioPickerTarget.name}</p>
+              <h3 style={{ margin: '0 0 6px', fontSize: 18, fontWeight: 700 }}>
+                {folioPickerTarget.action === 'edit'
+                  ? 'Edit which folio?'
+                  : folioPickerTarget.action === 'redeem'
+                    ? 'Redeem from which folio?'
+                    : folioPickerTarget.action === 'transfer'
+                      ? 'Transfer which folio?'
+                      : folioPickerTarget.action === 'broker'
+                        ? 'Tag which folio?'
+                        : 'Choose holding'}
+              </h3>
+              <p className="gt-sub" style={{ margin: '0 0 14px' }}>
+                {folioPickerTarget.name} — this row combines {folioPickerTarget.rows.length} folios.
+                Values below are per folio, not the combined total.
+              </p>
               <div className="gt-rows">
                 {folioPickerTarget.rows.map((row) => {
                   const rowSlices = buckets.flatMap((b) =>
@@ -4092,9 +4218,9 @@ export default function HoldingsTab({
                       className="gt-row"
                       onClick={() => {
                         haptics.tap()
+                        const { action, name, returnToDetail } = folioPickerTarget
                         setFolioPickerTarget(null)
-                        setOpenFund(singleFundDetail(row.id))
-                        document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                        runFolioAction(action, row, name, returnToDetail)
                       }}
                     >
                       <span className="ic gt-ic-gold" aria-hidden="true">
@@ -4165,7 +4291,7 @@ export default function HoldingsTab({
                 Broker tag
               </h3>
               <p className="gt-sub mt-1">
-                Tag where you bought {brokerTagTarget.name}. CAS statements only include an advisor code when a platform reports one.
+                Tag where you bought {brokerTagTarget.name}. This tag applies to this folio only — other folios keep their own tags. CAS statements only include an advisor code when a platform reports one.
               </p>
               <div className="gt-chips" style={{ marginTop: 14 }}>
                 {['Groww', 'INDmoney', 'Zerodha Coin', 'Kuvera', 'Paytm Money', 'ET Money', 'Direct'].map((b) => (

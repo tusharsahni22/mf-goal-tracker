@@ -39,6 +39,24 @@ export function saveNominee(folio: string, name: string): NomineeMap {
   return map
 }
 
+/**
+ * The nominee to display/check for one holding (fault 41): the CAS
+ * folio map first, then the nominee typed in Edit holding. Detail,
+ * Money Saver and Family view must all use this — the detail screen
+ * used to read the CAS map only, so a typed nominee still showed
+ * "Missing" there while Money Saver counted it as recorded.
+ */
+export function nomineeForHolding(
+  holding: Pick<Holding, 'folio' | 'nominee'>,
+  nominees: NomineeMap,
+): string | null {
+  const key = normalizeFolioKey(holding.folio ?? undefined)
+  const fromMap = key
+    ? (nominees[key] ?? nominees[key.replace(/\/0+$/, '')])?.trim() || null
+    : null
+  return fromMap ?? (holding.nominee?.trim() || null)
+}
+
 export interface GroupedFolio {
   folioKey: string
   maskedFolio: string
@@ -53,10 +71,11 @@ export function groupFoliosForFamily(holdings: Holding[], nominees: NomineeMap):
     if (h.valuePending || Math.round(h.currentValue) <= 0) continue
     const key = normalizeFolioKey(h.folio ?? undefined) || h.id
     const existing = map.get(key)
-    const nominee = (nominees[key] ?? nominees[key.replace(/\/0+$/, '')])?.trim() || null
+    const nominee = nomineeForHolding(h, nominees)
     if (existing) {
       if (!existing.funds.includes(h.name)) existing.funds.push(h.name)
       existing.totalValue += h.currentValue
+      if (!existing.nominee && nominee) existing.nominee = nominee
     } else {
       map.set(key, {
         folioKey: key,

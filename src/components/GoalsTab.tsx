@@ -21,6 +21,7 @@ import {
 } from '../lib/montecarlo'
 import ConfirmSheet from './ConfirmSheet'
 import { cloneGoalDraft } from '../lib/dataSafety'
+import type { BucketFocus } from '../lib/bucketFocus'
 import { SegmentedSelect } from './StyledSelect'
 
 function ProgressBar({ value }: { value: number }) {
@@ -79,6 +80,8 @@ export default function GoalsTab({
   onUpdateGoals,
   onManageBuckets,
   onOpenBreakGlass,
+  restoreGoalId,
+  onRestoreGoalConsumed,
 }: {
   goals: Goal[]
   holdings: Holding[]
@@ -89,9 +92,12 @@ export default function GoalsTab({
   mcAssumptions: MonteCarloAssumptions
   onUpdateMcAssumptions: (next: MonteCarloAssumptions) => void
   onUpdateGoals: (goals: Goal[]) => void
-  /** Jump to the Analysis tab's buckets. */
-  onManageBuckets?: (bucketId?: string) => void
+  /** Open the Analysis bucket editor scoped to a goal/bucket (fault 35). */
+  onManageBuckets?: (focus: BucketFocus) => void
   onOpenBreakGlass?: () => void
+  /** Goal detail to reopen on mount (Back from the scoped editor). */
+  restoreGoalId?: string | null
+  onRestoreGoalConsumed?: () => void
 }) {
   const [cashOutOpenByGoal, setCashOutOpenByGoal] = useState<Record<string, boolean>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -133,7 +139,18 @@ export default function GoalsTab({
     }
   }, [openMenuId])
   // Dedicated Goal Detail screen (null = show Goals list).
-  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(null)
+  const [expandedGoalId, setExpandedGoalId] = useState<string | null>(
+    restoreGoalId && goals.some((g) => g.id === restoreGoalId) ? restoreGoalId : null,
+  )
+  // Consume the restore request once so a later visit to Goals does
+  // not reopen the detail unasked (fault 39 pattern).
+  const restoreConsumedRef = useRef(false)
+  useEffect(() => {
+    if (restoreConsumedRef.current) return
+    restoreConsumedRef.current = true
+    if (restoreGoalId) onRestoreGoalConsumed?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   // Scroll to top when entering or leaving Goal Detail.
   const prevExpandedGoalId = useRef<string | null>(null)
   useEffect(() => {
@@ -447,7 +464,7 @@ export default function GoalsTab({
                   holdings={holdings}
                   allocations={allocations}
                   buckets={buckets}
-                  onLinkFunds={onManageBuckets ? () => onManageBuckets() : undefined}
+                  onLinkFunds={onManageBuckets ? () => onManageBuckets({ goalId: g.id, returnToDetail: true }) : undefined}
                 />
               </div>
             )}
@@ -466,7 +483,7 @@ export default function GoalsTab({
             <b>{sip > 0 ? inr(sip) : 'no SIP yet'}</b>
             <small>{s.sipSource === 'detected' ? 'Detected running · tap to edit goal' : 'Tap to edit goal'}</small>
           </button>
-          <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.()}>
+          <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.({ goalId: g.id, returnToDetail: true })}>
             <span>Glide path</span>
             <b>{isSafeGoal(g) || s.monthsLeft <= 12 ? 'Safe (liquid / debt)' : 'Equity-heavy'}</b>
             <small>{isSafeGoal(g) ? 'Safe goal · target equity 0% · Safe = liquid/debt share' : s.monthsLeft <= 12 ? 'Safe = liquid/debt share · under 12 months out' : `Target equity ${equityTarget}% · Safe = liquid/debt share`}</small>
@@ -682,7 +699,7 @@ export default function GoalsTab({
           <div className="gt-sec-head">
             <h3>Linked funds</h3>
             {onManageBuckets && (
-              <button type="button" className="link" onClick={() => onManageBuckets()}>
+              <button type="button" className="link" onClick={() => onManageBuckets({ goalId: g.id, returnToDetail: true })}>
                 Edit splits
               </button>
             )}
@@ -700,7 +717,7 @@ export default function GoalsTab({
                     key={b.id}
                     type="button"
                     className="gt-row"
-                    onClick={() => onManageBuckets?.(b.id)}
+                    onClick={() => onManageBuckets?.({ bucketId: b.id, goalId: g.id, returnToDetail: true })}
                   >
                     <span className={`ic ${i === 0 ? 'gt-ic-gold' : 'gt-ic-grey'}`} aria-hidden>
                       <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
@@ -733,7 +750,7 @@ export default function GoalsTab({
             Edit goal
           </button>
           {onManageBuckets && (
-            <button type="button" className="gt-btn ghost" onClick={() => onManageBuckets()}>
+            <button type="button" className="gt-btn ghost" onClick={() => onManageBuckets({ goalId: g.id, returnToDetail: true })}>
               Move money
             </button>
           )}
@@ -1133,7 +1150,7 @@ export default function GoalsTab({
       <div className="gt-btn-row">
         <button type="button" className="gt-btn" onClick={() => { haptics.primary(); addGoal() }}>+ Add goal</button>
         {onManageBuckets && (
-          <button type="button" className="gt-btn ghost" onClick={() => onManageBuckets()}>⇄ Move money</button>
+          <button type="button" className="gt-btn ghost" onClick={() => onManageBuckets({})}>⇄ Move money</button>
         )}
       </div>
       <div>
@@ -1171,7 +1188,7 @@ export default function GoalsTab({
         <div className="gt-summary-card" style={{ marginTop: 18 }}>
           <div className="gt-sec-head" style={{ marginTop: 0 }}>
             <h3>Manage buckets</h3>
-            <button type="button" className="link" onClick={() => onManageBuckets()}>Open in Analysis</button>
+            <button type="button" className="link" onClick={() => onManageBuckets({})}>Open in Analysis</button>
           </div>
           <p className="gt-sub" style={{ margin: '2px 0 0' }}>
             {buckets.length} bucket{buckets.length === 1 ? '' : 's'} linked to goals — tap a bucket to manage its fund slices.
@@ -1181,7 +1198,7 @@ export default function GoalsTab({
               const goalName = goals.find((g) => g.id === b.goalId)?.name ?? 'No goal'
               const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
               return (
-                <button key={b.id} type="button" className="gt-row" onClick={() => onManageBuckets()}>
+                <button key={b.id} type="button" className="gt-row" onClick={() => onManageBuckets({ bucketId: b.id, goalId: b.goalId ?? undefined })}>
                   <span className="ic gt-ic-gold" aria-hidden="true">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" /></svg>
                   </span>

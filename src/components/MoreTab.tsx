@@ -147,10 +147,10 @@ export default function MoreTab({
 
       <div className="gt-menu-group">Money tools</div>
       <div className="gt-rows">
+        {row('holdings', 'layers', 'gold', 'Holdings', `${holdingsCount} holdings · ${folioCount} folios · broker tags`)}
         {row('saver', 'spark', 'green', 'Money saver', 'Save tax, cut costs, protect family — 8 checks', 'New')}
         {row('emergency', 'shield', 'red', 'Emergency cash', 'Break-glass redemption order', 'New')}
         {row('family', 'users', 'blue', 'Family view', 'Read-only page for family', 'New')}
-        {row('holdings', 'layers', 'gold', 'Holdings', `${holdingsCount} holdings · ${folioCount} folios · broker tags`)}
         <button type="button" className="gt-row" onClick={onOpenRedeem}>
           <span className="ic gt-ic-gold" aria-hidden>
             <MoreIcon name="wallet" />

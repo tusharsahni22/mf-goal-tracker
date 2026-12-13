@@ -4,7 +4,7 @@ import { realXirr } from './cpi'
 import { localDateString } from './format'
 import { computeGoalStats, goalOnTrack, pickEmergencyStat } from './goals'
 import { harvestOpportunity, type HarvestSummary } from './harvest'
-import { normalizeFolioKey } from './nominees'
+import { nomineeForHolding, normalizeFolioKey } from './nominees'
 import {
   buildLots,
   EQUITY_LTCG_RATE,
@@ -362,10 +362,8 @@ export function nomineeCheck(input: MoneySaverInput): NomineeCheck {
     if (h.hidden) continue
     if (!h.valuePending && Math.round(h.currentValue) <= 0) continue
     const key = normalizeFolioKey(h.folio ?? undefined)
-    const nominee =
-      h.nominee?.trim() ||
-      (key ? nominees[key]?.trim() || nominees[key.replace(/\/0+$/, '')]?.trim() : '') ||
-      null
+    // Same resolution as the holding detail screen (fault 41).
+    const nominee = nomineeForHolding(h, nominees)
     if (isMf(h)) {
       const folioKey = key || h.id
       mfFolios.set(folioKey, (mfFolios.get(folioKey) ?? false) || nominee != null)

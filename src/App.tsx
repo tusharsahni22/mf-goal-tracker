@@ -12,6 +12,7 @@ import { classifyHolding } from './lib/analysis'
 import { fmtDate, inr, localDateString } from './lib/format'
 import { computeGoalStats, withSafeGoalDefaults } from './lib/goals'
 import { addHoldingToGoalBucket, allocationsFromBuckets } from './lib/buckets'
+import type { BucketFocus } from './lib/bucketFocus'
 import {
   canPushCloud,
   decideForegroundSync,
@@ -156,8 +157,20 @@ export default function App() {
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
   const [focusHoldingId, setFocusHoldingId] = useState<string | null>(null)
   const [redeemHoldingId, setRedeemHoldingId] = useState<string | null>(null)
-  const [focusBucketsNonce, setFocusBucketsNonce] = useState(0)
-  const [focusBucketId, setFocusBucketId] = useState<string | null>(null)
+  // Scoped bucket-editor deep link (fault 35). Analysis consumes it
+  // after opening the editor so it never reopens on a later visit
+  // (fault 39) — same pattern as focusHoldingId.
+  const [bucketFocus, setBucketFocus] = useState<{ focus: BucketFocus; nonce: number } | null>(null)
+  const bucketFocusNonceRef = useRef(0)
+  // Where "Move money" / "Transfer to goal" came from, so Back returns
+  // to that goal/holding detail instead of the list (fault 35).
+  const [pendingReturn, setPendingReturn] = useState<{
+    tab: 'goals' | 'holdings'
+    goalId?: string
+    holdingId?: string
+    label: string
+  } | null>(null)
+  const [restoreGoalId, setRestoreGoalId] = useState<string | null>(null)
   const [focusTaxNonce, setFocusTaxNonce] = useState(0)
   const [focusRedeemNonce, setFocusRedeemNonce] = useState(0)
   const pendingFocusScrollRef = useRef(false)
@@ -949,7 +962,12 @@ export default function App() {
     }
     setSelectedGoalId(null)
     setRedeemHoldingId(null)
-    setFocusBucketId(null)
+    setBucketFocus(null)
+    setPendingReturn(null)
+    setRestoreGoalId(null)
+    setFocusHoldingId(null)
+    setFocusTaxNonce(0)
+    setFocusRedeemNonce(0)
     setProfileOpen(false)
     setState(emptyState())
     await logout()
@@ -1129,6 +1147,13 @@ export default function App() {
     })
   }
 
+  const applyPendingReturn = (dest: Tab) => {
+    if (!pendingReturn || pendingReturn.tab !== dest) return
+    if (pendingReturn.goalId) setRestoreGoalId(pendingReturn.goalId)
+    if (pendingReturn.holdingId) setFocusHoldingId(pendingReturn.holdingId)
+    setPendingReturn(null)
+  }
+
   const goTab = (
     t: Tab,
     buzz: 'tap' | 'primary' | 'selection' | 'none' = 'tap',
@@ -1137,6 +1162,9 @@ export default function App() {
     if (buzz === 'tap') haptics.tap()
     else if (buzz === 'primary') haptics.primary()
     else if (buzz === 'selection') haptics.selection()
+    // A fresh navigation anywhere but Analysis abandons the scoped
+    // editor's return context (Back uses goBack, not goTab).
+    if (t !== 'analysis') setPendingReturn(null)
     setTab(t)
     setTabStack((prev) => (replace ? [t] : prev[prev.length - 1] === t ? prev : [...prev, t]))
     setMoreOpen(false)
@@ -1146,11 +1174,38 @@ export default function App() {
 
   const goBack = () => {
     haptics.tap()
+    const dest = tabStack.length > 1 ? tabStack[tabStack.length - 2] : null
+    if (dest) applyPendingReturn(dest)
     setTabStack((prev) => {
       if (prev.length <= 1) return prev
       const next = prev.slice(0, -1)
       setTab(next[next.length - 1])
       return next
+    })
+  }
+
+  // Open Analysis with the bucket editor scoped to the source
+  // goal/holding (fault 35), remembering where Back should land.
+  const openBucketEditor = (
+    focus: BucketFocus,
+    source: { tab: 'goals' | 'holdings'; goalId?: string; holdingId?: string; label: string } | null,
+  ) => {
+    pendingFocusScrollRef.current = true
+    bucketFocusNonceRef.current += 1
+    setBucketFocus({ focus, nonce: bucketFocusNonceRef.current })
+    setPendingReturn(source)
+    goTab('analysis')
+  }
+
+  const returnToSource = () => {
+    if (!pendingReturn) return
+    const dest = pendingReturn.tab
+    applyPendingReturn(dest)
+    haptics.tap()
+    setTab(dest)
+    setTabStack((prev) => {
+      const idx = prev.lastIndexOf(dest)
+      return idx >= 0 ? prev.slice(0, idx + 1) : [dest]
     })
   }
 
@@ -1543,10 +1598,11 @@ export default function App() {
           <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: '#192840', color: 'var(--text)' }} role="alert">
             <p><b>This device and your cloud account have different data.</b> Nothing has been overwritten. This device: {state.holdings.length} holdings, {state.goals.length} goals. Cloud: {syncConflict.cloud.holdings.length} holdings, {syncConflict.cloud.goals.length} goals{syncConflict.updatedAt ? `, saved ${fmtLocalDate(syncConflict.updatedAt)}` : ''}.</p>
             <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44, background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => applyCloudState(syncConflict.cloud, syncConflict.updatedAt)}>
-                Use cloud copy
+              <button type="button" className="rounded-full px-4 py-2 text-left text-xs font-bold" style={{ minHeight: 44, maxWidth: '100%', whiteSpace: 'normal', background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => applyCloudState(syncConflict.cloud, syncConflict.updatedAt)}>
+                <span className="block">Use cloud copy</span>
+                <span className="block font-normal">Downloads the cloud data, discarding this device's changes.</span>
               </button>
-              <button type="button" className="rounded-full border px-4 py-2 text-xs font-bold" style={{ minHeight: 44, borderColor: 'var(--accent-border)' }} onClick={() => {
+              <button type="button" className="rounded-full border px-4 py-2 text-left text-xs font-bold" style={{ minHeight: 44, maxWidth: '100%', whiteSpace: 'normal', borderColor: 'var(--accent-border)' }} onClick={() => {
                 const local = stateRef.current
                 syncConflictRef.current = null
                 setSyncConflict(null)
@@ -1554,7 +1610,8 @@ export default function App() {
                 dirtyRef.current = true
                 void pushCloudState(local)
               }}>
-                Keep this device
+                <span className="block">Keep this device &amp; sync to cloud</span>
+                <span className="block font-normal">Uploads this device's data, replacing the cloud copy. Sync then continues automatically.</span>
               </button>
               <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44 }} onClick={() => {
                 const blob = new Blob([exportJson(stateRef.current)], { type: 'application/json' })
@@ -1659,11 +1716,17 @@ export default function App() {
               mcAssumptions={mcAssumptions}
               onUpdateMcAssumptions={setMcAssumptions}
               onUpdateGoals={setGoals}
-              onManageBuckets={(bucketId) => {
-                pendingFocusScrollRef.current = true
-                setFocusBucketId(bucketId ?? null)
-                setFocusBucketsNonce((n) => n + 1)
-                goTab('analysis')
+              restoreGoalId={restoreGoalId}
+              onRestoreGoalConsumed={() => setRestoreGoalId(null)}
+              onManageBuckets={(focus) => {
+                const goal = focus.goalId
+                  ? state.goals.find((g) => g.id === focus.goalId)
+                  : undefined
+                openBucketEditor(focus, {
+                  tab: 'goals',
+                  goalId: goal && focus.returnToDetail ? goal.id : undefined,
+                  label: goal && focus.returnToDetail ? goal.name : 'Goals',
+                })
               }}
               onOpenBreakGlass={() => goTab('emergency')}
           />
@@ -1701,11 +1764,15 @@ export default function App() {
             }}
             onAddHolding={handleAddHolding}
             onRefreshHoldingNav={refreshHoldingNav}
-            onManageBuckets={() => {
-              pendingFocusScrollRef.current = true
-              setFocusBucketId(null)
-              setFocusBucketsNonce((n) => n + 1)
-              goTab('analysis')
+            onManageBuckets={(focus) => {
+              const holding = focus.holdingId
+                ? state.holdings.find((h) => h.id === focus.holdingId)
+                : undefined
+              openBucketEditor(focus, {
+                tab: 'holdings',
+                holdingId: holding && focus.returnToDetail ? holding.id : undefined,
+                label: holding && focus.returnToDetail ? holding.name : 'Holdings',
+              })
             }}
             onImportCas={() => goTab('cas', 'primary')}
             forceAdd={holdingsForceAdd}
@@ -1743,10 +1810,17 @@ export default function App() {
             buckets={state.buckets ?? []}
             onUpdateBuckets={setBuckets}
             redeemHoldingId={redeemHoldingId}
-            focusBucketsNonce={focusBucketsNonce}
-            focusBucketId={focusBucketId}
+            bucketFocus={bucketFocus}
+            onBucketFocusConsumed={() => setBucketFocus(null)}
             focusTaxNonce={focusTaxNonce}
+            onTaxFocusConsumed={() => setFocusTaxNonce(0)}
             focusRedeemNonce={focusRedeemNonce}
+            onRedeemFocusConsumed={() => {
+              setFocusRedeemNonce(0)
+              setRedeemHoldingId(null)
+            }}
+            returnLabel={pendingReturn ? `Back to ${pendingReturn.label}` : undefined}
+            onReturnToSource={pendingReturn ? returnToSource : undefined}
             onImportCas={() => goTab('cas', 'primary')}
           />
         )}
