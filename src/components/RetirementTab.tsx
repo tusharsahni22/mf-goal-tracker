@@ -1,8 +1,15 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Allocations, Goal, Holding } from '../lib/types'
 import { computeGoalStats } from '../lib/goals'
 import { projectRange, projectValue, survivalPctLabel } from '../lib/analysis'
-import { fmtDate, inr, inrShort, localDateString } from '../lib/format'
+import { fmtDate, inr, inrShort, localDateString, monthsUntil } from '../lib/format'
+import {
+  detectedMonthlySipForGoal,
+  effectiveMonthlySip,
+  goalPickerState,
+  retirementDateFor,
+  retirementVerdictLine,
+} from '../lib/retirementPlanner'
 import {
   DEFAULT_MC_ASSUMPTIONS,
   goalMonteCarloInputs,
@@ -83,6 +90,24 @@ export default function RetirementTab({
 
   const [pickGoalId, setPickGoalId] = useState('')
   const [planToAge, setPlanToAge] = useState(85)
+  // Monthly SIP override for the planner (null = use detected/planned).
+  // Persisted like retire age so the assumption survives leaving the screen.
+  const [sipOverride, setSipOverride] = useState<number | null>(() => {
+    try {
+      const raw = localStorage.getItem('mf-goal-tracker-retirement-sip-override')
+      return raw == null ? null : Math.max(0, Number(raw) || 0)
+    } catch {
+      return null
+    }
+  })
+  useEffect(() => {
+    try {
+      if (sipOverride == null) localStorage.removeItem('mf-goal-tracker-retirement-sip-override')
+      else localStorage.setItem('mf-goal-tracker-retirement-sip-override', String(sipOverride))
+    } catch {
+      /* storage unavailable — override still applies for this visit */
+    }
+  }, [sipOverride])
   const [inputsOpen, setInputsOpen] = useState(false)
   const [tableOpen, setTableOpen] = useState(false)
   // Bumping this re-runs the Monte Carlo below (same shared seed, so the
@@ -96,9 +121,27 @@ export default function RetirementTab({
   // picker can turn an undefined goal into a defined one without remounting,
   // and hooks after the return would change the hook count mid-life (React
   // error #310, Dec 2026). Derived values use safe defaults until then.
-  const sip = goal?.monthlySip ?? 0
-  const monthsLeft = s?.monthsLeft ?? 0
+  // ONE retirement date for the whole planner: the day he turns retireAge.
+  // The goal's stored target date may differ (shown plainly, never silently
+  // mixed in) — months left, withdrawal start and pot-at-retirement all run
+  // to this date.
+  const plannerDate = retirementDateFor(dateOfBirth, retireAge)
+  const monthsLeft = monthsUntil(plannerDate)
   const yearsLeft = Math.max(0, Math.ceil(monthsLeft / 12))
+  // Monthly contribution assumed until retirement: his override if set,
+  // else the larger of the goal's planned SIP and the SIPs actually running
+  // into this goal's holdings. Before this fix only the planned field was
+  // used, so a ₹0 planned SIP silently simulated no contributions at all.
+  const plannedSip = goal?.monthlySip ?? 0
+  const detectedSip = useMemo(
+    () => (goal ? detectedMonthlySipForGoal(holdings, allocations, goal.id) : { total: 0, entries: [] }),
+    [goal, holdings, allocations],
+  )
+  const { amount: sip, source: sipSource } = effectiveMonthlySip({
+    planned: plannedSip,
+    detected: detectedSip.total,
+    override: sipOverride,
+  })
   const range = projectRange(s?.current ?? 0, sip, monthsLeft)
   const shortfall = goal ? Math.max(0, goal.targetAmount - range.expected) : 0
   const startYear = new Date().getFullYear()
@@ -128,8 +171,10 @@ export default function RetirementTab({
     monthlyWithdrawalAtRetirement: number
     retYears: number
   } = useMemo(() => {
-    // Same shared inputs (and seed) as the Goals tab, so the median pot at
-    // retirement is identical in both views.
+    // Same shared seed and blended assumptions as the Goals tab. The planner
+    // deliberately runs to the retire-age date with the effective SIP
+    // (detected/override), so its median can differ from the Goals tab's
+    // goal-target-date figure — the screen labels both dates and the SIP.
     if (!goal || !s) {
       return {
         mc: {
@@ -149,7 +194,7 @@ export default function RetirementTab({
       }
     }
     const inputs = goalMonteCarloInputs(goal, holdings, allocations, mcAssumptions)
-    const accMonths = s.monthsLeft
+    const accMonths = monthsLeft
     const retYears = Math.max(1, planToAge - retireAge)
     const retMonths = retYears * 12
     const inf = Math.max(0, inflationPct) / 100
@@ -157,7 +202,7 @@ export default function RetirementTab({
       monthlyExpenseToday * Math.pow(1 + inf, accMonths / 12)
     const mc = runRetirementMonteCarlo({
       current: inputs.current,
-      monthlySip: inputs.monthlySip,
+      monthlySip: sip,
       accumulationMonths: accMonths,
       retirementMonths: retMonths,
       monthlyWithdrawalAtRetirement,
@@ -168,11 +213,12 @@ export default function RetirementTab({
     })
     return { mc, blended: { returnPct: inputs.returnPct, volPct: inputs.volPct }, monthlyWithdrawalAtRetirement, retYears }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [holdings, allocations, goal, mcAssumptions, s?.monthsLeft, s?.current, sip, planToAge, retireAge, inflationPct, monthlyExpenseToday, recalcKey])
+  }, [holdings, allocations, goal, mcAssumptions, monthsLeft, s?.current, sip, planToAge, retireAge, inflationPct, monthlyExpenseToday, recalcKey])
 
   if (!goal || !s) {
+    const picker = goalPickerState(undefined, pickGoalId)
     return (
-      <div className="card p-5">
+      <div className="card p-5" style={{ marginBottom: 96 }}>
         <h2 className="text-base font-semibold" style={{ color: 'var(--text)' }}>Retirement Planner</h2>
         {goals.length === 0 ? (
           <p className="mt-2 text-sm" style={{ color: 'var(--text-2)' }}>
@@ -196,13 +242,13 @@ export default function RetirementTab({
               </div>
               <button
                 type="button"
-                disabled={!pickGoalId}
+                disabled={!picker.canSet}
                 onClick={() =>
                   onUpdateGoals(
                     goals.map((g) => ({ ...g, isRetirement: g.id === pickGoalId ? true : undefined })),
                   )
                 }
-                className="btn-primary self-end text-sm"
+                className="btn-primary self-end text-sm disabled:opacity-50"
               >
                 Set as retirement goal
               </button>
@@ -217,21 +263,47 @@ export default function RetirementTab({
   const survival = survivalPctLabel(verdict.mc.survivalPct)
 
   const verdictTone = verdict.mc.survivalPct >= 80 ? 'green' : verdict.mc.survivalPct >= 50 ? 'amber' : 'red'
+  const picker = goalPickerState(goal.id, pickGoalId)
+  const verdictLine = retirementVerdictLine({
+    survivalPct: verdict.mc.survivalPct,
+    medianShortfallAge: verdict.mc.medianShortfallAge,
+    planToAge,
+    retireAge,
+  })
+  const sipAssumption =
+    sipSource === 'detected'
+      ? `Includes ${inr(sip)}/mo SIPs until retirement — detected from the SIPs running into this goal.`
+      : sipSource === 'planned'
+        ? `Includes the planned ${inr(sip)}/mo SIP until retirement.`
+        : sipSource === 'override'
+          ? sip > 0
+            ? `Includes ${inr(sip)}/mo SIPs until retirement — the amount you set in Your inputs.`
+            : 'Includes no monthly SIP — the amount you set in Your inputs is ₹0, so the pot grows by returns alone.'
+          : 'Includes no monthly SIP — none is running into this goal and none is planned, so the pot grows by returns alone. Set one in Your inputs.'
+  const goalDateDiffers = goal.targetDate !== plannerDate
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" style={{ paddingBottom: 96 }}>
       {/* Prototype Hero: Retirement pot today */}
       <div>
         <div className="gt-hero-label">Retirement pot today</div>
         <div className="gt-hero-num">{inr(s.current)}</div>
-        <p className="gt-sub" style={{ marginTop: 8 }}>
-          Target {inrShort(goal.targetAmount)} by {fmtDate(goal.targetDate)} · retire at {retireAge} ({s.monthsLeft} months left) · {s.holdingCount} holdings
+        <p className="gt-sub" style={{ marginTop: 8, overflowWrap: 'break-word' }}>
+          Retire at {retireAge} on {fmtDate(plannerDate)} ({monthsLeft} months left) · target{' '}
+          {inrShort(goal.targetAmount)} · {s.holdingCount} holdings
         </p>
+        {goalDateDiffers && (
+          <p className="gt-sub" style={{ marginTop: 4, overflowWrap: 'break-word' }}>
+            Goal target date is {fmtDate(goal.targetDate)}, but you turn {retireAge} on{' '}
+            {fmtDate(plannerDate)} — this planner uses {fmtDate(plannerDate)} everywhere.
+          </p>
+        )}
         <div className={`gt-banner ${verdictTone}`}>
-          <b>{survival} corpus survives to age {planToAge}</b>
+          <b>{verdictLine}</b>
           <p>
-            Of {pathsLabel} simulated paths, the corpus lasts to age {planToAge} in {survival} of them.
-            Assumes blended {verdict.blended.returnPct.toFixed(1)}% return, {verdict.blended.volPct.toFixed(1)}% swings,{' '}
+            Survival rate {survival}: of {pathsLabel} simulated paths, the corpus lasts to age{' '}
+            {planToAge} in {survival} of them. {sipAssumption} Assumes blended{' '}
+            {verdict.blended.returnPct.toFixed(1)}% return, {verdict.blended.volPct.toFixed(1)}% swings,{' '}
             {inflationPct}% inflation.
           </p>
         </div>
@@ -249,14 +321,14 @@ export default function RetirementTab({
         <div className="gt-row">
           <span className="main">
             <b>Median pot at retirement</b>
-            <span>10th: {inrShort(verdict.mc.p10AtRetirement)} · 90th: {inrShort(verdict.mc.p90AtRetirement)}</span>
+            <span>At age {retireAge} on {fmtDate(plannerDate)} · 10th: {inrShort(verdict.mc.p10AtRetirement)} · 90th: {inrShort(verdict.mc.p90AtRetirement)}</span>
           </span>
           <span className="amt"><b>{inrShort(verdict.mc.p50AtRetirement)}</b></span>
         </div>
         <div className="gt-row">
           <span className="main">
             <b>Starting withdrawal / mo</b>
-            <span>{inr(monthlyExpenseToday)}/mo today at {inflationPct}% inflation</span>
+            <span>From {fmtDate(plannerDate)} · {inr(monthlyExpenseToday)}/mo today at {inflationPct}% inflation</span>
           </span>
           <span className="amt"><b>{inr(verdict.monthlyWithdrawalAtRetirement)}</b></span>
         </div>
@@ -274,19 +346,28 @@ export default function RetirementTab({
         <ul className="mt-2 list-disc space-y-1.5 pl-5 text-sm leading-relaxed" style={{ color: 'var(--text-2)' }}>
           {shortfall > 0 ? (
             <li>
-              At a fixed 11% return your pot lands at {inrShort(range.expected)} — {inrShort(shortfall)} short
-              of the {inrShort(goal.targetAmount)} target.
+              At a fixed 11% return with {inr(sip)}/mo going in, your pot lands at {inrShort(range.expected)} by{' '}
+              {fmtDate(plannerDate)} — {inrShort(shortfall)} short of the {inrShort(goal.targetAmount)} target.
             </li>
           ) : (
             <li>
-              At a fixed 11% return your pot lands at {inrShort(range.expected)}, covering the{' '}
-              {inrShort(goal.targetAmount)} target.
+              At a fixed 11% return with {inr(sip)}/mo going in, your pot lands at {inrShort(range.expected)} by{' '}
+              {fmtDate(plannerDate)}, covering the {inrShort(goal.targetAmount)} target.
             </li>
           )}
           {s.gap > 0 && (
             <li>
-              Your planned SIP is {sip > 0 ? `${inr(sip)}/mo` : '₹0/mo'}; the SIP needed is{' '}
-              {inr(s.sipAt10)}/mo at 10% p.a. — putting in more each month closes the gap fastest.
+              This planner assumes {inr(sip)}/mo until retirement
+              {sipSource === 'detected'
+                ? ' (your running SIPs into this goal)'
+                : sipSource === 'planned'
+                  ? ' (the planned SIP on the goal)'
+                  : sipSource === 'override'
+                    ? ' (the amount you set below)'
+                    : ' (nothing running or planned)'}
+              ; the SIP needed to reach {inrShort(goal.targetAmount)} by the goal date{' '}
+              {fmtDate(goal.targetDate)} is {inr(s.sipAt10)}/mo at 10% p.a. — putting in more each month
+              closes the gap fastest.
             </li>
           )}
           <li>
@@ -299,9 +380,9 @@ export default function RetirementTab({
           </li>
         </ul>
         <p className="mt-2 text-xs leading-relaxed" style={{ color: 'var(--muted)' }}>
-          * SIP needed assumes 10% p.a. and equal monthly SIPs, on top of the current pot. Projections are
-          illustrative, not predictions — and they use the planned SIP only, so a ₹0 planned SIP means the
-          pot grows by returns alone.
+          * SIP needed assumes 10% p.a. and equal monthly SIPs to the goal date, on top of the current pot.
+          Projections are illustrative, not predictions. The monthly SIP above runs until {fmtDate(plannerDate)};
+          change it in &ldquo;Your inputs&rdquo; to see the effect.
         </p>
       </div>
 
@@ -314,26 +395,28 @@ export default function RetirementTab({
           summary={
             <span>
               <span className="block text-base font-semibold" style={{ color: 'var(--text)' }}>Your inputs</span>
-              <span className="mt-0.5 block text-xs" style={{ color: 'var(--muted)' }}>
-                Retire {retireAge} · plan to {planToAge} · spend {inr(monthlyExpenseToday)}/mo · inflation {inflationPct}%
+              <span className="mt-0.5 block min-w-0 text-xs leading-relaxed" style={{ color: 'var(--muted)', overflowWrap: 'break-word' }}>
+                Retire {retireAge} · plan to {planToAge} · spend {inr(monthlyExpenseToday)}/mo · SIP {inr(sip)}/mo · inflation {inflationPct}%
               </span>
             </span>
           }
         >
           <div className="mt-3">
             <SheetSelect
-              value={pickGoalId}
+              value={picker.selectedId}
               options={goals.map((g) => ({ value: g.id, label: g.name }))}
               onChange={setPickGoalId}
               label="Retirement goal"
               placeholder="Choose a goal…"
             />
             <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
-              Current retirement goal: {goal.name}. Pick another goal and set it to switch the planner over.
+              {picker.canSet
+                ? `Current retirement goal: ${goal.name}. Tap the button to switch the planner over.`
+                : `${goal.name} is your retirement goal. Pick another goal to switch the planner over.`}
             </p>
             <button
               type="button"
-              disabled={!pickGoalId}
+              disabled={!picker.canSet}
               onClick={() =>
                 onUpdateGoals(
                   goals.map((g) => ({ ...g, isRetirement: g.id === pickGoalId ? true : undefined })),
@@ -345,19 +428,19 @@ export default function RetirementTab({
             </button>
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <label className="text-xs" style={{ color: 'var(--muted)' }}>
+          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
               Date of birth
               <input
                 type="date"
                 value={dateOfBirth}
                 onChange={(e) => e.target.value && onUpdateDateOfBirth(e.target.value)}
-                className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
               <span className="mt-0.5 block text-[11px]" style={{ color: 'var(--muted)' }}>You are {currentAge} today.</span>
             </label>
-            <label className="text-xs" style={{ color: 'var(--muted)' }}>
+            <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
               Retire age
               <input
                 type="number"
@@ -365,11 +448,11 @@ export default function RetirementTab({
                 max={85}
                 value={retireAge}
                 onChange={(e) => onUpdateRetireAge(Math.max(currentAge + 1, Number(e.target.value) || 50))}
-                className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
             </label>
-            <label className="text-xs" style={{ color: 'var(--muted)' }}>
+            <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
               Plan until age
               <input
                 type="number"
@@ -377,11 +460,11 @@ export default function RetirementTab({
                 max={105}
                 value={planToAge}
                 onChange={(e) => setPlanToAge(Math.max(retireAge + 1, Number(e.target.value) || 85))}
-                className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
             </label>
-            <label className="text-xs" style={{ color: 'var(--muted)' }}>
+            <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
               Monthly spend today (₹)
               <input
                 type="number"
@@ -389,11 +472,44 @@ export default function RetirementTab({
                 step={1000}
                 value={monthlyExpenseToday}
                 onChange={(e) => onUpdateMonthlyExpense(Math.max(0, Number(e.target.value) || 0))}
-                className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
             </label>
-            <label className="text-xs" style={{ color: 'var(--muted)' }}>
+            <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
+              Monthly SIP until retirement (₹)
+              <input
+                type="number"
+                min={0}
+                step={500}
+                value={sip}
+                onChange={(e) => setSipOverride(Math.max(0, Number(e.target.value) || 0))}
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
+                style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
+              />
+              <span className="mt-0.5 block text-[11px] leading-relaxed" style={{ color: 'var(--muted)' }}>
+                {sipSource === 'detected' &&
+                  `Detected from the SIPs running into this goal (${detectedSip.entries.length} SIP${detectedSip.entries.length === 1 ? '' : 's'}). Edit to try a different amount.`}
+                {sipSource === 'planned' &&
+                  `The planned SIP on the goal${detectedSip.total > 0 ? ` (running SIPs detected: ${inr(detectedSip.total)}/mo)` : ''}. Edit to try a different amount.`}
+                {sipSource === 'none' &&
+                  'No SIP is running into this goal and none is planned. Type an amount to see what it would do.'}
+                {sipSource === 'override' && (
+                  <>
+                    Your amount for this planner.{' '}
+                    <button
+                      type="button"
+                      onClick={() => setSipOverride(null)}
+                      className="font-medium underline"
+                      style={{ color: 'var(--primary)' }}
+                    >
+                      Reset to {detectedSip.total > 0 ? `detected ${inr(detectedSip.total)}/mo` : plannedSip > 0 ? `planned ${inr(plannedSip)}/mo` : '₹0'}
+                    </button>
+                  </>
+                )}
+              </span>
+            </label>
+            <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
               Inflation (% p.a.)
               <input
                 type="number"
@@ -401,7 +517,7 @@ export default function RetirementTab({
                 step={0.5}
                 value={inflationPct}
                 onChange={(e) => onUpdateInflationPct(Math.max(0, Number(e.target.value) || 0))}
-                className="mt-1 w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
+                className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
             </label>
@@ -424,7 +540,7 @@ export default function RetirementTab({
                           [cls]: { ...mcAssumptions[cls], returnPct: Number(e.target.value) || 0 },
                         })
                       }
-                      className="mt-0.5 w-full rounded border px-2 py-1 text-xs font-semibold"
+                      className="mt-0.5 box-border w-full min-w-0 max-w-full rounded border px-2 py-1 text-xs font-semibold"
                       style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
                     />
                   </label>
@@ -441,7 +557,7 @@ export default function RetirementTab({
                           [cls]: { ...mcAssumptions[cls], volPct: Math.max(0, Number(e.target.value) || 0) },
                         })
                       }
-                      className="mt-0.5 w-full rounded border px-2 py-1 text-xs font-semibold"
+                      className="mt-0.5 box-border w-full min-w-0 max-w-full rounded border px-2 py-1 text-xs font-semibold"
                       style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
                     />
                   </label>
@@ -475,7 +591,7 @@ export default function RetirementTab({
                 {tableOpen ? 'Hide year-by-year table' : 'Show year-by-year table'}
               </span>
               <span className="mt-0.5 block text-xs" style={{ color: 'var(--muted)' }}>
-                Value at each year-end at the planned SIP of {sip > 0 ? `${inr(sip)}/mo` : '₹0/mo'} — 8% / 11% /
+                Value at each year-end with {inr(sip)}/mo going in — 8% / 11% /
                 14% p.a. The target is {inrShort(goal.targetAmount)}.
               </span>
             </span>
