@@ -54,6 +54,7 @@ import SipsTab from './components/SipsTab'
 import FamilyView from './components/FamilyView'
 import YearReview from './components/YearReview'
 import InterestRatesTab from './components/InterestRatesTab'
+import MoneySaverTab from './components/MoneySaverTab'
 import { extractSipsFromHoldings } from './lib/sips'
 import { useDismissedBanner } from './lib/useDismissedBanner'
 
@@ -73,6 +74,7 @@ type Tab =
   | 'sips'
   | 'year'
   | 'rates'
+  | 'saver'
 
 const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
   { id: 'dashboard', label: 'Home', short: 'Home', kicker: 'MF Goal Tracker' },
@@ -90,9 +92,10 @@ const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
   { id: 'buylist', label: 'Payday buy list', short: 'Buy list', kicker: 'Home' },
   { id: 'sips', label: 'SIPs · next 30 days', short: 'SIPs', kicker: 'Home' },
   { id: 'year', label: 'Year in review', short: 'Review', kicker: 'Home' },
+  { id: 'saver', label: 'Money saver', short: 'Saver', kicker: 'More · Money tools' },
 ]
 
-const MORE_TABS: Tab[] = ['retirement', 'expenses', 'emergency', 'family', 'holdings', 'year', 'cas', 'backup', 'rates']
+const MORE_TABS: Tab[] = ['saver', 'retirement', 'expenses', 'emergency', 'family', 'holdings', 'year', 'cas', 'backup', 'rates']
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis', 'more']
 
 type Theme = 'light' | 'dark'
@@ -1710,6 +1713,25 @@ export default function App() {
             interestRates={state.interestRates}
             onSaveRates={(rates) => update({ interestRates: rates })}
             onShowNotice={(msg) => showNotice(msg)}
+          />
+        )}
+        {tab === 'saver' && (
+          <MoneySaverTab
+            holdings={state.holdings}
+            goals={state.goals}
+            allocations={state.allocations}
+            buckets={state.buckets ?? []}
+            nominees={state.nominees}
+            fdTdsRate={state.fdTdsPref?.rate}
+            monthlyExpense={expenseIsAssumed ? null : monthlyExpenseToday}
+            onSaveMonthlyExpense={updateMonthlyExpense}
+            onOpenHolding={(id) => {
+              pendingFocusScrollRef.current = true
+              setFocusHoldingId(id)
+              goTab('holdings')
+            }}
+            onOpenGoals={() => goTab('goals')}
+            onOpenAnalysis={() => goTab('analysis')}
           />
         )}
         {tab === 'more' && (

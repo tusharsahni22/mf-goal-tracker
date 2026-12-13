@@ -5,6 +5,7 @@ import { inr } from '../lib/format'
 import { resolveInterestRates } from '../lib/rates'
 
 export type MoreTarget =
+  | 'saver'
   | 'retirement'
   | 'expenses'
   | 'goals'
@@ -146,6 +147,7 @@ export default function MoreTab({
 
       <div className="gt-menu-group">Money tools</div>
       <div className="gt-rows">
+        {row('saver', 'spark', 'green', 'Money saver', 'Save tax, cut costs, protect family — 8 checks', 'New')}
         {row('emergency', 'shield', 'red', 'Emergency cash', 'Break-glass redemption order', 'New')}
         {row('family', 'users', 'blue', 'Family view', 'Read-only page for family', 'New')}
         {row('holdings', 'layers', 'gold', 'Holdings', `${holdingsCount} holdings · ${folioCount} folios · broker tags`)}
