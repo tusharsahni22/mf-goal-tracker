@@ -1669,7 +1669,9 @@ export default function AnalysisTab({
                   </div>
                 ))}
             </div>
-            <button type="button" className="gt-btn" style={{ marginTop: 14 }} onClick={() => setShowUnassignedDetail(false)}>Close</button>
+            <div className="gt-sheet-actions">
+              <button type="button" className="gt-btn" onClick={() => setShowUnassignedDetail(false)}>Close</button>
+            </div>
           </div>
         </div>,
         document.body,
@@ -1770,6 +1772,7 @@ export default function AnalysisTab({
                   </span>
                 </div>
               </div>
+              <div className="gt-sheet-actions">
               <div className="gt-btn-row">
                 <button
                   type="button"
@@ -1799,6 +1802,7 @@ export default function AnalysisTab({
                 >
                   Close
                 </button>
+              </div>
               </div>
             </div>
           </div>,
@@ -2068,10 +2072,10 @@ export default function AnalysisTab({
                   style={{ width: `${selectedHoldings.length > 0 ? 100 : 0}%` }}
                 />
               </div>
-              <p className="gt-sub" style={{ marginTop: 8 }}>
+              <div className="gt-sheet-actions">
+              <p className="gt-sub">
                 {hint}
               </p>
-
               <button type="button" className="gt-btn" disabled={!canSave} onClick={saveDraft}>
                 {bucketDraft.id ? 'Save changes' : 'Create bucket'}
               </button>
@@ -2100,6 +2104,7 @@ export default function AnalysisTab({
                   Delete bucket
                 </button>
               )}
+              </div>
             </div>
           </div>,
           document.body,
@@ -2438,6 +2443,7 @@ export default function AnalysisTab({
             ) : (
               <p className="gt-sub mt-4">Enter a redemption amount above ₹0 to preview FIFO gains and tax.</p>
             )}
+            <div className="gt-sheet-actions">
             <button
               type="button"
               className="gt-btn"
@@ -2458,6 +2464,7 @@ export default function AnalysisTab({
             >
               Close
             </button>
+            </div>
           </div>
         </div>,
         document.body,

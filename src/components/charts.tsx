@@ -1,5 +1,6 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import type { SeriesPoint } from '../lib/charts'
+import { placeChartTooltipWithOverflow } from '../lib/chartTooltip'
 
 /**
  * Hand-rolled SVG charts (no chart library — keeps the bundle small and fast on
@@ -20,6 +21,40 @@ function useWidth() {
     return () => ro.disconnect()
   }, [])
   return { ref, w: Math.max(w, 280) }
+}
+
+/**
+ * Measured tooltip size for placement. First render uses an estimate;
+ * the layout effect corrects it before paint once the box is in the DOM.
+ */
+function useTipSize(estimate: { w: number; h: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [size, setSize] = useState(estimate)
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const r = el.getBoundingClientRect()
+    if (r.width > 0 && (Math.abs(r.width - size.w) > 1 || Math.abs(r.height - size.h) > 1)) {
+      setSize({ w: r.width, h: r.height })
+    }
+  })
+  return { ref, size }
+}
+
+/** Touch tooltip stays until a tap outside the chart (12 Dec rule). */
+function useOutsideClear(
+  ref: React.RefObject<HTMLElement>,
+  active: boolean,
+  clear: () => void,
+) {
+  useEffect(() => {
+    if (!active) return
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) clear()
+    }
+    document.addEventListener('pointerdown', onDown)
+    return () => document.removeEventListener('pointerdown', onDown)
+  }, [ref, active, clear])
 }
 
 function niceTicks(min: number, max: number, count = 4): number[] {
@@ -85,6 +120,8 @@ export function LineChart({
   const { ref, w } = useWidth()
   const gid = useId()
   const [sel, setSel] = useState<number | null>(null)
+  const tip = useTipSize({ w: 190, h: 96 })
+  useOutsideClear(ref, sel != null, () => setSel(null))
   const padL = 46
   const padR = 12
   const padT = 12
@@ -160,7 +197,28 @@ export function LineChart({
   const selPoints = selX != null ? series.map((s) => pointAtX(s.points, selX)) : []
   const valFmt = tooltipYFmt ?? yFmt
   const selLeftPx = selX != null ? X(selX) : null
-  const tipOnLeft = selLeftPx != null && selLeftPx > w * 0.62
+  // Tooltip never covers the touched point/markers/nearby line: avoid the
+  // marker span widened to the highest/lowest line point beside the touch.
+  const tipPos =
+    selLeftPx != null
+      ? (() => {
+          const reach = 48 // line immediately beside the point, not the whole tooltip width
+          const nearYs = series.flatMap((s) =>
+            s.points.filter((p) => Math.abs(X(p.x) - selLeftPx) <= reach).map((p) => Y(p.y)),
+          )
+          const markerYs = selPoints.filter(Boolean).map((p) => Y(p!.y))
+          const ys = nearYs.length > 0 ? nearYs : markerYs
+          return placeChartTooltipWithOverflow({
+            pointX: selLeftPx,
+            avoidTop: Math.min(...ys),
+            avoidBottom: Math.max(...ys),
+            chartW: w,
+            chartH: height,
+            tipW: tip.size.w,
+            tipH: tip.size.h,
+          })
+        })()
+      : null
   return (
     <div>
       <div ref={ref} className="relative w-full">
@@ -237,17 +295,38 @@ export function LineChart({
               {series.map((s, idx) => {
                 const p = selPoints[idx]
                 if (!p) return null
-                return <circle key={s.label} cx={X(p.x)} cy={Y(p.y)} r="4.5" fill={s.color} stroke="var(--bg-base)" strokeWidth="2" />
+                return (
+                  <g key={s.label}>
+                    <circle cx={X(p.x)} cy={Y(p.y)} r="8.5" fill="none" stroke={s.color} strokeWidth="1.8" />
+                    <circle cx={X(p.x)} cy={Y(p.y)} r="4.5" fill={s.color} stroke="var(--bg-base)" strokeWidth="2" />
+                  </g>
+                )
               })}
+              <text
+                x={Math.min(Math.max(X(selX), padL + 34), w - padR - 34)}
+                y={height - 8}
+                textAnchor="middle"
+                fontSize="10.5"
+                fontWeight="800"
+                fill="var(--primary)"
+                stroke="var(--bg-base)"
+                strokeWidth="3.5"
+                paintOrder="stroke"
+              >
+                {xFmt(selX)}
+              </text>
             </g>
           )}
         </svg>
-        {sel != null && selX != null && selLeftPx != null && (
+        {sel != null && selX != null && selLeftPx != null && tipPos != null && (
           <div
-            className="pointer-events-none absolute top-2 z-10 rounded-xl border px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+            ref={tip.ref}
+            data-chart-tip={tipPos.side}
+            className="pointer-events-none absolute z-10 rounded-xl border px-3 py-2 text-xs shadow-lg backdrop-blur-md"
             style={{
-              left: tipOnLeft ? undefined : Math.min(Math.max(8, selLeftPx + 10), Math.max(8, w - 190)),
-              right: tipOnLeft ? Math.max(8, w - selLeftPx + 10) : undefined,
+              left: tipPos.left,
+              top: tipPos.top,
+              maxWidth: 240,
               background: 'var(--bg-surface)',
               borderColor: 'var(--border-strong)',
               color: 'var(--text)',
@@ -261,9 +340,9 @@ export function LineChart({
               if (!pt) return null
               return (
                 <div key={s.label} className="flex items-center justify-between gap-3">
-                  <span className="flex items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
-                    <span className="inline-block h-2 w-2 rounded-full" style={{ background: s.color }} />
-                    {s.label}
+                  <span className="flex min-w-0 items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
+                    <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: s.color }} />
+                    <span className="truncate">{s.label}</span>
                   </span>
                   <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
                     {valFmt(pt.y)}
@@ -477,6 +556,8 @@ export function GroupedBars({
   const { ref, w } = useWidth()
   const patternId = useId().replace(/[^a-zA-Z0-9]/g, '')
   const [sel, setSel] = useState<number | null>(null)
+  const tip = useTipSize({ w: 180, h: 80 })
+  useOutsideClear(ref, sel != null, () => setSel(null))
   const padL = 46
   const padR = 12
   const padT = 10
@@ -502,7 +583,18 @@ export function GroupedBars({
   const maxLabels = w < 420 ? 4 : 6
   const labelStep = Math.max(1, Math.ceil(groups.length / maxLabels))
   const selCx = sel != null ? padL + slot * sel + slot / 2 : null
-  const selOnLeft = selCx != null && selCx > w * 0.62
+  const tipPos =
+    sel != null && groups[sel] && selCx != null
+      ? placeChartTooltipWithOverflow({
+          pointX: selCx,
+          avoidTop: Math.min(...groups[sel].bars.map((b) => Math.min(Y(b.value), zeroY))),
+          avoidBottom: Math.max(...groups[sel].bars.map((b) => Math.max(Y(b.value), zeroY))),
+          chartW: w,
+          chartH: height,
+          tipW: tip.size.w,
+          tipH: tip.size.h,
+        })
+      : null
   return (
     <div>
       <div ref={ref} className="relative w-full">
@@ -510,9 +602,15 @@ export function GroupedBars({
           width={w}
           height={height}
           onMouseLeave={() => setSel(null)}
+          onPointerMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect()
+            const mx = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w
+            const idx = Math.floor((mx - padL) / Math.max(1, slot))
+            if (idx >= 0 && idx < groups.length) setSel(idx)
+          }}
           role="img"
           aria-label="Bar chart — hover or tap a month to see values"
-          style={{ display: 'block' }}
+          style={{ display: 'block', touchAction: 'pan-y' }}
         >
           <defs>
             <pattern id={patternId} width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
@@ -587,12 +685,15 @@ export function GroupedBars({
             )
           })}
         </svg>
-        {sel != null && groups[sel] && selCx != null && (
+        {sel != null && groups[sel] && selCx != null && tipPos != null && (
           <div
-            className="pointer-events-none absolute top-2 z-10 rounded-xl border px-3 py-2 text-xs shadow-lg backdrop-blur-md"
+            ref={tip.ref}
+            data-chart-tip={tipPos.side}
+            className="pointer-events-none absolute z-10 rounded-xl border px-3 py-2 text-xs shadow-lg backdrop-blur-md"
             style={{
-              left: selOnLeft ? undefined : Math.min(Math.max(8, selCx + 8), Math.max(8, w - 180)),
-              right: selOnLeft ? Math.max(8, w - selCx + 8) : undefined,
+              left: tipPos.left,
+              top: tipPos.top,
+              maxWidth: 240,
               background: 'var(--bg-surface)',
               borderColor: 'var(--border-strong)',
               color: 'var(--text-primary)',
@@ -660,6 +761,9 @@ export function PrototypeLineChart({
   ariaLabel?: string
 }) {
   const [activeIdx, setActiveIdx] = useState<number | null>(null)
+  const wrap = useWidth()
+  const tip = useTipSize({ w: 200, h: 78 })
+  useOutsideClear(wrap.ref, activeIdx != null, () => setActiveIdx(null))
   const w = 340
   const h = 196
   const padL = 58
@@ -688,17 +792,56 @@ export function PrototypeLineChart({
     yFormat === 'pct' ? `${Math.round(v)}%` : `₹${Math.round(v).toLocaleString('en-IN')}`
   const tips = tipLabels ?? xLabels
   const segW = (w - padL - padR) / Math.max(1, n - 1)
-  const activeXPct = activeIdx !== null ? Math.max(36, Math.min(64, (X(activeIdx) / w) * 100)) : 50
-  const activeYPct =
-    activeIdx !== null && series[0]
-      ? (Y(series[0].data[Math.min(activeIdx, series[0].data.length - 1)]) / h) * 100
-      : 50
+  const scale = wrap.w / w
+  const tipPos =
+    activeIdx !== null
+      ? (() => {
+          const reach = 48 // line immediately beside the point, not the whole tooltip width
+          const nearYs = series.flatMap((sr) =>
+            sr.data
+              .map((v, i) => ({ x: X(i) * scale, y: Y(v) * scale }))
+              .filter((p) => Math.abs(p.x - X(activeIdx) * scale) <= reach)
+              .map((p) => p.y),
+          )
+          return placeChartTooltipWithOverflow({
+            pointX: X(activeIdx) * scale,
+            avoidTop: Math.min(...nearYs),
+            avoidBottom: Math.max(...nearYs),
+            chartW: wrap.w,
+            chartH: h * scale,
+            tipW: tip.size.w,
+            tipH: tip.size.h,
+          })
+        })()
+      : null
+  const scrubTo = (clientX: number) => {
+    const el = wrap.ref.current
+    if (!el || n === 0) return
+    const rect = el.getBoundingClientRect()
+    const vx = ((clientX - rect.left) / Math.max(1, rect.width)) * w
+    let best = 0
+    let bestD = Infinity
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs(X(i) - vx)
+      if (d < bestD) {
+        bestD = d
+        best = i
+      }
+    }
+    setActiveIdx(best)
+  }
 
   return (
     <>
       <div
+        ref={wrap.ref}
         className="gt-chart-wrap"
+        style={{ touchAction: 'pan-y' }}
         onMouseLeave={() => setActiveIdx(null)}
+        onPointerDown={(e) => scrubTo(e.clientX)}
+        onPointerMove={(e) => {
+          if (e.pointerType !== 'touch' || e.buttons > 0) scrubTo(e.clientX)
+        }}
       >
         <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label={ariaLabel}>
           {[yMin, (yMin + yMax) / 2, yMax].map((v, idx) => {
@@ -787,6 +930,43 @@ export function PrototypeLineChart({
               </text>
             ) : null,
           )}
+          {activeIdx !== null && (
+            <g pointerEvents="none">
+              <line
+                x1={X(activeIdx)}
+                x2={X(activeIdx)}
+                y1={padT}
+                y2={h - padB}
+                stroke="var(--muted)"
+                strokeWidth="1"
+                strokeDasharray="3 3"
+              />
+              {series.map((sr, sIdx) => (
+                <circle
+                  key={sIdx}
+                  cx={X(activeIdx)}
+                  cy={Y(sr.data[Math.min(activeIdx, sr.data.length - 1)])}
+                  r="8.5"
+                  fill="none"
+                  stroke={sr.color}
+                  strokeWidth="1.8"
+                />
+              ))}
+              <text
+                x={Math.min(Math.max(X(activeIdx), padL + 30), w - padR - 30)}
+                y={h - 9}
+                textAnchor="middle"
+                fill="var(--primary)"
+                fontSize="10.5"
+                fontWeight="800"
+                stroke="var(--surface)"
+                strokeWidth="3.5"
+                paintOrder="stroke"
+              >
+                {tips[activeIdx] ?? ''}
+              </text>
+            </g>
+          )}
           {Array.from({ length: n }).map((_, j) => {
             const rx = Math.max(padL, X(j) - segW / 2)
             const rw = Math.min(w - padR, X(j) + segW / 2) - rx
@@ -805,7 +985,6 @@ export function PrototypeLineChart({
                 onPointerEnter={(e) => {
                   if (e.pointerType !== 'touch') setActiveIdx(j)
                 }}
-                onClick={() => setActiveIdx((cur) => (cur === j ? null : j))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault()
@@ -816,16 +995,20 @@ export function PrototypeLineChart({
             )
           })}
         </svg>
-        {activeIdx !== null && (
+        {activeIdx !== null && tipPos !== null && (
           <div
-            className={`gt-chart-tip show${activeYPct < 30 ? ' below' : ''}`}
-            style={{ left: `${activeXPct}%`, top: `${activeYPct}%` }}
+            ref={tip.ref}
+            data-chart-tip={tipPos.side}
+            className="gt-chart-tip show"
+            style={{ left: tipPos.left, top: tipPos.top, transform: 'none' }}
             role="status"
           >
-            {[
-              tips[activeIdx] ?? `Point ${activeIdx + 1}`,
-              ...series.map((sr) => `${sr.name}: ${fmtTip(sr.data[Math.min(activeIdx, sr.data.length - 1)])}`),
-            ].join('\n')}
+            <div style={{ fontWeight: 800 }}>{tips[activeIdx] ?? `Point ${activeIdx + 1}`}</div>
+            {series.map((sr) => (
+              <div key={sr.name}>
+                {sr.name}: {fmtTip(sr.data[Math.min(activeIdx, sr.data.length - 1)])}
+              </div>
+            ))}
           </div>
         )}
       </div>

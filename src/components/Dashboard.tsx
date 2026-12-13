@@ -6,7 +6,8 @@ import type { Allocations, Goal, Holding } from '../lib/types'
 import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats, goalOnTrack, goalXirr } from '../lib/goals'
 import { analyzeRefreshReminder, extractSipsFromHoldings, sipFrequencyLabel, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
-import { isBuyListRowBoughtFromStatement, monthlyBuyList, plannedMonthlyInvesting } from '../lib/buyList'
+import { isBuyListRowBoughtFromStatement, monthlyBuyList, plannedMonthlyInvesting, type BuyListRow } from '../lib/buyList'
+import { capHomeRows, combineHomeRows, shortFundName, splitBought, type CombinedHomeRow } from '../lib/homeCompact'
 import { harvestOpportunity } from '../lib/harvest'
 import { computeSafeToSpend } from '../lib/safeToSpend'
 import { detectMissedSips } from '../lib/sipMissed'
@@ -110,6 +111,10 @@ export default function Dashboard({
   const gainPct = knownInvested > 0 ? (gain / knownInvested) * 100 : 0
   const isEmpty = holdings.length === 0
   const [buyDoneRev, setBuyDoneRev] = useState(0)
+  // Home compaction (owner, 14 Dec 2026): bought buy-list rows collapse
+  // under one summary line; combined same-fund rows expand on tap.
+  const [boughtExpanded, setBoughtExpanded] = useState(false)
+  const [expandedBuyGroups, setExpandedBuyGroups] = useState<Record<string, boolean>>({})
   const [investHandoff, setInvestHandoff] = useState<{
     fund: string
     broker: string
@@ -764,7 +769,7 @@ export default function Dashboard({
                   </button>
                 </div>
                 <p className="gt-sub" style={{ margin: 0 }}>
-                  {upcoming.length} instalment{upcoming.length === 1 ? '' : 's'} listed below · monthly commitment {amt(totalMonthlySip(sips))}/mo
+                  {upcoming.length} instalment{upcoming.length === 1 ? '' : 's'} due in 30 days · monthly commitment {amt(totalMonthlySip(sips))}/mo
                 </p>
                 {summary.missed.length > 0 && (
                   <button
@@ -774,35 +779,67 @@ export default function Dashboard({
                     onClick={onOpenSips}
                   >
                     <b>{summary.missed.length} SIP{summary.missed.length === 1 ? '' : 's'} missed</b>
-                    <p>{summary.missed[0].sip.name} ({amt(summary.missed[0].catchUpLumpSum)}) — tap for catch-up plan →</p>
+                    <p>{txt(summary.missed[0].sip.name)} ({amt(summary.missed[0].catchUpLumpSum)}) — tap for catch-up plan →</p>
                   </button>
                 )}
-                <div className="gt-rows">
-                  {upcoming.map((u) => (
-                    <button key={`${u.sip.id}-${u.dueDate}`} type="button" className="gt-row" onClick={onOpenSips}>
-                      <span className="ic gt-ic-blue" aria-hidden>
-                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 1 0 1 1-1Zm-1 5h16M8 3v4m8-4v4" />
-                        </svg>
-                      </span>
-                      <span className="main">
-                        <b className="truncate">{u.sip.name}</b>
-                        <span>Due {fmtDate(u.dueDate)}{u.daysAway === 0 ? ' · today' : ` · in ${u.daysAway}d`} · {sipFrequencyLabel(u.sip.frequency)}</span>
-                      </span>
-                      <span className="amt">
-                        <b>{amt(u.amount)}</b>
-                        <span>
-                          <span className="gt-pill gt-pill-grey">Upcoming</span>
-                        </span>
-                      </span>
-                      <span className="chev" aria-hidden>
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                          <path d="m9 5 7 7-7 7" />
-                        </svg>
-                      </span>
-                    </button>
-                  ))}
-                </div>
+                {(() => {
+                  // Home compaction: same scheme + platform combines into
+                  // one row; only the next few dues show here — the full
+                  // list lives behind See all. Headline total above still
+                  // sums every instalment (fault 19).
+                  const combined = combineHomeRows(
+                    upcoming.map((u) => ({
+                      id: `${u.sip.id}-${u.dueDate}`,
+                      name: u.sip.name,
+                      platform: brokerDisplayName(holdings.find((h) => h.id === u.sip.holdingId)?.broker) ?? '',
+                      amount: u.amount,
+                      done: false,
+                      dueDate: u.dueDate,
+                      daysAway: u.daysAway,
+                      frequency: u.sip.frequency,
+                    })),
+                  )
+                  const shown = combined.slice(0, 3)
+                  const hiddenCount = upcoming.length - shown.reduce((n, g) => n + g.members.length, 0)
+                  return (
+                    <>
+                      <div className="gt-rows">
+                        {shown.map((g) => {
+                          const first = g.members[0]
+                          return (
+                            <button key={g.key} type="button" className="gt-row" onClick={onOpenSips}>
+                              <span className="ic gt-ic-blue" aria-hidden>
+                                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Zm-1 5h16M8 3v4m8-4v4" />
+                                </svg>
+                              </span>
+                              <span className="main">
+                                <b className="truncate">{g.shortName}{g.members.length > 1 ? ` · ${g.members.length} SIPs` : ''}</b>
+                                <span>Due {fmtDate(first.dueDate)}{first.daysAway === 0 ? ' · today' : ` · in ${first.daysAway}d`} · {sipFrequencyLabel(first.frequency)}{g.platform ? ` · ${g.platform}` : ''}</span>
+                              </span>
+                              <span className="amt">
+                                <b>{amt(g.amount)}</b>
+                                <span>
+                                  <span className="gt-pill gt-pill-grey">Upcoming</span>
+                                </span>
+                              </span>
+                              <span className="chev" aria-hidden>
+                                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="m9 5 7 7-7 7" />
+                                </svg>
+                              </span>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {hiddenCount > 0 && (
+                        <button type="button" className="link" style={{ marginTop: 6 }} onClick={onOpenSips}>
+                          + {hiddenCount} more instalment{hiddenCount === 1 ? '' : 's'} in the next 30 days — See all
+                        </button>
+                      )}
+                    </>
+                  )
+                })()}
               </div>
             )
           })()}
@@ -830,59 +867,170 @@ export default function Dashboard({
                 <p className="gt-sub" style={{ margin: 0 }}>
                   {plan.monthLabel} plan · Left to invest {amt(Math.max(0, plan.total - doneAmt))} of {amt(plan.total)} this month
                 </p>
-                <div className="gt-rows gt-payday-rows">
-                  {plan.rows.map((row) => {
+                {(() => {
+                  // Home compaction (owner, 14 Dec 2026): same scheme +
+                  // platform combines into one row ("· 2 SIPs", tap to
+                  // expand); bought rows collapse under one summary line
+                  // so a completed month is one line, not a full list
+                  // repeating the SIPs section above.
+                  type Enriched = {
+                    id: string
+                    name: string
+                    platform: string
+                    amount: number
+                    done: boolean
+                    row: BuyListRow
+                    stmt: ReturnType<typeof isBuyListRowBoughtFromStatement>
+                    cleanGoalTag: string
+                  }
+                  const enriched: Enriched[] = plan.rows.map((row) => {
                     const stmt = isBuyListRowBoughtFromStatement(row, holdings, sips)
-                    const done = !!doneMap[row.id] || stmt.bought
                     const matched = holdings.find(
                       (h) =>
                         (row.schemeCode != null && h.schemeCode === row.schemeCode) ||
                         h.name.toLowerCase().includes(row.fund.toLowerCase()),
                     )
-                    const rowBroker = brokerDisplayName(matched?.broker) ?? ''
-                    const cleanGoalTag = stripFolioFromTag(row.goalTag)
+                    return {
+                      id: row.id,
+                      name: row.fund,
+                      platform: brokerDisplayName(matched?.broker) ?? '',
+                      amount: row.amount,
+                      done: !!doneMap[row.id] || stmt.bought,
+                      row,
+                      stmt,
+                      cleanGoalTag: stripFolioFromTag(row.goalTag),
+                    }
+                  })
+                  const combined = combineHomeRows(enriched)
+                  const { remaining, bought, boughtAmount, allBought } = splitBought(combined)
+                  const monthName = plan.monthLabel.split(' ')[0]
+
+                  const investButton = (e: Enriched) => (
+                    <button
+                      type="button"
+                      className={`gt-btn small ${e.done ? 'done' : ''}`}
+                      aria-label={`Invest in ${e.name}`}
+                      onClick={() => {
+                        haptics.tap()
+                        setInvestHandoff({
+                          fund: e.name,
+                          broker: e.platform,
+                          via: e.row.isManualRd ? 'bank' : undefined,
+                          rowId: e.row.id,
+                          monthKey: plan.monthKey,
+                        })
+                      }}
+                    >
+                      {e.done ? 'Bought' : 'Invest'}
+                    </button>
+                  )
+
+                  const memberRow = (e: Enriched, sub: boolean) => (
+                    <div key={e.id} className="gt-row" style={sub ? { paddingLeft: 18 } : undefined}>
+                      <span className={`ic ${e.done ? 'gt-ic-green' : 'gt-ic-gold'}`} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d={e.done ? 'm4.5 12.5 5 5 10-11' : 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5'} />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>{shortFundName(e.name)}</b>
+                        <span>
+                          {e.platform && <><span className="gt-broker-pill">{e.platform}</span>{' '}</>}
+                          {e.cleanGoalTag}
+                          {e.row.nextDueDate && e.row.nextDueDate > localDateString() ? ` · next due ${fmtDate(e.row.nextDueDate)}` : ''}
+                          {e.stmt.bought && e.stmt.matchedDate ? ` · CAS ${fmtDate(e.stmt.matchedDate)}` : ''}
+                          {!e.stmt.bought && e.stmt.weekendShifted ? ' · next working day (weekend off)' : ''}
+                        </span>
+                      </span>
+                      <span className="amt">
+                        <span className="gt-amt-label">This month</span>
+                        <b>{amt(e.amount)}</b>
+                      </span>
+                      {investButton(e)}
+                    </div>
+                  )
+
+                  const groupRow = (g: CombinedHomeRow<Enriched>) => {
+                    if (g.members.length === 1) return memberRow(g.members[0], false)
+                    const expanded = !!expandedBuyGroups[g.key]
+                    const first = g.members[0]
                     return (
-                      <div key={row.id} className="gt-row">
-                        <span className={`ic ${done ? 'gt-ic-green' : 'gt-ic-gold'}`} aria-hidden="true">
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <path d={done ? 'm4.5 12.5 5 5 10-11' : 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5'} />
-                          </svg>
-                        </span>
-                        <span className="main">
-                          <b>{row.fund}</b>
-                          <span>
-                            {rowBroker && <><span className="gt-broker-pill">{rowBroker}</span>{' '}</>}
-                            {cleanGoalTag}
-                            {row.nextDueDate && row.nextDueDate > localDateString() ? ` · next due ${fmtDate(row.nextDueDate)}` : ''}
-                            {stmt.bought && stmt.matchedDate ? ` · CAS ${fmtDate(stmt.matchedDate)}` : ''}
-                            {!stmt.bought && stmt.weekendShifted ? ' · next working day (weekend off)' : ''}
+                      <div key={g.key}>
+                        <div className="gt-row">
+                          <span className={`ic ${g.done ? 'gt-ic-green' : 'gt-ic-gold'}`} aria-hidden="true">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                              <path d={g.done ? 'm4.5 12.5 5 5 10-11' : 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5'} />
+                            </svg>
                           </span>
-                        </span>
-                        <span className="amt">
-                          <span className="gt-amt-label">This month</span>
-                          <b>{amt(row.amount)}</b>
-                        </span>
-                        <button
-                          type="button"
-                          className={`gt-btn small ${done ? 'done' : ''}`}
-                          aria-label={`Invest in ${row.fund}`}
-                          onClick={() => {
-                            haptics.tap()
-                            setInvestHandoff({
-                              fund: row.fund,
-                              broker: rowBroker,
-                              via: row.isManualRd ? 'bank' : undefined,
-                              rowId: row.id,
-                              monthKey: plan.monthKey,
-                            })
-                          }}
-                        >
-                          {done ? 'Bought' : 'Invest'}
-                        </button>
+                          <button
+                            type="button"
+                            className="main"
+                            style={{ textAlign: 'left', background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', cursor: 'pointer' }}
+                            aria-expanded={expanded}
+                            aria-label={`${g.shortName}, ${g.members.length} SIPs — ${expanded ? 'collapse' : 'expand'}`}
+                            onClick={() => setExpandedBuyGroups((prev) => ({ ...prev, [g.key]: !prev[g.key] }))}
+                          >
+                            <b>{g.shortName} · {g.members.length} SIPs</b>
+                            <span>
+                              {g.platform && <><span className="gt-broker-pill">{g.platform}</span>{' '}</>}
+                              {first.cleanGoalTag} · tap to {expanded ? 'collapse' : 'see each SIP'}
+                            </span>
+                          </button>
+                          <span className="amt">
+                            <span className="gt-amt-label">This month</span>
+                            <b>{amt(g.amount)}</b>
+                          </span>
+                          <span className={`gt-pill ${g.done ? 'gt-pill-green' : 'gt-pill-grey'}`}>{g.done ? 'Bought' : g.members.some((m) => m.done) ? 'Partly' : 'To invest'}</span>
+                        </div>
+                        {expanded && g.members.map((m) => memberRow(m, true))}
                       </div>
                     )
-                  })}
-                </div>
+                  }
+
+                  const boughtSummary = bought.length > 0 && (
+                    <button
+                      type="button"
+                      className="gt-row"
+                      style={{ width: '100%', textAlign: 'left' }}
+                      aria-expanded={boughtExpanded}
+                      onClick={() => setBoughtExpanded((v) => !v)}
+                    >
+                      <span className="ic gt-ic-green" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m4.5 12.5 5 5 10-11" />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>{allBought ? `${monthName} plan complete` : `${bought.length} bought`} · {amt(boughtAmount)} invested</b>
+                        <span>Tap to {boughtExpanded ? 'collapse' : 'see bought items'}</span>
+                      </span>
+                      <span className="chev" aria-hidden style={{ transform: boughtExpanded ? 'rotate(90deg)' : undefined }}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="m9 5 7 7-7 7" />
+                        </svg>
+                      </span>
+                    </button>
+                  )
+
+                  // Cap remaining rows on Home too (owner refinement,
+                  // 14 Dec 2026): max 3 combined rows, rest behind
+                  // Open list. Totals above cover the full list.
+                  const capped = capHomeRows(remaining, 3)
+                  return (
+                    <>
+                      <div className="gt-rows gt-payday-rows">
+                        {capped.shown.map(groupRow)}
+                        {boughtSummary}
+                        {boughtExpanded && bought.map(groupRow)}
+                      </div>
+                      {capped.hiddenCount > 0 && (
+                        <button type="button" className="link" style={{ marginTop: 6 }} onClick={onOpenBuyList}>
+                          + {capped.hiddenCount} more to invest · {amt(capped.hiddenAmount)} — Open list
+                        </button>
+                      )}
+                    </>
+                  )
+                })()}
                 <div className="gt-progress">
                   <i className="green" style={{ width: hideHome ? '0%' : `${pctDone}%` }} />
                 </div>
@@ -919,7 +1067,7 @@ export default function Dashboard({
                           </svg>
                         </span>
                         <span className="main">
-                          <b className="truncate">{h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
+                          <b className="truncate">{shortFundName(h.name)}</b>
                           <span>{via ? `${via} · ` : ''}{h.assetType && h.assetType !== 'mf' ? 'Other asset' : 'Mutual fund'}</span>
                         </span>
                         <span className="amt">
@@ -965,7 +1113,7 @@ export default function Dashboard({
               }}
             />
             <div
-              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
               style={{
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
@@ -982,6 +1130,7 @@ export default function Dashboard({
               <p className="gt-sub" style={{ margin: 0 }}>
                 Type the amount in {investHandoff.broker ? `the ${investHandoff.broker} app` : investHandoff.via === 'bank' ? 'your bank app' : 'your broker app'} and pay there — this app never touches your money or login.
               </p>
+              <div className="gt-sheet-actions">
               <button
                 type="button"
                 className="gt-btn"
@@ -1013,6 +1162,7 @@ export default function Dashboard({
                   I bought it
                 </button>
               )}
+              </div>
             </div>
           </div>,
           document.body,

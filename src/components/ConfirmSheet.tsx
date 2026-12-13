@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, type CSSProperties } from 'react'
 
 /**
  * In-app confirm sheet — replaces native window.confirm() everywhere.
@@ -46,12 +46,20 @@ export default function ConfirmSheet({
         onClick={onCancel}
       />
       <div
-        className="absolute inset-x-4 bottom-24 mx-auto max-w-md rounded-3xl border p-5 shadow-xl"
-        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
+        className="gt-sheet-panel absolute inset-x-4 bottom-24 mx-auto max-w-md overflow-y-auto rounded-3xl border p-5 shadow-xl"
+        style={{
+          background: 'var(--bg-surface)',
+          borderColor: 'var(--border-strong)',
+          color: 'var(--text)',
+          // p-5 panel: footer spans 20px sides and the 20px bottom pad.
+          ['--sheet-px' as string]: '20px',
+          ['--sheet-pb' as string]: '20px',
+          paddingBottom: 20,
+        } as CSSProperties}
       >
         <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>{title}</h3>
         <p className="mt-1.5 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>{body}</p>
-        <div className="mt-4 flex justify-end gap-2">
+        <div className="gt-sheet-actions">
           <button
             ref={cancelRef}
             type="button"

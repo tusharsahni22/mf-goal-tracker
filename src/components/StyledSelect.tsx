@@ -207,6 +207,11 @@ export function SheetSelect({
                   </button>
                 ))}
               </div>
+              <div className="gt-sheet-picker-actions">
+                <button type="button" className="gt-btn ghost" onClick={() => setOpen(false)}>
+                  Close
+                </button>
+              </div>
             </div>
           </div>
         </>

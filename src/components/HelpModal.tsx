@@ -13,7 +13,7 @@ const HELP_SECTIONS = [
     title: 'Buckets',
     tone: 'blue',
     path: 'm12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5',
-    body: 'A bucket is a named group of holdings linked to one goal. Create one in Analysis → Buckets → + New bucket, add holdings and set each holding’s percentage allocation. Manage buckets on Goals jumps straight there.',
+    body: 'A bucket is a named group of holdings linked to one goal. Create one in Analysis → Buckets → + New bucket, add holdings and set each holding’s percentage allocation.',
   },
   {
     title: 'CAS import',
@@ -101,6 +101,7 @@ export default function HelpModal({ open, onClose }: { open: boolean; onClose: (
           ))}
         </div>
 
+        <div className="gt-sheet-actions">
         <button
           type="button"
           className="gt-btn"
@@ -111,6 +112,7 @@ export default function HelpModal({ open, onClose }: { open: boolean; onClose: (
         >
           Close
         </button>
+        </div>
       </div>
     </div>,
     document.body,

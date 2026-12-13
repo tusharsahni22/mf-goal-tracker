@@ -245,6 +245,7 @@ export default function DayChangeSheet({
           </>
         )}
 
+        <div className="gt-sheet-actions">
         <button
           type="button"
           className="gt-btn"
@@ -255,6 +256,7 @@ export default function DayChangeSheet({
         >
           Close
         </button>
+        </div>
       </div>
     </div>
   )

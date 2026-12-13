@@ -3029,7 +3029,7 @@ export default function HoldingsTab({
       {editingHoldingId && (
         <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-modal="true" aria-label="Edit holding">
           <div className="fixed inset-0" style={{ background: 'rgba(4, 8, 18, 0.55)' }} onClick={() => setEditingHoldingId(null)} />
-          <div className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3" style={{ background: 'var(--surface)', borderTop: '1px solid var(--border)', borderRadius: '32px 32px 0 0', maxHeight: '88vh', paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', color: 'var(--text)' }}>
+          <div className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3" style={{ background: 'var(--surface)', borderTop: '1px solid var(--border)', borderRadius: '32px 32px 0 0', maxHeight: '88vh', paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))', color: 'var(--text)' }}>
             <div style={{ width: 44, height: 5, borderRadius: 999, background: 'var(--border)', margin: '2px auto 16px' }} aria-hidden />
             {(() => { const eh = holdings.find((x) => x.id === editingHoldingId); const at = eh?.assetType ?? 'mf'; return (<><h3 className="text-[19px] font-bold tracking-tight">Edit {at === 'fd' ? 'FD' : at === 'rd' ? 'RD' : at === 'gold' ? 'gold' : at === 'stock' ? 'stock' : 'holding'}</h3>
             <p className="gt-sub mt-1">Everything manually entered can be corrected here.</p>
@@ -3056,11 +3056,13 @@ export default function HoldingsTab({
             </div>
             {(at === 'gold' || at === 'silver') && (<div className="gt-field"><label>Purity (e.g. 24K)</label><input value={editDraft.purity} onChange={(e) => setEditDraft({ ...editDraft, purity: e.target.value })} /></div>)}
             <div className="gt-field"><label>Nominee name</label><input placeholder="e.g. Mother name" value={editDraft.nominee} onChange={(e) => setEditDraft({ ...editDraft, nominee: e.target.value })} /></div>
+            <div className="gt-sheet-actions">
             <button type="button" className="gt-btn" onClick={() => {
               onUpdateHoldings(holdings.map((x) => x.id === editingHoldingId ? applyHoldingEdit(x, editDraft) : x))
               setEditingHoldingId(null)
             }}>Save changes</button>
-            <button type="button" className="gt-btn ghost" onClick={() => setEditingHoldingId(null)}>Cancel</button></>) })()}
+            <button type="button" className="gt-btn ghost" onClick={() => setEditingHoldingId(null)}>Cancel</button>
+            </div></>) })()}
           </div>
         </div>
       )}
@@ -3158,7 +3160,7 @@ export default function HoldingsTab({
               }}
             />
             <div
-              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
               style={{
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
@@ -3224,6 +3226,7 @@ export default function HoldingsTab({
                   onChange={(e) => setWithdrawNote(e.target.value)}
                 />
               </div>
+              <div className="gt-sheet-actions">
               <button
                 type="button"
                 className="gt-btn"
@@ -3233,7 +3236,7 @@ export default function HoldingsTab({
                 Withdraw
               </button>
               {!canWithdraw && (
-                <p className="gt-sub" style={{ marginTop: 8 }}>
+                <p className="gt-sub">
                   {parsedWdAmt > asset.balance
                     ? `That is more than the ${inr(asset.balance)} available — lower the amount to turn Withdraw on.`
                     : 'Enter an amount above ₹0 (and a date) to turn Withdraw on.'}
@@ -3249,6 +3252,7 @@ export default function HoldingsTab({
               >
                 Cancel
               </button>
+              </div>
             </div>
           </div>,
           document.body,
@@ -3448,7 +3452,7 @@ export default function HoldingsTab({
               }}
             />
             <div
-              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
               style={{
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
@@ -3536,6 +3540,7 @@ export default function HoldingsTab({
                           ))}
                     </div>
                   )}
+                  <div className="gt-sheet-actions">
                   <button
                     type="button"
                     className="gt-btn ghost"
@@ -3546,6 +3551,7 @@ export default function HoldingsTab({
                   >
                     Close
                   </button>
+                  </div>
                 </>
               )}
 
@@ -3606,6 +3612,7 @@ export default function HoldingsTab({
                       </span>
                     </button>
                   ))}
+                  <div className="gt-sheet-actions">
                   <button
                     type="button"
                     className="gt-btn ghost"
@@ -3616,6 +3623,7 @@ export default function HoldingsTab({
                   >
                     Cancel
                   </button>
+                  </div>
                 </>
               )}
 
@@ -3992,6 +4000,7 @@ export default function HoldingsTab({
                       )}
                     </>
                   ) : null}
+                  <div className="gt-sheet-actions">
                   <button
                     type="button"
                     className="gt-btn"
@@ -4001,10 +4010,10 @@ export default function HoldingsTab({
                     {activeOption.label.replace('Add ', 'Save ')}
                   </button>
                   {parsedTxnAmt <= 0 && (
-                    <p className="gt-sub" style={{ marginTop: 8 }}>Enter an amount above ₹0 to turn Save on.</p>
+                    <p className="gt-sub">Enter an amount above ₹0 to turn Save on.</p>
                   )}
                   {assetTermsError && (
-                    <p role="alert" className="gt-sub" style={{ marginTop: 8, color: 'var(--red)', fontWeight: 600 }}>
+                    <p role="alert" className="gt-sub" style={{ color: 'var(--red)', fontWeight: 600 }}>
                       {assetTermsError}
                     </p>
                   )}
@@ -4018,6 +4027,7 @@ export default function HoldingsTab({
                   >
                     Cancel
                   </button>
+                  </div>
                 </>
               )}
             </div>
@@ -4083,7 +4093,7 @@ export default function HoldingsTab({
               }}
             />
             <div
-              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
               style={{
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
@@ -4133,6 +4143,7 @@ export default function HoldingsTab({
                   onChange={(e) => setAcctEditRate(e.target.value)}
                 />
               </div>
+              <div className="gt-sheet-actions">
               <button type="button" className="gt-btn" onClick={saveAccountDetails}>
                 Save details
               </button>
@@ -4146,6 +4157,7 @@ export default function HoldingsTab({
               >
                 Cancel
               </button>
+              </div>
             </div>
           </div>,
           document.body,
@@ -4169,7 +4181,7 @@ export default function HoldingsTab({
               }}
             />
             <div
-              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
               style={{
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
@@ -4186,6 +4198,7 @@ export default function HoldingsTab({
               <p className="gt-sub" style={{ margin: 0 }}>
                 Type the amount in {investHandoff.broker ? `the ${investHandoff.broker} app` : 'your broker app'} and pay there — this app never touches your money or login.
               </p>
+              <div className="gt-sheet-actions">
               <button
                 type="button"
                 className="gt-btn"
@@ -4196,6 +4209,7 @@ export default function HoldingsTab({
               >
                 Done
               </button>
+              </div>
             </div>
           </div>,
           document.body,
@@ -4218,7 +4232,7 @@ export default function HoldingsTab({
               }}
             />
             <div
-              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
               style={{
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
@@ -4285,10 +4299,10 @@ export default function HoldingsTab({
                   )
                 })}
               </div>
+              <div className="gt-sheet-actions">
               <button
                 type="button"
                 className="gt-btn ghost"
-                style={{ marginTop: 14, width: '100%' }}
                 onClick={() => {
                   haptics.tap()
                   setFolioPickerTarget(null)
@@ -4296,6 +4310,7 @@ export default function HoldingsTab({
               >
                 Cancel
               </button>
+              </div>
             </div>
           </div>,
           document.body,
@@ -4318,7 +4333,7 @@ export default function HoldingsTab({
               }}
             />
             <div
-              className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+              className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
               style={{
                 background: 'var(--surface)',
                 borderTop: '1px solid var(--border)',
@@ -4359,6 +4374,7 @@ export default function HoldingsTab({
                   onChange={(e) => setBrokerTagInput(e.target.value)}
                 />
               </div>
+              <div className="gt-sheet-actions">
               <button
                 type="button"
                 className="gt-btn"
@@ -4383,6 +4399,7 @@ export default function HoldingsTab({
               >
                 Cancel
               </button>
+              </div>
             </div>
           </div>,
           document.body,

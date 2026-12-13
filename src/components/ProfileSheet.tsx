@@ -105,6 +105,7 @@ export default function ProfileSheet({
           </div>
         </div>
 
+        <div className="gt-sheet-actions">
         <button
           type="button"
           className="gt-btn"
@@ -154,6 +155,7 @@ export default function ProfileSheet({
         >
           Close
         </button>
+        </div>
       </div>
     </div>,
     document.body,

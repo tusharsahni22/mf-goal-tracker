@@ -1563,9 +1563,6 @@ nav.bottom-nav,
   max-width: 230px;
   width: max-content;
 }
-.gt-chart-tip.below {
-  transform: translate(-50%, 14px);
-}
 .gt-chart-tip.show {
   opacity: 1;
 }
@@ -3948,6 +3945,62 @@ button.gt-toggle:disabled {
 /* Sheets: last row always clears the home indicator / bottom edge. */
 .gt-sheet-panel {
   padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px));
+  /* Sheet horizontal padding, so the sticky action footer can span it.
+     px-5 panels = 20px; px-[22px] panels add .gt-sheet-px22. */
+  --sheet-px: 20px;
+  --sheet-pb: calc(24px + env(safe-area-inset-bottom, 0px));
+}
+.gt-sheet-panel.gt-sheet-px22 {
+  --sheet-px: 22px;
+}
+/* Sticky sheet actions (owner, 14 Dec 2026): Save/Close pinned to the
+   sheet bottom, always visible without scrolling. The footer is the last
+   in-flow child of the scrollable .gt-sheet-panel, so the final content
+   row scrolls clear above it; negative margins span the panel padding
+   and sit flush with the visible bottom edge while scrolling. */
+.gt-sheet-actions {
+  position: sticky;
+  /* Negative: with the negative bottom margin below, this puts the
+     footer border flush with the panel's visible bottom edge (measured:
+     bottom:+24px left a 48px gap and overlapped the last row). */
+  bottom: calc(-1 * var(--sheet-pb));
+  z-index: 6;
+  margin: 16px calc(-1 * var(--sheet-px)) calc(-1 * var(--sheet-pb));
+  padding: 12px var(--sheet-px) calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.gt-sheet-actions > .gt-btn,
+.gt-sheet-actions > button {
+  flex: 1 1 150px;
+  width: auto;
+  margin-top: 0 !important;
+  min-height: 44px;
+}
+.gt-sheet-actions > .gt-btn-row {
+  flex: 1 1 100%;
+  margin-top: 0;
+}
+.gt-sheet-actions > p {
+  flex: 1 1 100%;
+  margin: 0;
+  /* Disabled-reason hint sits under the button row, so Save + Cancel
+     stay side by side and the footer stays short. */
+  order: 3;
+}
+/* StyledSelect mobile picker: flex-column panel, footer pinned below the
+   scrolling option list (no sticky needed). */
+.gt-sheet-picker-actions {
+  flex: none;
+  padding: 12px 16px;
+  border-top: 1px solid var(--border);
+}
+.gt-sheet-picker-actions .gt-btn {
+  margin-top: 0;
+  min-height: 44px;
 }
 /* Fund filter row: filters + sort stay on one row at 390px with the
    "Gold fund" chip in full (no scrolling, no shear). */

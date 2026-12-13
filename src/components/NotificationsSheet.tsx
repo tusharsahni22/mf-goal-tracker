@@ -197,9 +197,11 @@ export default function NotificationsSheet({
           </div>
         )}
 
+        <div className="gt-sheet-actions">
         <button type="button" className="gt-btn" onClick={onClose}>
           Done
         </button>
+        </div>
       </div>
     </div>
   )

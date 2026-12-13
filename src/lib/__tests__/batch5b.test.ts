@@ -431,7 +431,7 @@ describe('fault 48 — smaller persistence breaks', () => {
 
   it('search matches goals, Manage buckets passes bucket id, Dashboard rows open the record', () => {
     expect(src('components/HoldingsTab.tsx')).toContain('goalNames.some')
-    expect(src('components/GoalsTab.tsx')).toContain('onManageBuckets({ bucketId: b.id')
+    expect(src('components/GoalsTab.tsx')).toContain('onManageBuckets?.({ bucketId: b.id')
     const dash = src('components/Dashboard.tsx')
     expect(dash).toContain('onOpenHolding(h.id)')
     expect(dash).toContain('onOpenGoal(dueSoonGoal.id)')

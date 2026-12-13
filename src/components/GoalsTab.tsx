@@ -1066,6 +1066,7 @@ export default function GoalsTab({
                 {editError}
               </p>
             )}
+            <div className="gt-sheet-actions">
             <button
               type="button"
               className="gt-btn"
@@ -1075,13 +1076,14 @@ export default function GoalsTab({
               {creating ? 'Create goal' : 'Save changes'}
             </button>
             {(!draft.name.trim() || draft.targetAmount <= 0 || !draft.targetDate) && (
-              <p className="gt-sub" style={{ marginTop: 8 }}>
+              <p className="gt-sub">
                 Add {!draft.name.trim() ? 'a goal name' : draft.targetAmount <= 0 ? 'a target amount above ₹0' : 'a target date'} to turn this on.
               </p>
             )}
             <button type="button" className="gt-btn ghost" onClick={cancelForm}>
               Cancel
             </button>
+            </div>
           </div>
         </div>,
         document.body,
@@ -1209,39 +1211,6 @@ export default function GoalsTab({
       ) : (
         <div className="gt-goal-cards">
           {orderedStats.map((s) => renderGoalRow(s))}
-        </div>
-      )}
-
-      {onManageBuckets && (
-        <div className="gt-summary-card" style={{ marginTop: 18 }}>
-          <div className="gt-sec-head" style={{ marginTop: 0 }}>
-            <h3>Manage buckets</h3>
-            <button type="button" className="link" onClick={() => onManageBuckets({})}>Open in Analysis</button>
-          </div>
-          <p className="gt-sub" style={{ margin: '2px 0 0' }}>
-            {buckets.length} bucket{buckets.length === 1 ? '' : 's'} linked to goals — tap a bucket to manage its holding slices.
-          </p>
-          <div className="gt-rows" style={{ marginTop: 6 }}>
-            {buckets.map((b) => {
-              const goalName = goals.find((g) => g.id === b.goalId)?.name ?? 'No goal'
-              const members = (Array.isArray(b.members) ? b.members : []).filter((m) => m.percent > 0)
-              return (
-                <button key={b.id} type="button" className="gt-row" onClick={() => onManageBuckets({ bucketId: b.id, goalId: b.goalId ?? undefined })}>
-                  <span className="ic gt-ic-gold" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" /></svg>
-                  </span>
-                  <span className="main">
-                    <b>{b.name}</b>
-                    <span>→ {goalName} · {members.length} fund{members.length === 1 ? '' : 's'}</span>
-                  </span>
-                  <span className="amt">
-                    <span className="gt-amt-label">Current value</span>
-                    <b>{inr(bucketValue(b, holdings).current)}</b>
-                  </span>
-                </button>
-              )
-            })}
-          </div>
         </div>
       )}
 

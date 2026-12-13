@@ -2219,7 +2219,7 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-label={kpiSheet === 'xirr' ? 'Portfolio XIRR' : 'Invested breakdown'}
-            className="relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
+            className="gt-sheet-panel relative z-10 w-full max-w-md rounded-t-[32px] border-t px-5 pb-6 pt-3 sm:rounded-[32px] sm:border"
             style={{ background: 'var(--surface)', borderColor: 'var(--border)', maxHeight: '85dvh', overflowY: 'auto' }}
           >
             <div className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden" style={{ background: 'var(--border)' }} aria-hidden />
@@ -2290,9 +2290,11 @@ export default function App() {
                 )
               })()
             )}
-            <button type="button" className="gt-btn" onClick={() => setKpiSheet(null)}>
-              Close
-            </button>
+            <div className="gt-sheet-actions">
+              <button type="button" className="gt-btn" onClick={() => setKpiSheet(null)}>
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

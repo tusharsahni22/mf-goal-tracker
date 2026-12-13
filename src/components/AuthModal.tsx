@@ -126,7 +126,7 @@ export default function AuthModal({
         }}
       />
       <div
-        className="gt-sheet-panel relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
+        className="gt-sheet-panel gt-sheet-px22 relative z-10 w-full max-w-[430px] overflow-y-auto px-[22px] pt-3"
         style={{
           background: 'var(--surface)',
           borderTop: '1px solid var(--border)',
@@ -162,7 +162,7 @@ export default function AuthModal({
             </p>
           </div>
         ) : (
-          <form onSubmit={handleEmailSubmit}>
+          <form id="gt-auth-form" onSubmit={handleEmailSubmit}>
             <div className="gt-field">
               <label htmlFor="signinEmail">Email</label>
               <input
@@ -200,21 +200,6 @@ export default function AuthModal({
               </div>
             )}
 
-            <button type="submit" disabled={busy} className="gt-btn">
-              {busy ? 'Please wait…' : mode === 'signin' ? 'Continue with email' : 'Create account'}
-            </button>
-
-            <button
-              type="button"
-              disabled={busy}
-              onClick={handleGoogle}
-              className="gt-btn ghost gt-google-btn"
-              style={{ marginTop: 12 }}
-            >
-              <span className="g" aria-hidden="true">G</span>
-              Continue with Google
-            </button>
-
             <div className="mt-4 flex items-center justify-between text-xs" style={{ color: 'var(--muted)' }}>
               <button
                 type="button"
@@ -236,17 +221,35 @@ export default function AuthModal({
           </form>
         )}
 
-        <button
-          type="button"
-          className="gt-btn ghost"
-          style={{ marginTop: 12 }}
-          onClick={() => {
-            haptics.tap()
-            onClose()
-          }}
-        >
-          Cancel
-        </button>
+        <div className="gt-sheet-actions">
+          {isFirebaseConfigured && (
+            <button type="submit" form="gt-auth-form" disabled={busy} className="gt-btn">
+              {busy ? 'Please wait…' : mode === 'signin' ? 'Continue with email' : 'Create account'}
+            </button>
+          )}
+          <button
+            type="button"
+            className="gt-btn ghost"
+            onClick={() => {
+              haptics.tap()
+              onClose()
+            }}
+          >
+            Cancel
+          </button>
+          {isFirebaseConfigured && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={handleGoogle}
+              className="gt-btn ghost gt-google-btn"
+              style={{ flexBasis: '100%' }}
+            >
+              <span className="g" aria-hidden="true">G</span>
+              Continue with Google
+            </button>
+          )}
+        </div>
       </div>
     </div>
   )

@@ -429,13 +429,15 @@ export default function ExpensesTab({
                 {editError}
               </p>
             )}
-            <div className="gt-btn-row mt-2 flex gap-2">
+            <div className="gt-sheet-actions">
+            <div className="gt-btn-row flex gap-2">
               <button type="button" className="gt-btn ghost" onClick={() => setEditing(null)}>
                 Cancel
               </button>
               <button type="button" className="gt-btn" onClick={saveEdit}>
                 Save
               </button>
+            </div>
             </div>
           </div>
         </div>
