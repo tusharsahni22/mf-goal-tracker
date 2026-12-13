@@ -3706,6 +3706,23 @@ nav.bottom-nav,
 .gt-field input[type='date'] { -webkit-appearance: none; appearance: none; }
 .gt-field input[type='date']::-webkit-date-and-time-value { text-align: left; }
 
+/* iOS Safari gives native date inputs an intrinsic minimum width and
+   ignores width/max-width unless the native appearance is removed — the
+   Retirement DOB field overflowed its card even with w-full/min-w-0/
+   max-w-full because it is not inside .gt-field. appearance:none makes
+   it obey the box like its sibling fields; tapping still opens the
+   native iOS date picker. */
+.ret-dob-input {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.ret-dob-input::-webkit-date-and-time-value { text-align: left; }
+
 .gt-summary-card { background: var(--surface); border: 1px solid var(--border); border-radius: 28px !important; padding: 18px 16px; }
 .gt-btn-row { display: flex; gap: 10px; margin-top: 14px; }
 .gt-btn-row .gt-btn { flex: 1; margin-top: 0; }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties } from 'react'
 import type { Allocations, Goal, Holding } from '../lib/types'
 import { computeGoalStats } from '../lib/goals'
 import { projectRange, projectValue, survivalPctLabel } from '../lib/analysis'
@@ -35,8 +35,27 @@ import { SheetSelect } from './StyledSelect'
  * itself lives on the Goals tab.
  */
 
-function ageOn(dob: string, on: string): number {
-  const [by, bm, bd] = dob.split('-').map(Number)
+/**
+ * Disabled "Set as retirement goal" must not read as enabled: the gold
+ * .btn-primary at 50% opacity still looks tappable on the phone. Muted
+ * highlight surface + muted text, no gold; enabled keeps .btn-primary.
+ */
+const setGoalDisabledStyle: CSSProperties = {
+  background: 'var(--highlight)',
+  color: 'var(--muted)',
+  border: '1px solid var(--border)',
+  borderRadius: 9999,
+  padding: '0.625rem 1.25rem',
+  minHeight: 44,
+  fontWeight: 600,
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  cursor: 'not-allowed',
+  boxShadow: 'none',
+}
+
+function ageOn(dob: string, on: string): number {  const [by, bm, bd] = dob.split('-').map(Number)
   const [oy, om, od] = on.split('-').map(Number)
   let age = oy - by
   if (om < bm || (om === bm && od < bd)) age -= 1
@@ -248,7 +267,8 @@ export default function RetirementTab({
                     goals.map((g) => ({ ...g, isRetirement: g.id === pickGoalId ? true : undefined })),
                   )
                 }
-                className="btn-primary self-end text-sm disabled:opacity-50"
+                className={picker.canSet ? 'btn-primary self-end text-sm' : 'self-end text-sm'}
+                style={picker.canSet ? undefined : setGoalDisabledStyle}
               >
                 Set as retirement goal
               </button>
@@ -422,20 +442,21 @@ export default function RetirementTab({
                   goals.map((g) => ({ ...g, isRetirement: g.id === pickGoalId ? true : undefined })),
                 )
               }
-              className="btn-primary mt-2 text-sm disabled:opacity-50"
+              className={picker.canSet ? 'btn-primary mt-2 text-sm' : 'mt-2 text-sm'}
+              style={picker.canSet ? undefined : setGoalDisabledStyle}
             >
-              Set as retirement goal
+              {picker.canSet ? 'Set as retirement goal' : `${goal.name} is set`}
             </button>
           </div>
 
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <label className="min-w-0 text-xs" style={{ color: 'var(--muted)' }}>
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="block min-w-0 max-w-full text-xs" style={{ color: 'var(--muted)' }}>
               Date of birth
               <input
                 type="date"
                 value={dateOfBirth}
                 onChange={(e) => e.target.value && onUpdateDateOfBirth(e.target.value)}
-                className="mt-1 box-border w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-sm font-semibold"
+                className="ret-dob-input mt-1 box-border block w-full min-w-0 max-w-full rounded-lg border px-2.5 py-1.5 text-left text-sm font-semibold"
                 style={{ borderColor: 'var(--border-strong)', background: 'var(--input-bg)', color: 'var(--text)' }}
               />
               <span className="mt-0.5 block text-[11px]" style={{ color: 'var(--muted)' }}>You are {currentAge} today.</span>
@@ -523,7 +544,7 @@ export default function RetirementTab({
             </label>
           </div>
 
-          <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
             {(['equity', 'debt', 'gold'] as const).map((cls) => (
               <div key={cls} className="rounded-xl border p-3" style={{ borderColor: 'var(--border)', background: 'var(--card)' }}>
                 <p className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: 'var(--muted)' }}>{cls} assumptions</p>
