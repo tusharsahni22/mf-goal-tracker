@@ -3,6 +3,7 @@ import { fmtDate, inr } from '../lib/format'
 import { computeGoalStats } from '../lib/goals'
 import { getNominees, groupFoliosForFamily } from '../lib/nominees'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
+import GoalIcon from './GoalIcon'
 
 interface FamilyViewProps {
   holdings: Holding[]
@@ -103,6 +104,7 @@ export default function FamilyView({
       <div className="gt-rows">
         {stats.map((s) => (
           <div key={s.goal.id} className="gt-row">
+            <GoalIcon goal={s.goal} size="sm" />
             <span className="main">
               <b>{s.goal.name}</b>
               <span>Due {fmtDate(s.goal.targetDate)} · target {amt(inr(s.goal.targetAmount))}</span>

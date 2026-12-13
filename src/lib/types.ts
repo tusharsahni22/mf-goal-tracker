@@ -109,7 +109,7 @@ export interface Goal {
    * Reserve goals are also treated as safe by name (see isSafeGoal).
    */
   safe?: boolean
-  /** Chosen goal icon id (see GOAL_ICONS in GoalsTab); unset = auto by name. */
+  /** Chosen goal icon id (see GOAL_ICONS in lib/goalIcons); unset = prototype default by name. */
   icon?: string
 }
 

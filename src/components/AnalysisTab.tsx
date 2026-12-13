@@ -36,6 +36,7 @@ import FundPicker from './FundPicker'
 import TaxHarvestSection from './TaxHarvestSection'
 import { Collapsible } from './Accordion'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
+import { goalEmoji } from '../lib/goalIcons'
 
 const NIFTY_CODE = 120716 // UTI Nifty 50 Index Fund — Direct Growth (benchmark proxy)
 
@@ -1906,7 +1907,7 @@ export default function AnalysisTab({
                   <option value="">Unlinked (no goal)</option>
                   {goals.map((g) => (
                     <option key={g.id} value={g.id}>
-                      {g.name}
+                      {goalEmoji(g)} {g.name}
                     </option>
                   ))}
                 </select>

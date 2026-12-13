@@ -11,6 +11,7 @@ import {
   type MoneySaverStatus,
 } from '../lib/moneySaverStatus'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
+import GoalIcon from './GoalIcon'
 
 interface MoneySaverTabProps {
   holdings: Holding[]
@@ -1006,6 +1007,7 @@ export default function MoneySaverTab({
         <div className="gt-rows">
           {r.rescue.map((row) => (
             <button key={row.goalId} type="button" className="gt-row" onClick={onOpenGoals}>
+              <GoalIcon goal={goals.find((g) => g.id === row.goalId) ?? { name: row.name }} size="sm" />
               <span className="main">
                 <b>{row.name}</b>
                 <span>

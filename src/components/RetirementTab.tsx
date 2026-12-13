@@ -21,6 +21,7 @@ import { haptics } from '../lib/haptics'
 import { Collapsible } from './Accordion'
 import Explain from './Explain'
 import { SheetSelect } from './StyledSelect'
+import { goalEmoji } from '../lib/goalIcons'
 
 /**
  * Retirement Planner — InvestApps' fourth app, as a dedicated tab.
@@ -253,7 +254,7 @@ export default function RetirementTab({
               <div className="min-w-0 flex-1">
                 <SheetSelect
                   value={pickGoalId}
-                  options={goals.map((g) => ({ value: g.id, label: g.name }))}
+                  options={goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` }))}
                   onChange={setPickGoalId}
                   label="Pick the retirement goal"
                   placeholder="Choose a goal…"
@@ -424,7 +425,7 @@ export default function RetirementTab({
           <div className="mt-3">
             <SheetSelect
               value={picker.selectedId}
-              options={goals.map((g) => ({ value: g.id, label: g.name }))}
+              options={goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` }))}
               onChange={setPickGoalId}
               label="Retirement goal"
               placeholder="Choose a goal…"

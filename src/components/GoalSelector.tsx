@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import type { Goal } from '../lib/types'
 import { inrShort, pct } from '../lib/format'
 import { haptics } from '../lib/haptics'
+import { goalEmoji } from '../lib/goalIcons'
 
 /**
  * Goal selector chips — the header pill follows this selection.
@@ -100,6 +101,7 @@ export default function GoalSelector({
                 : { borderColor: 'var(--border-strong)', background: 'var(--card)', color: 'var(--text-2)' }
             }
           >
+            <span aria-hidden="true">{goalEmoji(g)}</span>
             <span>{g.name}</span>
             <span
               className="rounded-full px-1.5 py-0.5 text-[10px] font-bold"

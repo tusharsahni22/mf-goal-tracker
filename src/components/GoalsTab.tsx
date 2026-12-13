@@ -4,6 +4,8 @@ import { PrototypeLineChart } from './charts'
 import type { Allocations, Bucket, Goal, Holding } from '../lib/types'
 import { computeGoalStats, goalOnTrack, goalStatusPill, goalXirr, isSafeGoal, isSafeGoalName, type GoalStats } from '../lib/goals'
 import GoalCharts from './GoalCharts'
+import GoalIcon from './GoalIcon'
+import { GOAL_ICONS } from '../lib/goalIcons'
 import CashOutPlanSection from './CashOutPlanSection'
 import Explain from './Explain'
 import { bucketValue } from '../lib/buckets'
@@ -571,7 +573,10 @@ export default function GoalsTab({
             </div>
           </div>
           <div className="min-w-0 flex-1">
-            <div className="gt-hero-label">Current value · {g.name} · {fmtDate(g.targetDate)}</div>
+            <div className="flex items-center gap-2.5">
+              <GoalIcon goal={g} />
+              <div className="gt-hero-label">Current value · {g.name} · {fmtDate(g.targetDate)}</div>
+            </div>
             <div style={{ fontSize: 27, fontWeight: 800, letterSpacing: '-0.02em', lineHeight: 1.15 }}>
               {inr(s.current)}
             </div>
@@ -870,51 +875,11 @@ export default function GoalsTab({
     )
   }
 
-  const GOAL_ICONS: { id: string; label: string; tone: string; path: string }[] = [
-    { id: 'target', label: 'Target', tone: 'gold', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z' },
-    { id: 'heart', label: 'Marriage', tone: 'gold', path: 'M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 8 3.8c0 5.7-8 10.7-8 10.7Z' },
-    { id: 'shield', label: 'Emergency', tone: 'green', path: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' },
-    { id: 'briefcase', label: 'Retirement', tone: 'blue', path: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2' },
-    { id: 'coin', label: 'Gold / money', tone: 'amber', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6' },
-    { id: 'family', label: 'Family / child', tone: 'blue', path: 'M16 19a4 4 0 0 0-8 0m4-6a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7 6a4 4 0 0 0-3-3.9M17.5 6.1a3.5 3.5 0 0 1 0 6.8' },
-    { id: 'home', label: 'Home', tone: 'amber', path: 'M3 11.5 12 4l9 7.5M5.5 10v9.5h13V10M10 19.5v-5h4v5' },
-    { id: 'car', label: 'Car', tone: 'blue', path: 'M5 16 6.5 9.5A2 2 0 0 1 8.4 8h7.2a2 2 0 0 1 1.9 1.5L19 16M4 16h16a1 1 0 0 1 1 1v2h-2.5M3 17v2h2.5m13 0H9m-3.5 0a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6Zm12 0a1.8 1.8 0 1 0 0-3.6 1.8 1.8 0 0 0 0 3.6Z' },
-    { id: 'plane', label: 'Travel', tone: 'teal', path: 'M10.5 13.5 3 11l1.5-1.5 6 .5L15 4.5a2.1 2.1 0 0 1 3 3L13.5 12l.5 6L12.5 19.5l-2-6Z' },
-    { id: 'book', label: 'Education', tone: 'violet', path: 'M12 6c-1.5-1.3-3.5-2-7-2v14c3.5 0 5.5.7 7 2 1.5-1.3 3.5-2 7-2V4c-3.5 0-5.5.7-7 2Zm0 0v14' },
-    { id: 'gift', label: 'Gift', tone: 'gold', path: 'M4 11h16v9H4zM12 11v9M4 7h16v4H4zM12 7a3 3 0 1 1 3-3c0 2-3 3-3 3Zm0 0a3 3 0 1 0-3-3c0 2 3 3 3 3Z' },
-    { id: 'wallet', label: 'Savings', tone: 'amber', path: 'M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01' },
-  ]
-  const goalIconMeta = (g: Goal): { tone: string; path: string } => {
-    const chosen = GOAL_ICONS.find((i) => i.id === g.icon)
-    if (chosen) return chosen
-    const name = g.name
-    if (/emerg/i.test(name)) {
-      return { tone: 'green', path: 'M12 3 5 5.5V11c0 4.5 3 8.4 7 10 4-1.6 7-5.5 7-10V5.5L12 3Z' }
-    }
-    if (/retire|pension/i.test(name)) {
-      return { tone: 'blue', path: 'M4 8h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Zm5 0V6a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2' }
-    }
-    if (/marriage|wedding|sister/i.test(name)) {
-      return { tone: 'gold', path: 'M12 20.5S4 15.5 4 9.8A4.6 4.6 0 0 1 12 6a4.6 4.6 0 0 1 8 3.8c0 5.7-8 10.7-8 10.7Z' }
-    }
-    if (/gold/i.test(name)) {
-      return { tone: 'amber', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-13v8m2-6.5c-.6-.8-3.4-.8-3.4.7 0 2.1 4 1.2 4 3.1 0 1.6-3 1.6-3.8.6' }
-    }
-    if (/child|kid|edu/i.test(name)) {
-      return { tone: 'blue', path: 'M16 19a4 4 0 0 0-8 0m4-6a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7Zm7 6a4 4 0 0 0-3-3.9M17.5 6.1a3.5 3.5 0 0 1 0 6.8' }
-    }
-    if (/short|cash|house|home|car/i.test(name)) {
-      return { tone: 'amber', path: 'M3 7a2 2 0 0 1 2-2h13a1 1 0 0 1 1 1v2H6a3 3 0 0 0-3 3v6a2 2 0 0 0 2 2h14a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6a1 1 0 0 1-1-1V7Zm13 8h.01' }
-    }
-    return { tone: 'gold', path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z' }
-  }
-
   // One goal row: progress ring (icon + % inside) at left, name + meta in middle,
   // current value at right, and compact SIP line underneath; ⋮ is the row's only control.
   const renderGoalRow = (s: GoalStats) => {
     const g = s.goal
     const open = expandedGoalId === g.id
-    const iconMeta = goalIconMeta(g)
     const p = Math.min(100, Math.round(s.progressPct))
     const ringRadius = 21
     const ringCirc = 2 * Math.PI * ringRadius
@@ -933,11 +898,7 @@ export default function GoalsTab({
             className="gt-row gt-goal-row"
             style={{ borderTop: 0 }}
           >
-            <span className={`gt-goal-tile ${iconMeta.tone}`} aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d={iconMeta.path} />
-              </svg>
-            </span>
+            <GoalIcon goal={g} />
             <span className="main">
               <b>{g.name}</b>
               <span className="g-meta">{metaLine}</span>
@@ -1079,15 +1040,13 @@ export default function GoalsTab({
                     aria-checked={draft.icon === i.id}
                     aria-label={i.label}
                     title={i.label}
-                    className={`gt-icon-choice ${i.tone}${draft.icon === i.id ? ' on' : ''}`}
+                    className={`gt-icon-choice${draft.icon === i.id ? ' on' : ''}`}
                     onClick={() => {
                       haptics.tap()
                       setDraft({ ...draft, icon: draft.icon === i.id ? undefined : i.id })
                     }}
                   >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d={i.path} />
-                    </svg>
+                    <span aria-hidden="true">{i.emoji}</span>
                   </button>
                 ))}
               </div>

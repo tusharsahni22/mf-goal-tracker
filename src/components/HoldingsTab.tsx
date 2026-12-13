@@ -35,6 +35,7 @@ import ConfirmSheet from './ConfirmSheet'
 import { Collapsible } from './Accordion'
 import Explain from './Explain'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
+import { goalEmoji } from '../lib/goalIcons'
 
 /** Short display name — same rule as the day-change sheet: text before " — ". */
 function shortName(name: string): string {
@@ -1601,7 +1602,7 @@ export default function HoldingsTab({
                     value={assignGoal}
                     options={[
                       { value: '', label: 'Unassigned (no goal yet)' },
-                      ...goals.map((g) => ({ value: g.id, label: g.name })),
+                      ...goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` })),
                     ]}
                     onChange={setAssignGoal}
                     label="Link to goal (optional)"
@@ -1640,7 +1641,7 @@ export default function HoldingsTab({
                   value={assignGoal}
                   options={[
                     { value: '', label: 'Unassigned (no goal yet)' },
-                    ...goals.map((g) => ({ value: g.id, label: g.name })),
+                    ...goals.map((g) => ({ value: g.id, label: `${goalEmoji(g)} ${g.name}` })),
                   ]}
                   onChange={setAssignGoal}
                   label="Assign to goal (optional — adjust split afterwards)"

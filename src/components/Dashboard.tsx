@@ -24,6 +24,7 @@ import { useNavHistories } from '../lib/useNavHistory'
 import ActivityFeed from './ActivityFeed'
 import Explain from './Explain'
 import GoalSelector from './GoalSelector'
+import GoalIcon from './GoalIcon'
 import { GroupedBars, LineChart } from './charts'
 
 type PillTone = GoalStatusTone
@@ -1400,8 +1401,11 @@ export default function Dashboard({
                     className="block w-full text-left"
                   >
                     <span className="flex items-center justify-between gap-2">
-                      <span className="min-w-0 truncate text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                        {s.goal.name}
+                      <span className="flex min-w-0 items-center gap-2.5">
+                        <GoalIcon goal={s.goal} size="sm" />
+                        <span className="min-w-0 truncate text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                          {s.goal.name}
+                        </span>
                       </span>
                       <span className="flex shrink-0 items-center gap-2">
                         <Pill tone={pill.tone}>{pill.label}</Pill>

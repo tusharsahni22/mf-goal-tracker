@@ -3697,7 +3697,7 @@ nav.bottom-nav,
 
 .gt-icon-picker { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .gt-icon-choice { width: 44px; height: 44px; flex: 0 0 auto; box-sizing: border-box; padding: 0; border-radius: 50% !important; display: grid; place-items: center; background: var(--highlight); border: 2px solid transparent; }
-.gt-icon-choice svg { width: 20px; height: 20px; }
+.gt-icon-choice { font-size: 20px; line-height: 1; }
 .gt-icon-choice.gold { color: var(--primary); } .gt-icon-choice.green { color: var(--green); }
 .gt-icon-choice.blue { color: var(--blue); } .gt-icon-choice.amber { color: var(--amber); }
 .gt-icon-choice.teal { color: var(--teal); } .gt-icon-choice.violet { color: var(--violet); }
@@ -3749,8 +3749,6 @@ nav.bottom-nav,
 .gt-goal-row .main{padding-right:44px}
 
 /* Goal card pixel-match prototype: big icon tile, one progress line */
-.gt-goal-tile{width:46px;height:46px;border-radius:16px;background:rgba(212,175,55,.14);display:grid;place-items:center;flex:0 0 auto;color:var(--primary)}
-.gt-goal-tile svg{width:24px;height:24px}
-.gt-goal-tile.green{color:var(--green);background:rgba(52,199,123,.14)}
-.gt-goal-tile.red{color:var(--red);background:rgba(255,107,107,.14)}
-.gt-goal-tile.blue{color:#7db4ff;background:rgba(125,180,255,.14)}
+/* Prototype .goal-emoji tile: 46px, 16px radius, gold tint, 22px emoji */
+.gt-goal-tile{width:46px;height:46px;border-radius:16px;background:rgba(212,175,55,.14);display:grid;place-items:center;flex:0 0 auto;font-size:22px;line-height:1}
+.gt-goal-tile.sm{width:32px;height:32px;border-radius:10px;font-size:16px}
