@@ -3798,7 +3798,7 @@ nav.bottom-nav,
 
 /* Goal card pixel-match prototype: big icon tile, one progress line */
 /* Prototype .goal-emoji tile: 46px, 16px radius, gold tint, 22px emoji */
-.gt-goal-tile{width:46px;height:46px;border-radius:16px;background:rgba(212,175,55,.14);display:grid;place-items:center;flex:0 0 auto;font-size:22px;line-height:1}
+.gt-goal-tile{width:46px;height:46px;border-radius:16px;background:rgba(212,175,55,.06);display:grid;place-items:center;flex:0 0 auto;font-size:22px;line-height:1}
 .gt-goal-tile.sm{width:32px;height:32px;border-radius:10px;font-size:16px}
 
 /* ================================================================== */
