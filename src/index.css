@@ -4279,3 +4279,16 @@ button.gt-toggle:disabled {
   .gt-app-head .titles { flex: 1 1 auto; min-width: 0; }
   .gt-app-head .gt-icon-btn, .gt-app-head .gt-avatar { flex: 0 0 auto; }
 }
+
+.gt-crumb { display: none; }
+@media (min-width: 1024px) {
+  .gt-app-head .kicker { display: none; }
+  .gt-crumb { display: block; font-size: 13px; color: var(--muted); }
+  .gt-app-head .titles { flex-direction: column; }
+  .gt-app-head > button[aria-label='Back'] { display: none !important; }
+  .gt-app-head > button[aria-label='Refresh NAV'] { display: none !important; }
+  .gt-stage.side-folded .gt-side-fold { width: 44px; justify-content: center; }
+  .gt-stage.side-folded .gt-side-item { width: 48px; justify-content: center; padding: 10px 0; }
+  .gt-seg { max-width: 560px; }
+  .gt-bucket-controls .gt-search { max-width: 640px; }
+}

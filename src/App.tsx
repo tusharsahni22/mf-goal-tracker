@@ -121,6 +121,7 @@ const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
   { id: 'saver', label: 'Money saver', short: 'Saver', kicker: 'More · Money tools' },
 ]
 
+const CRUMBS: Record<string, string> = { dashboard: 'Portfolio overview', goals: 'Targets, progress and SIP needed', cas: 'Upload CAS PDF', analysis: 'Buckets, risk, rebalance, tax', holdings: 'Funds and other assets', expenses: 'Spending and safe to spend', retirement: 'Corpus and survival', backup: 'Backup, sync and settings', rates: 'PPF and EPF rates', emergency: 'Redeem plan', family: 'Read-only family view', buylist: 'Payday investments', sips: 'Upcoming SIP debits', year: 'Your year in numbers', saver: 'Money you can save', more: 'More tools' }
 const MORE_TABS: Tab[] = ['saver', 'retirement', 'expenses', 'emergency', 'family', 'holdings', 'year', 'cas', 'backup', 'rates']
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis', 'more']
 
@@ -1573,6 +1574,7 @@ export default function App() {
               })()}
             </div>
             <div className="screen-name">{TABS.find((t) => t.id === tab)?.label ?? 'Home'}</div>
+            <div className="gt-crumb">{CRUMBS[tab] ?? ''}</div>
           </div>
           {state.lastNavRefresh && (
             <span className="gt-nav-pill">NAV as of {new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
