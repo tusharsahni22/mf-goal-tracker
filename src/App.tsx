@@ -121,7 +121,7 @@ const TABS: { id: Tab; label: string; short: string; kicker: string }[] = [
   { id: 'saver', label: 'Money saver', short: 'Saver', kicker: 'More · Money tools' },
 ]
 
-const CRUMBS: Record<string, string> = { dashboard: 'Portfolio overview', goals: 'Targets, progress and SIP needed', cas: 'Upload CAS PDF', analysis: 'Buckets, risk, rebalance, tax', holdings: 'Funds and other assets', expenses: 'Spending and safe to spend', retirement: 'Corpus and survival', backup: 'Backup, sync and settings', rates: 'PPF and EPF rates', emergency: 'Redeem plan', family: 'Read-only family view', buylist: 'Payday investments', sips: 'Upcoming SIP debits', year: 'Your year in numbers', saver: 'Money you can save', more: 'More tools' }
+const CRUMBS: Record<string, string> = { dashboard: 'Portfolio overview', goals: 'Targets, progress and SIP needed', cas: 'Upload CAS PDF', analysis: 'Buckets, risk, rebalance, tax', holdings: 'Funds and other assets', expenses: 'Spending and safe to spend', retirement: 'Corpus and survival', backup: 'Backup, sync and settings', rates: 'PPF and EPF rates', emergency: 'Redeem plan', family: 'Read-only family view', buylist: 'Payday investments', sips: 'Monthly debits and the buy list', year: 'Your year in numbers', saver: 'Money you can save', more: 'More tools' }
 const MORE_TABS: Tab[] = ['saver', 'retirement', 'expenses', 'emergency', 'family', 'holdings', 'year', 'cas', 'backup', 'rates']
 const BOTTOM_TABS: Tab[] = ['dashboard', 'goals', 'cas', 'analysis', 'more']
 
@@ -1531,11 +1531,11 @@ export default function App() {
       {/* Desktop sidebar (web UI) — hidden on mobile; Notifications/Help stay in top header only */}
       <aside className="gt-side" aria-label="Sidebar navigation">
         <div className="gt-side-logo"><img className="gt-logo-disc" src="/favicon.png" alt="" /><span className="gt-side-label"><b>Goal Tracker</b><small>Mutual fund goals · Web</small></span></div>
-        {['dashboard','goals','holdings','cas','analysis','more','sips','saver','retirement','expenses','year','family','rates','emergency','backup','buylist'].map((id) => TABS.find((x) => x.id === id)!).filter(Boolean).map((x, i) => (
+        {['dashboard','goals','holdings','cas','analysis','more','sips','saver','retirement','expenses','year','family','rates','emergency' ,'backup'].map((id) => TABS.find((x) => x.id === id)!).filter(Boolean).map((x, i) => (
           <>
             {i === 6 && <div className="gt-side-group gt-side-label">Money tools</div>}
             <button key={x.id} type="button" className={`gt-side-item${tab === x.id ? ' on' : ''}`} title={x.label} aria-label={x.label} onClick={() => goTabRoot(x.id, 'tap')}>
-              <span aria-hidden>{navIconSvg(x.id)}</span><span className="gt-side-label">{x.id === 'more' ? 'More & Backup' : x.label}</span>
+              <span aria-hidden>{navIconSvg(x.id)}</span><span className="gt-side-label">{x.id === 'more' ? 'More & Backup' : x.id === 'sips' ? 'SIPs & Payday' : x.label}</span>
             </button>
           </>
         ))}
