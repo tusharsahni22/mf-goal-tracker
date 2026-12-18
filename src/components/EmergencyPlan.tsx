@@ -103,7 +103,7 @@ export default function EmergencyPlan({
 
           {plan.shortfall > 0 && !plan.needsRetirementConfirm && (
             <div className="gt-banner amber">
-              <b>Short by {inr(plan.shortfall)} — portfolio does not cover the full amount</b>
+              {plan.shortfall > 0 ? <b>Short by {inr(plan.shortfall)} — portfolio does not cover the full amount</b> : <b>Covered — portfolio covers the full amount</b>}
               <p>
                 This plan nets {inr(plan.netKept)} after tax and exit load, of the{' '}
                 {inr(plan.netKept + plan.shortfall)} you asked for. The remaining{' '}

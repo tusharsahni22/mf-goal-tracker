@@ -218,7 +218,7 @@ export default function NotificationsSheet({
           </div>
         )}
 
-        <p className="gt-sub" style={{ marginTop: 14 }}>Notification preferences live in More &amp; Backup → Settings.</p>
+        <p className="gt-sub" style={{ marginTop: 14 }}>Notification preferences live in Backup &amp; Settings.</p>
         <div className="gt-sheet-actions">
         <button type="button" className="gt-btn" onClick={onClose}>
           Done

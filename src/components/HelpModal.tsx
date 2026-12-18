@@ -7,7 +7,7 @@ const HELP_SECTIONS = [
     title: 'Goals',
     tone: 'gold',
     path: 'M12 21a9 9 0 1 1 0-18 9 9 0 0 1 0 18Zm0-4.5a4.5 4.5 0 1 1 0-9 4.5 4.5 0 0 1 0 9Zm0-3a1.5 1.5 0 1 1 0-3 1.5 1.5 0 0 1 0 3Z',
-    body: 'On the Goals tab, click + Add goal to create one with a target, date and monthly SIP. Edit and Delete sit on every goal row. Click a goal for its projection, Monte Carlo odds and the Extra SIP slider.',
+    body: 'On the Goals, click + Add goal to create one with a target, date and monthly SIP. Edit and Delete sit on every goal row. Click a goal for its projection, Monte Carlo odds and the Extra SIP slider.',
   },
   {
     title: 'Buckets',
@@ -19,7 +19,7 @@ const HELP_SECTIONS = [
     title: 'CAS import',
     tone: 'green',
     path: 'M12 16V4m0 0 4 4m-4-4L8 8M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3',
-    body: 'On the Upload tab, drop a CAMS or KFintech CAS PDF (password is usually your PAN). Imports merge transactions and keep goal links. Gmail auto-import is not available yet, so upload the PDF manually each time; past imports stay viewable as snapshots.',
+    body: 'On the Import CAS, drop a CAMS or KFintech CAS PDF (password is usually your PAN). Imports merge transactions and keep goal links. Gmail auto-import is not available yet, so upload the PDF manually each time; past imports stay viewable as snapshots.',
   },
   {
     title: 'SIPs',

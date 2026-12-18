@@ -1116,7 +1116,7 @@ export default function HoldingsTab({
         <>
       {holdings.length === 0 && (
         <p className="rounded-xl border px-4 py-3 text-sm leading-relaxed" style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }}>
-          No holdings yet. Add your first fund below, or import a Detailed CAS on the Upload tab —
+          No holdings yet. Add your first fund below, or import a Detailed CAS on the Import CAS —
           your holdings will appear here, ready to link to goals.
         </p>
       )}
