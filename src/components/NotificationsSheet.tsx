@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { extractSipsFromHoldings } from '../lib/sips'
 import { detectMissedSips } from '../lib/sipMissed'
 import { harvestOpportunity } from '../lib/harvest'
@@ -133,6 +133,15 @@ export default function NotificationsSheet({
   onClose: () => void
   items: NotificationItem[]
 }) {
+  const [readIds, setReadIds] = useState<string[]>(() => {
+    try { return JSON.parse(localStorage.getItem('gt-notif-read') ?? '[]') as string[] } catch { return [] }
+  })
+  const markRead = (ids: string[]) => {
+    const next = [...new Set([...readIds, ...ids])]
+    setReadIds(next)
+    try { localStorage.setItem('gt-notif-read', JSON.stringify(next)) } catch { /* ignore */ }
+  }
+  const unread = items.filter((n) => !readIds.includes(n.id))
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
@@ -171,7 +180,10 @@ export default function NotificationsSheet({
         <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
           Notifications
         </h3>
-        <p className="gt-sub mt-1">Time-sensitive money events, newest first.</p>
+        <p className="gt-sub mt-1">{unread.length} unread · goal deadlines, SIP debits, tax windows and NAV refreshes.</p>
+        {unread.length > 0 && (
+          <button type="button" className="gt-btn ghost small" style={{ marginTop: 10 }} onClick={() => markRead(items.map((n) => n.id))}>Mark all read</button>
+        )}
 
         {items.length === 0 ? (
           <div className="gt-empty">
@@ -181,22 +193,26 @@ export default function NotificationsSheet({
         ) : (
           <div className="gt-rows mt-2">
             {items.map((n) => (
-              <div key={n.id} className="gt-row">
+              <div key={n.id} className="gt-row" style={{ opacity: readIds.includes(n.id) ? 0.55 : 1 }}>
                 <span className={`ic gt-ic-${n.tone}`} aria-hidden>
                   <NotifSvg kind={n.icon} />
                 </span>
                 <span className="main">
-                  <b>{n.title}</b>
+                  <b>{n.title}{!readIds.includes(n.id) && <span className="gt-pill" style={{ marginLeft: 8, background: 'var(--red)', color: '#fff' }}>New</span>}</b>
                   <span>{n.body}</span>
                 </span>
                 <span className="amt">
                   <span>{n.when}</span>
+                  {!readIds.includes(n.id) && (
+                    <button type="button" className="gt-btn ghost small" style={{ marginTop: 6 }} onClick={() => markRead([n.id])}>Mark read</button>
+                  )}
                 </span>
               </div>
             ))}
           </div>
         )}
 
+        <p className="gt-sub" style={{ marginTop: 14 }}>Notification preferences live in More &amp; Backup → Settings.</p>
         <div className="gt-sheet-actions">
         <button type="button" className="gt-btn" onClick={onClose}>
           Done
