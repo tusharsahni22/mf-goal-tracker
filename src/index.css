@@ -4359,3 +4359,7 @@ button.gt-toggle:disabled {
 @media (min-width: 1024px) {
   .gt-notif-panel { max-width: 980px !important; width: calc(100vw - 320px) !important; }
 }
+
+@media (min-width: 1024px) {
+  .gt-notif-panel { max-width: none !important; width: calc(100vw - 232px) !important; height: 100dvh !important; max-height: 100dvh !important; border-radius: 0 !important; margin-left: 232px; }
+}
