@@ -4358,3 +4358,5 @@ button.gt-toggle:disabled {
   .gt-notif-panel { max-width: none !important; width: calc(100vw - 232px) !important; height: 100dvh !important; max-height: 100dvh !important; border-radius: 0 !important; margin-left: 232px; }
 }
 
+
+.gt-row .ic, .gt-goal-tile { background: color-mix(in srgb, var(--highlight) 45%, transparent) !important; }
