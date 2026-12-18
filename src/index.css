@@ -4246,3 +4246,9 @@ button.gt-toggle:disabled {
 @media (min-width: 1024px) {
   .gt-sheet-panel { padding: 28px 30px 26px !important; margin: 24px; }
 }
+
+@media (min-width: 1024px) {
+  .gt-goal-cards { grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)) !important; }
+  .gt-goal-cards .gt-goal-item { padding: 14px 20px 18px; }
+  .gt-goal-row .main b { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
+}
