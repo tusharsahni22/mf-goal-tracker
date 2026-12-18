@@ -4173,3 +4173,7 @@ button.gt-toggle:disabled {
   .gt-asset-strip { display: grid; grid-template-columns: repeat(auto-fill, 300px); gap: 14px; }
   .gt-asset-card { flex: none; width: 300px; height: 189px; min-height: 189px; aspect-ratio: auto; padding: 16px 18px; justify-content: space-between; }
 }
+
+@media (min-width: 1024px) {
+  .gt-app-body, .gt-app-head { max-width: none; margin: 0; }
+}
