@@ -52,6 +52,10 @@ export default function AuthModal({
     setError('')
     setInfo('')
     setBusy(true)
+    const watchdog = window.setTimeout(() => {
+      setBusy(false)
+      setError('Google sign-in did not open. Close and reopen the app, then try again — or use email sign-in.')
+    }, 15000)
     try {
       const user = await signInWithGoogle()
       if (!user) return
@@ -62,6 +66,7 @@ export default function AuthModal({
       haptics.error()
       setError(formatAuthError(e, 'Google sign-in failed.'))
     } finally {
+      window.clearTimeout(watchdog)
       setBusy(false)
     }
   }
