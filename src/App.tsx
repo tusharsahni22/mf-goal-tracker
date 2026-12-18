@@ -1533,14 +1533,14 @@ export default function App() {
       {/* Desktop sidebar (web UI) — hidden on mobile; Notifications/Help stay in top header only */}
       <aside className="gt-side" aria-label="Sidebar navigation">
         <div className="gt-side-logo">MF Goal <span>Tracker</span></div>
+        <button type="button" className="gt-side-item gt-side-fold" onClick={() => setSideFolded((v) => !v)} aria-label={sideFolded ? 'Expand sidebar' : 'Collapse sidebar'} title={sideFolded ? 'Expand' : 'Collapse'}>
+          <span aria-hidden>{sideFolded ? '»' : '«'}</span><span className="gt-side-label">Collapse</span>
+        </button>
         {TABS.filter((x) => x.id !== 'more').map((x) => (
           <button key={x.id} type="button" className={`gt-side-item${tab === x.id ? ' on' : ''}`} title={x.label} aria-label={x.label} onClick={() => goTabRoot(x.id, 'tap')}>
             <span aria-hidden>{navIconSvg(x.id)}</span><span className="gt-side-label">{x.label}</span>
           </button>
         ))}
-        <button type="button" className="gt-side-item gt-side-fold" onClick={() => setSideFolded((v) => !v)} aria-label={sideFolded ? 'Expand sidebar' : 'Collapse sidebar'} title={sideFolded ? 'Expand' : 'Collapse'}>
-          <span aria-hidden>{sideFolded ? '»' : '«'}</span><span className="gt-side-label">Collapse</span>
-        </button>
       </aside>
       <div className="gt-phone">
         <header className={`gt-app-head sticky top-0 z-40${tabStack.length > 1 ? ' has-back' : ''}`}>
