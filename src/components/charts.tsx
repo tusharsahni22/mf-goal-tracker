@@ -764,8 +764,8 @@ export function PrototypeLineChart({
   const wrap = useWidth()
   const tip = useTipSize({ w: 200, h: 78 })
   useOutsideClear(wrap.ref, activeIdx != null, () => setActiveIdx(null))
-  const w = 340
-  const h = 196
+  const w = Math.max(340, Math.min(wrap.w, 1500))
+  const h = w > 700 ? 320 : 196
   const padL = 58
   const padR = 14
   const padT = 20

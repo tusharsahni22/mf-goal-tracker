@@ -4239,8 +4239,8 @@ button.gt-toggle:disabled {
 }
 
 @media (min-width: 1024px) {
-  .gt-chart { max-width: 980px; }
-  .gt-chart svg { max-height: 380px; }
+  .gt-chart { max-width: none; }
+  .gt-chart svg { max-height: none; }
 }
 
 @media (min-width: 1024px) {
