@@ -4237,3 +4237,8 @@ button.gt-toggle:disabled {
   .gt-analysis-nav { position: static; }
   .gt-bucket-controls .gt-search { min-height: 48px; align-items: center; }
 }
+
+@media (min-width: 1024px) {
+  .gt-chart { max-width: 980px; }
+  .gt-chart svg { max-height: 380px; }
+}
