@@ -4364,6 +4364,3 @@ button.gt-toggle:disabled {
   .gt-notif-panel { max-width: none !important; width: calc(100vw - 232px) !important; height: 100dvh !important; max-height: 100dvh !important; border-radius: 0 !important; margin-left: 232px; }
 }
 
-@media (min-width: 1024px) {
-  :root[data-theme='light'] .gt-stage { --bg: #f4f6fb; --surface: #ffffff; --highlight: #e8eef7; --primary: #b8912a; --on-primary: #ffffff; --text: #14233c; --muted: #7a8aa3; --border: rgba(20,35,60,.12); background: var(--bg); color: var(--text); }
-}
