@@ -4355,3 +4355,7 @@ button.gt-toggle:disabled {
 .gt-logo-disc { object-fit: cover; }
 
 .gt-logo-disc { background: var(--bg) !important; }
+
+@media (min-width: 1024px) {
+  .gt-notif-panel { max-width: 980px !important; width: calc(100vw - 320px) !important; }
+}
