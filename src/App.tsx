@@ -1533,7 +1533,7 @@ export default function App() {
       {/* Desktop sidebar (web UI) — hidden on mobile; Notifications/Help stay in top header only */}
       <aside className="gt-side" aria-label="Sidebar navigation">
         <div className="gt-side-logo"><span className="gt-logo-disc">₹</span><span className="gt-side-label"><b>Goal Tracker</b><small>Mutual fund goals · Web</small></span></div>
-        {TABS.filter((x) => x.id !== 'more').map((x, i) => (
+        {TABS.map((x, i) => (
           <>
             {i === 4 && <div className="gt-side-group gt-side-label">Money tools</div>}
             <button key={x.id} type="button" className={`gt-side-item${tab === x.id ? ' on' : ''}`} title={x.label} aria-label={x.label} onClick={() => goTabRoot(x.id, 'tap')}>
