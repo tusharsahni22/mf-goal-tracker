@@ -4344,3 +4344,10 @@ button.gt-toggle:disabled {
   .gt-crumb { font-size: 12px; margin-top: 2px; white-space: nowrap; }
   .gt-app-head .titles { min-width: max-content; }
 }
+
+@media (min-width: 1024px) {
+  .gt-stage { --bg: #0b1626; --surface: #101f38; --highlight: #192840; --primary: #d4af37; --on-primary: #0b1626; --text: #f2efe6; --muted: #7e8ca3; --border: rgba(154,167,189,.16); background: var(--bg); }
+  .gt-side { background: var(--surface); border-right: 1px solid var(--border); }
+  .gt-app-head { background: var(--bg); border-bottom: 1px solid var(--border); }
+  .gt-phone, .gt-app-body { background: var(--bg); }
+}
