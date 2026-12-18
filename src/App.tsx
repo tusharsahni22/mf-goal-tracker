@@ -2151,7 +2151,18 @@ export default function App() {
             sips={extractSipsFromHoldings(visibleHoldings)}
             excludedSipIds={state.excludedSipIds ?? []}
             onUpdateExcludedSipIds={(ids) => update({ excludedSipIds: ids })}
-            onOpenBuyList={() => goTab('buylist')}
+            onOpenBuyList={() => goTab('sips')}
+          />
+          <BuyListTab
+            holdings={visibleHoldings}
+            sips={extractSipsFromHoldings(visibleHoldings)}
+            windfallSplits={state.windfallSplits}
+            onUpdateWindfallSplits={(splits) => update({ windfallSplits: splits })}
+            buyListDone={state.buyListDone ?? {}}
+            onUpdateBuyListDone={(next) => update({ buyListDone: next })}
+            investLinks={state.investLinks ?? {}}
+            onUpdateInvestLinks={(links) => update({ investLinks: links })}
+            preferredBroker={state.preferredBroker ?? 'groww'}
           />
         </div>)}
         {visitedTabs.has('emergency') && (<div hidden={tab !== 'emergency'}>
