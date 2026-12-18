@@ -4177,3 +4177,9 @@ button.gt-toggle:disabled {
 @media (min-width: 1024px) {
   .gt-app-body, .gt-app-head { max-width: none; margin: 0; }
 }
+
+@media (min-width: 1024px) {
+  .gt-asset-head .gt-sub { display: none !important; }
+  .gt-asset-strip { grid-template-columns: repeat(auto-fill, 280px); justify-content: start; }
+  .gt-asset-card { width: 280px; max-width: 280px; height: 177px; min-height: 177px; }
+}
