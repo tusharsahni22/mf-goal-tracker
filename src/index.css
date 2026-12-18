@@ -4292,3 +4292,10 @@ button.gt-toggle:disabled {
   .gt-seg { max-width: 560px; }
   .gt-bucket-controls .gt-search { max-width: 640px; }
 }
+
+.gt-analysis-nav button.on { background: var(--highlight); border-color: var(--primary); color: var(--primary); }
+@media (min-width: 1024px) {
+  .gt-app-body { padding-top: 18px !important; }
+  .gt-app-body > *:first-child { margin-top: 0 !important; }
+  .gt-analysis-nav { padding-top: 0; margin-top: 0; }
+}
