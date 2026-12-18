@@ -236,6 +236,7 @@ export default function App() {
   const pendingFocusScrollRef = useRef(false)
   const [chipSheetOpen, setChipSheetOpen] = useState(false)
   const [kpiSheet, setKpiSheet] = useState<'xirr' | 'invested' | null>(null)
+  const [kpiExpand, setKpiExpand] = useState<string | null>(null)
   const [notifOpen, setNotifOpen] = useState(false)
   const [notifSeenSig, setNotifSeenSig] = useState<string>(() => {
     try {
@@ -2264,7 +2265,29 @@ export default function App() {
                   .filter((h) => h.assetType && h.assetType !== 'mf')
                   .reduce((s, h) => s + h.invested, 0)
                 const totalInv = mfInv + otherInv
-                const sipTotal = extractSipsFromHoldings(visibleHoldings).reduce((s, x) => s + x.amount * 12, 0)
+                const sipList = extractSipsFromHoldings(visibleHoldings)
+                const sipTotal = sipList.reduce((s, x) => s + x.amount * 12, 0)
+                const mfList = visibleHoldings.filter((h) => !h.assetType || h.assetType === 'mf').sort((a, b) => b.invested - a.invested)
+                const otherList = visibleHoldings.filter((h) => h.assetType && h.assetType !== 'mf').sort((a, b) => b.invested - a.invested)
+                const expandRow = (key: string, title: string, sub: string | null, amount: number, body: React.ReactNode) => (
+                  <div key={key}>
+                    <button type="button" className="gt-row" style={{ width: '100%', textAlign: 'left' }} aria-expanded={kpiExpand === key} onClick={() => setKpiExpand(kpiExpand === key ? null : key)}>
+                      <span className="main"><b>{title}</b>{sub && <span>{sub}</span>}</span>
+                      <span className="amt"><b>{inr(amount)}</b><span>{kpiExpand === key ? 'tap to hide' : 'tap for funds'}</span></span>
+                    </button>
+                    {kpiExpand === key && <div style={{ padding: '4px 2px 10px' }}>{body}</div>}
+                  </div>
+                )
+                const fundRows = (rows: { name: string; detail: string; amount: number }[]) => (
+                  <div className="gt-rows">
+                    {rows.map((r, i) => (
+                      <div className="gt-row" key={i}>
+                        <span className="main"><b style={{ fontSize: 13.5 }}>{r.name}</b><span>{r.detail}</span></span>
+                        <span className="amt"><b style={{ fontSize: 13.5 }}>{inr(r.amount)}</b></span>
+                      </div>
+                    ))}
+                  </div>
+                )
                 const sipsApprox = Math.min(mfInv, sipTotal)
                 const lumpApprox = Math.max(0, mfInv - sipsApprox)
                 return (
@@ -2274,19 +2297,20 @@ export default function App() {
                     </h3>
                     <p className="gt-sub mt-1">SIPs, lump sums, and other assets across all holdings.</p>
                     <div className="gt-rows mt-2">
-                      <div className="gt-row">
-                        <span className="main"><b>SIPs (annualised)</b></span>
-                        <span className="amt"><b>{inr(sipsApprox)}</b></span>
-                      </div>
-                      <div className="gt-row">
-                        <span className="main"><b>Lump sums &amp; prior</b></span>
-                        <span className="amt"><b>{inr(lumpApprox)}</b></span>
-                      </div>
-                      <div className="gt-row">
-                        <span className="main"><b>Other assets</b><span>Gold, PPF, EPF, Bank FD, RD &amp; Stocks</span></span>
-                        <span className="amt"><b>{inr(otherInv)}</b></span>
-                      </div>
+                      {expandRow('sips', 'SIPs (annualised)', 'Monthly SIP × 12, per fund', sipsApprox, <>
+                        <p className="gt-sub">How: each running SIP's monthly amount × 12. This is one year of SIPs, capped at total MF invested.</p>
+                        {fundRows(sipList.map((x) => ({ name: x.name, detail: `${inr(x.amount)}/month × 12`, amount: x.amount * 12 })))}
+                      </>)}
+                      {expandRow('lump', 'Lump sums & prior', 'MF invested minus annualised SIPs', lumpApprox, <>
+                        <p className="gt-sub">How: total mutual-fund invested {inr(mfInv)} minus the annualised SIP estimate above. Per-fund invested below:</p>
+                        {fundRows(mfList.map((h) => ({ name: h.name, detail: 'total invested in this fund', amount: h.invested })))}
+                      </>)}
+                      {expandRow('other', 'Other assets', 'Gold, PPF, EPF, Bank FD, RD & Stocks', otherInv, <>
+                        <p className="gt-sub">How: invested/principal amount of each non-mutual-fund holding, added up.</p>
+                        {fundRows(otherList.map((h) => ({ name: h.name, detail: h.assetType ?? 'other', amount: h.invested })))}
+                      </>)}
                     </div>
+                    <p className="gt-sub mt-2">Total = SIPs (annualised) + lump sums &amp; prior + other assets = {inr(totalInv)}.</p>
                   </>
                 )
               })()
