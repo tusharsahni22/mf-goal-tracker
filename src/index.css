@@ -4183,3 +4183,15 @@ button.gt-toggle:disabled {
   .gt-asset-strip { grid-template-columns: repeat(auto-fill, 280px); justify-content: start; }
   .gt-asset-card { width: 280px; max-width: 280px; height: 177px; min-height: 177px; }
 }
+
+/* Desktop polish batch (crawl 18 Dec) — ≥1024 only, mobile untouched */
+@media (min-width: 1024px) {
+  .gt-sheet-panel { width: min(640px, 92vw) !important; max-width: 640px !important; max-height: 86dvh !important; border-radius: 28px !important; }
+  .sheet-panel { width: min(640px, 92vw); max-width: 640px; }
+  .gt-sheet-panel .mx-auto.mb-4.h-\[5px\] { display: none !important; }
+  .gt-btn { width: auto; min-width: 180px; padding: 12px 28px; display: inline-flex; justify-content: center; }
+  .gt-sheet-actions .gt-btn { flex: 1; }
+  .gt-rows .gt-row, .gt-row { max-width: 980px; }
+  .gt-insight { max-width: 980px; }
+  input, select, textarea { max-width: 640px; }
+}
