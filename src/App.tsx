@@ -1556,6 +1556,9 @@ export default function App() {
               </svg>
             </button>
           )}
+          <button type="button" className="gt-icon-btn gt-hamburger" onClick={() => setSideFolded((v) => !v)} aria-label="Toggle sidebar" title="Toggle sidebar">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </button>
           <div className="titles">
             <div className="kicker">
               {(() => {
@@ -1571,6 +1574,13 @@ export default function App() {
             </div>
             <div className="screen-name">{TABS.find((t) => t.id === tab)?.label ?? 'Home'}</div>
           </div>
+          {state.lastNavRefresh && (
+            <span className="gt-nav-pill">NAV as of {new Date(state.lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })}</span>
+          )}
+          <button type="button" className="gt-refresh-gold" disabled={refreshing} onClick={() => { haptics.primary(); handleRefreshNav() }}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className={refreshing ? 'spin' : ''} aria-hidden><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" /></svg>
+            Refresh NAV
+          </button>
           <button
             type="button"
             className="gt-icon-btn gt-help-btn"
