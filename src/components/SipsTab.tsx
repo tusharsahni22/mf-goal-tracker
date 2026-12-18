@@ -175,9 +175,6 @@ export default function SipsTab({
         </>
       )}
 
-      <button type="button" className="gt-btn ghost" onClick={onOpenBuyList}>
-        Open payday buy list
-      </button>
     </div>
   )
 }
