@@ -4316,3 +4316,24 @@ button.gt-toggle:disabled {
   .gt-stage.side-folded .gt-side-item { width: 48px; height: 44px; min-height: 44px; }
   .gt-stage.side-folded .gt-side-item svg { width: 21px; height: 21px; }
 }
+
+@media (min-width: 1024px) {
+  .gt-side-logo { display: flex; align-items: center; gap: 11px; padding: 2px 8px 16px; }
+  .gt-logo-disc { width: 40px; height: 40px; flex: 0 0 auto; border-radius: 50%; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; font-size: 19px; font-weight: 800; }
+  .gt-side-logo b { display: block; font-size: 16px; }
+  .gt-side-logo small { display: block; font-size: 11.5px; color: var(--muted); font-weight: 500; }
+  .gt-side-group { font-size: 11px; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: var(--muted); padding: 14px 14px 6px; }
+  .gt-side-foot { margin-top: auto; padding: 12px; border-radius: 20px; background: var(--highlight); }
+  .gt-side-who { display: flex; align-items: center; gap: 11px; min-width: 0; }
+  .gt-side-avatar { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 50%; background: var(--primary); color: var(--on-primary); display: grid; place-items: center; font-weight: 800; font-size: 13px; }
+  .gt-side-who b { display: block; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 130px; }
+  .gt-side-who small { display: block; font-size: 12px; color: var(--muted); }
+  .gt-stage.side-folded .gt-side-logo, .gt-stage.side-folded .gt-side-foot { padding: 6px 0; background: none; justify-content: center; }
+  .gt-stage.side-folded .gt-side-item { border-radius: 14px; }
+  .gt-chips button.on, .gt-seg button.on { background: var(--highlight) !important; border-color: var(--primary) !important; color: var(--primary) !important; }
+  .gt-goal-cards { grid-template-columns: repeat(2, 1fr) !important; }
+  input[type='password'], .gt-amount-input { max-width: 520px; }
+  .gt-app-body { scrollbar-width: thin; }
+  .gt-app-body::-webkit-scrollbar { width: 8px; display: block; }
+  .gt-app-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
+}

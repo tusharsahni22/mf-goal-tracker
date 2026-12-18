@@ -1532,15 +1532,18 @@ export default function App() {
     <div className={`gt-stage${sideFolded ? ' side-folded' : ''}`}>
       {/* Desktop sidebar (web UI) — hidden on mobile; Notifications/Help stay in top header only */}
       <aside className="gt-side" aria-label="Sidebar navigation">
-        <div className="gt-side-logo">MF Goal <span>Tracker</span></div>
-        <button type="button" className="gt-side-item gt-side-fold" onClick={() => setSideFolded((v) => !v)} aria-label={sideFolded ? 'Expand sidebar' : 'Collapse sidebar'} title={sideFolded ? 'Expand' : 'Collapse'}>
-          <span aria-hidden>{sideFolded ? '»' : '«'}</span><span className="gt-side-label">Collapse</span>
-        </button>
-        {TABS.filter((x) => x.id !== 'more').map((x) => (
-          <button key={x.id} type="button" className={`gt-side-item${tab === x.id ? ' on' : ''}`} title={x.label} aria-label={x.label} onClick={() => goTabRoot(x.id, 'tap')}>
-            <span aria-hidden>{navIconSvg(x.id)}</span><span className="gt-side-label">{x.label}</span>
-          </button>
+        <div className="gt-side-logo"><span className="gt-logo-disc">₹</span><span className="gt-side-label"><b>Goal Tracker</b><small>Mutual fund goals · Web</small></span></div>
+        {TABS.filter((x) => x.id !== 'more').map((x, i) => (
+          <>
+            {i === 4 && <div className="gt-side-group gt-side-label">Money tools</div>}
+            <button key={x.id} type="button" className={`gt-side-item${tab === x.id ? ' on' : ''}`} title={x.label} aria-label={x.label} onClick={() => goTabRoot(x.id, 'tap')}>
+              <span aria-hidden>{navIconSvg(x.id)}</span><span className="gt-side-label">{x.label}</span>
+            </button>
+          </>
         ))}
+        <div className="gt-side-foot">
+          <div className="gt-side-who"><span className="gt-side-avatar">{user?.email?.slice(0, 2).toUpperCase() ?? 'TS'}</span><span className="gt-side-label"><b>{user?.email ?? 'Tushar Sahni'}</b><small>Cloud sync</small></span></div>
+        </div>
       </aside>
       <div className="gt-phone">
         <header className={`gt-app-head sticky top-0 z-40${tabStack.length > 1 ? ' has-back' : ''}`}>
