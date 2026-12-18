@@ -177,9 +177,15 @@ export default function NotificationsSheet({
           className="mx-auto mb-4 h-[5px] w-11 rounded-full sm:hidden"
           style={{ background: 'var(--border)' }}
         />
-        <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
-          Notifications
-        </h3>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <span aria-hidden style={{ width: 44, height: 44, borderRadius: '50%', border: '1px solid var(--border)', display: 'grid', placeItems: 'center', flex: '0 0 auto' }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
+          </span>
+          <span>
+            <h3 className="text-[22px] font-bold tracking-tight" style={{ color: 'var(--text)', lineHeight: 1.15 }}>Notifications</h3>
+            <span className="gt-sub">Deadlines, debits, tax windows</span>
+          </span>
+        </div>
         <p className="gt-sub mt-1">{unread.length} unread · goal deadlines, SIP debits, tax windows and NAV refreshes.</p>
         {unread.length > 0 && (
           <button type="button" className="gt-btn ghost small" style={{ marginTop: 10 }} onClick={() => markRead(items.map((n) => n.id))}>Mark all read</button>
