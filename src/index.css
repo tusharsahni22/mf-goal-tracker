@@ -4252,3 +4252,8 @@ button.gt-toggle:disabled {
   .gt-goal-cards .gt-goal-item { padding: 14px 20px 18px; }
   .gt-goal-row .main b { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; }
 }
+
+@media (min-width: 1024px) {
+  .gt-asset-strip { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+  .gt-asset-card { width: auto; max-width: none; height: auto; min-height: 150px; }
+}
