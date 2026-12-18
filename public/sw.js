@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mf-goal-tracker-shell-v2'
+const CACHE_NAME = 'mf-goal-tracker-shell-v3'
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -34,22 +34,25 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url)
 
   // Never intercept API calls or external live market/auth endpoints.
-  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
+  if (url.origin !== self.location.origin || url.pathname.startsWith('/api/') || url.pathname.startsWith('/__/')) {
     return
   }
 
-  // SPA navigation: network-first so fresh deploys load immediately, offline fallback to cached shell.
+  // SPA navigation: cache-first for instant PWA open, update shell in background.
   if (request.mode === 'navigate') {
     event.respondWith(
-      fetch(request)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone()
-            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy))
-          }
-          return res
-        })
-        .catch(() => caches.match('/index.html')),
+      caches.match('/index.html').then((cached) => {
+        const network = fetch(request)
+          .then((res) => {
+            if (res.ok) {
+              const copy = res.clone()
+              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy))
+            }
+            return res
+          })
+          .catch(() => cached)
+        return cached || network
+      }),
     )
     return
   }

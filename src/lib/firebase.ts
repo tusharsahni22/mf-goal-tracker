@@ -10,13 +10,20 @@ import {
   sendPasswordResetEmail,
   signOut,
   onAuthStateChanged,
+  setPersistence,
+  browserLocalPersistence,
   type Auth,
   type User,
 } from 'firebase/auth'
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
+  // Same-domain auth handler on Netlify (proxied in netlify.toml) so Google
+  // redirect sign-in stays inside the iOS PWA instead of escaping to Safari.
+  authDomain:
+    typeof window !== 'undefined' && window.location.hostname.endsWith('.netlify.app')
+      ? window.location.hostname
+      : import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
   projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
   storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
   messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
@@ -33,6 +40,7 @@ let auth: Auth | null = null
 if (isFirebaseConfigured) {
   app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig)
   auth = getAuth(app)
+  void setPersistence(auth, browserLocalPersistence).catch(() => {})
 }
 
 const googleProvider = new GoogleAuthProvider()

@@ -13,6 +13,13 @@
   to = "/.netlify/functions/:splat"
   status = 200
 
+# Firebase auth handler same-domain (PWA login: redirect stays in-app on iOS)
+[[redirects]]
+  from = "/__/auth/*"
+  to = "https://mf-tracker-89405.firebaseapp.com/__/auth/:splat"
+  status = 200
+  force = true
+
 # SPA fallback: every route serves index.html
 [[redirects]]
   from = "/*"
