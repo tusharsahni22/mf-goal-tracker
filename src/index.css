@@ -4353,3 +4353,5 @@ button.gt-toggle:disabled {
 }
 
 .gt-logo-disc { object-fit: cover; }
+
+.gt-logo-disc { background: var(--bg) !important; }
