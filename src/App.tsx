@@ -1530,7 +1530,7 @@ export default function App() {
     <div className={`gt-stage${sideFolded ? ' side-folded' : ''}`}>
       {/* Desktop sidebar (web UI) — hidden on mobile; Notifications/Help stay in top header only */}
       <aside className="gt-side" aria-label="Sidebar navigation">
-        <div className="gt-side-logo"><span className="gt-logo-disc">₹</span><span className="gt-side-label"><b>Goal Tracker</b><small>Mutual fund goals · Web</small></span></div>
+        <div className="gt-side-logo"><img className="gt-logo-disc" src="/favicon.png" alt="" /><span className="gt-side-label"><b>Goal Tracker</b><small>Mutual fund goals · Web</small></span></div>
         {['dashboard','goals','holdings','cas','analysis','more','sips','saver','retirement','expenses','year','family','rates','emergency','backup','buylist'].map((id) => TABS.find((x) => x.id === id)!).filter(Boolean).map((x, i) => (
           <>
             {i === 6 && <div className="gt-side-group gt-side-label">Money tools</div>}

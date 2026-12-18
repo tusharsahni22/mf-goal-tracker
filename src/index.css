@@ -4351,3 +4351,5 @@ button.gt-toggle:disabled {
   .gt-app-head { background: var(--bg); border-bottom: 1px solid var(--border); }
   .gt-phone, .gt-app-body { background: var(--bg); }
 }
+
+.gt-logo-disc { object-fit: cover; }
