@@ -7,6 +7,7 @@ import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
 import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
 import { completeCashflowsForXirr } from './lib/xirr'
 import { realXirr } from './lib/cpi'
+import { xirr as nominalXirrFn } from './lib/xirr'
 import { countedHoldings } from './lib/holdingsSet'
 import { countFolios } from './lib/folios'
 import { fmtDate, inr, localDateString } from './lib/format'
@@ -881,7 +882,9 @@ export default function App() {
     const { txns, total, included, excluded } = completeCashflowsForXirr(visibleHoldings)
     const value =
       txns.length === 0 || total <= 0 ? null : realXirr(txns, total, localDateString(), inflationPct)
-    return { value, included, excluded }
+    const nominal =
+      txns.length === 0 || total <= 0 ? null : nominalXirrFn(txns, total, localDateString())
+    return { value, nominal, included, excluded }
   }, [visibleHoldings, inflationPct])
   const liveXirr = liveXirrInfo.value
 
@@ -2228,7 +2231,7 @@ export default function App() {
             {kpiSheet === 'xirr' ? (
               <>
                 <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
-                  XIRR {liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}
+                  XIRR {liveXirrInfo.nominal != null ? `${(liveXirrInfo.nominal * 100).toFixed(2)}%` : liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}{liveXirr != null && <sub style={{ fontSize: 12, fontWeight: 700, marginLeft: 6, color: 'var(--muted)' }}>real {(liveXirr * 100).toFixed(2)}%</sub>}
                 </h3>
                 <p className="gt-sub mt-1">
                   {liveXirr != null

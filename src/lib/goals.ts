@@ -1,6 +1,6 @@
 import type { Allocations, Goal, Holding, Tx } from './types'
 import { localDateString, monthsUntilFractional, sipNeeded } from './format'
-import { completeFlowsForHolding, holdingCashflowStatus } from './xirr'
+import { completeFlowsForHolding, holdingCashflowStatus, xirr as nominalXirr } from './xirr'
 import { monthsToReach } from './analysis'
 import { realXirr } from './cpi'
 import { extractSipsFromHoldings } from './sips'
@@ -265,6 +265,8 @@ export function computeGoalStats(
 export interface GoalXirrDetail {
   /** Real (inflation-adjusted) XIRR as a decimal, or null when it cannot be computed honestly. */
   xirr: number | null
+  /** Normal (nominal, before inflation) XIRR as a decimal. */
+  nominalXirr: number | null
   /** Linked holdings whose cashflows are included. */
   included: number
   /** Linked holdings excluded for incomplete history (opening gap / no history) — label these. */
@@ -310,6 +312,7 @@ export function goalXirrDetail(goal: Goal, holdings: Holding[], allocations: All
     // Real (inflation-adjusted) XIRR — the same basis as fund detail and the
     // headline, which is what every label claiming "real" must mean (fault 12).
     xirr: txns.length > 0 && current > 0 ? realXirr(txns, current, localDateString()) : null,
+    nominalXirr: txns.length > 0 && current > 0 ? nominalXirr(txns, current, localDateString()) : null,
     included,
     excluded: excludedNames.length,
     excludedNames,
