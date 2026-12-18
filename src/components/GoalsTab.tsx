@@ -676,55 +676,6 @@ export default function GoalsTab({
           </div>
         </div>
 
-        {/* Extra SIP slider (prototype extraSipHtml) */}
-        <div>
-          <div className="gt-sec-head">
-            <h3>Extra SIP</h3>
-          </div>
-          {s.gap <= 0 ? (
-            <div className="gt-banner green" style={{ marginTop: 8 }}>
-              <b>Goal already reached — no extra SIP needed.</b>
-            </div>
-          ) : (() => {
-            const extra = extraSipByGoal[g.id] ?? 0
-            const growthRate = assumedReturn
-            const baseMonths = monthsToReach(s.current, g.targetAmount, sip, growthRate)
-            const withExtraMonths = monthsToReach(s.current, g.targetAmount, sip + extra, growthRate)
-            const soonerMonths = Number.isFinite(baseMonths) && Number.isFinite(withExtraMonths)
-              ? Math.max(0, Math.round(baseMonths - withExtraMonths))
-              : null
-            const soonerText = extra === 0
-              ? 'Slide to see how much sooner this goal finishes.'
-              : !Number.isFinite(baseMonths)
-                ? Number.isFinite(withExtraMonths)
-                  ? `This extra SIP gets the goal started — it finishes in about ${Math.round(withExtraMonths)} months.`
-                  : 'Keep sliding to reach your target.'
-                : soonerMonths === 0
-                  ? 'Finishes less than a month sooner at this extra SIP.'
-                  : `This goal finishes ${soonerMonths} month${soonerMonths === 1 ? '' : 's'} sooner.`
-            return (
-              <div className="gt-mc-card">
-                <b style={{ fontSize: 17, color: 'var(--text)' }}>Extra SIP (at {assumedPct}% p.a.): {inr(extra)}/month</b>
-                <input
-                  type="range"
-                  min={0}
-                  max={10000}
-                  step={500}
-                  value={extra}
-                  onChange={(e) =>
-                    setExtraSipByGoal((prev) => ({ ...prev, [g.id]: Number(e.target.value) }))
-                  }
-                  aria-label="Extra SIP per month"
-                />
-                <p className="gt-sub" style={{ margin: '4px 0 0' }}>{soonerText}</p>
-                <p className="gt-sub" style={{ margin: '6px 0 0' }}>
-                  On top of the current {sip > 0 ? `${inr(sip)}/month SIP` : '₹0 SIP'} · assumes {assumedPct}%/yr growth, the same rate as every projection above.
-                </p>
-              </div>
-            )
-          })()}
-        </div>
-
         {/* Linked funds / buckets */}
         <div>
           <div className="gt-sec-head">
@@ -773,6 +724,55 @@ export default function GoalsTab({
               })}
             </div>
           )}
+        </div>
+
+        {/* Extra SIP slider (prototype extraSipHtml) */}
+        <div>
+          <div className="gt-sec-head">
+            <h3>Extra SIP</h3>
+          </div>
+          {s.gap <= 0 ? (
+            <div className="gt-banner green" style={{ marginTop: 8 }}>
+              <b>Goal already reached — no extra SIP needed.</b>
+            </div>
+          ) : (() => {
+            const extra = extraSipByGoal[g.id] ?? 0
+            const growthRate = assumedReturn
+            const baseMonths = monthsToReach(s.current, g.targetAmount, sip, growthRate)
+            const withExtraMonths = monthsToReach(s.current, g.targetAmount, sip + extra, growthRate)
+            const soonerMonths = Number.isFinite(baseMonths) && Number.isFinite(withExtraMonths)
+              ? Math.max(0, Math.round(baseMonths - withExtraMonths))
+              : null
+            const soonerText = extra === 0
+              ? 'Slide to see how much sooner this goal finishes.'
+              : !Number.isFinite(baseMonths)
+                ? Number.isFinite(withExtraMonths)
+                  ? `This extra SIP gets the goal started — it finishes in about ${Math.round(withExtraMonths)} months.`
+                  : 'Keep sliding to reach your target.'
+                : soonerMonths === 0
+                  ? 'Finishes less than a month sooner at this extra SIP.'
+                  : `This goal finishes ${soonerMonths} month${soonerMonths === 1 ? '' : 's'} sooner.`
+            return (
+              <div className="gt-mc-card">
+                <b style={{ fontSize: 17, color: 'var(--text)' }}>Extra SIP (at {assumedPct}% p.a.): {inr(extra)}/month</b>
+                <input
+                  type="range"
+                  min={0}
+                  max={10000}
+                  step={500}
+                  value={extra}
+                  onChange={(e) =>
+                    setExtraSipByGoal((prev) => ({ ...prev, [g.id]: Number(e.target.value) }))
+                  }
+                  aria-label="Extra SIP per month"
+                />
+                <p className="gt-sub" style={{ margin: '4px 0 0' }}>{soonerText}</p>
+                <p className="gt-sub" style={{ margin: '6px 0 0' }}>
+                  On top of the current {sip > 0 ? `${inr(sip)}/month SIP` : '₹0 SIP'} · assumes {assumedPct}%/yr growth, the same rate as every projection above.
+                </p>
+              </div>
+            )
+          })()}
         </div>
 
         {/* Bottom actions: Edit goal + Move money */}
