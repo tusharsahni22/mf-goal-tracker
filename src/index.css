@@ -4359,4 +4359,4 @@ button.gt-toggle:disabled {
 }
 
 
-.gt-row .ic, .gt-goal-tile { background: color-mix(in srgb, var(--highlight) 45%, transparent) !important; }
+.gt-row .ic, .gt-goal-tile { background: color-mix(in srgb, var(--highlight) 18%, transparent) !important; }
