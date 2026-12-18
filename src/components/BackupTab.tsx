@@ -377,7 +377,7 @@ export default function BackupTab({
             Switch
           </button>
         </div>
-        <div className="gt-row">
+        <div className="gt-row gt-vibration-row">
           <span className="main">
             <b>Vibration</b>
             <span>Light tick on taps, tabs and goal chips</span>

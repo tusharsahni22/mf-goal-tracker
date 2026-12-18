@@ -4219,3 +4219,9 @@ button.gt-toggle:disabled {
   .gt-sheet-actions button, .gt-sheet-panel .gt-btn { width: auto !important; flex: 0 0 auto !important; }
   .gt-app-body > * { max-width: none !important; }
 }
+
+@media (min-width: 1024px) {
+  .gt-btn-row { justify-content: flex-start; }
+  .gt-btn-row .gt-btn { flex: 0 0 auto !important; width: auto !important; min-width: 170px; }
+  .gt-vibration-row { display: none !important; }
+}
