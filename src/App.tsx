@@ -2151,7 +2151,6 @@ export default function App() {
             sips={extractSipsFromHoldings(visibleHoldings)}
             excludedSipIds={state.excludedSipIds ?? []}
             onUpdateExcludedSipIds={(ids) => update({ excludedSipIds: ids })}
-            onOpenBuyList={() => goTab('sips')}
           />
           <BuyListTab
             holdings={visibleHoldings}

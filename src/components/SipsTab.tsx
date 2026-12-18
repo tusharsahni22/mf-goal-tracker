@@ -9,7 +9,6 @@ interface SipsTabProps {
   sips: SipEntry[]
   excludedSipIds: string[]
   onUpdateExcludedSipIds: (ids: string[]) => void
-  onOpenBuyList: () => void
   onSipsChanged?: () => void
 }
 
@@ -18,7 +17,6 @@ export default function SipsTab({
   sips,
   excludedSipIds: excludedIds,
   onUpdateExcludedSipIds,
-  onOpenBuyList,
   onSipsChanged,
 }: SipsTabProps) {
   const [catchupPlan, setCatchupPlan] = useState<string | null>(() => {
