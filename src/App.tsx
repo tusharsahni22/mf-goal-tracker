@@ -554,7 +554,6 @@ export default function App() {
       cloudHydratedRef.current = false
       setCloudPullFailed(true)
       setSyncStatus('error')
-      setNotice("Couldn't load your cloud data. Changes stay on this device and will not overwrite the cloud until sync succeeds.")
     }
   }
 
