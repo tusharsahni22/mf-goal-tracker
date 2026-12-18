@@ -1531,11 +1531,11 @@ export default function App() {
       {/* Desktop sidebar (web UI) — hidden on mobile; Notifications/Help stay in top header only */}
       <aside className="gt-side" aria-label="Sidebar navigation">
         <div className="gt-side-logo"><span className="gt-logo-disc">₹</span><span className="gt-side-label"><b>Goal Tracker</b><small>Mutual fund goals · Web</small></span></div>
-        {TABS.map((x, i) => (
+        {['dashboard','goals','holdings','cas','analysis','more','sips','saver','retirement','expenses','year','family','rates','emergency','backup','buylist'].map((id) => TABS.find((x) => x.id === id)!).filter(Boolean).map((x, i) => (
           <>
-            {i === 4 && <div className="gt-side-group gt-side-label">Money tools</div>}
+            {i === 6 && <div className="gt-side-group gt-side-label">Money tools</div>}
             <button key={x.id} type="button" className={`gt-side-item${tab === x.id ? ' on' : ''}`} title={x.label} aria-label={x.label} onClick={() => goTabRoot(x.id, 'tap')}>
-              <span aria-hidden>{navIconSvg(x.id)}</span><span className="gt-side-label">{x.label}</span>
+              <span aria-hidden>{navIconSvg(x.id)}</span><span className="gt-side-label">{x.id === 'more' ? 'More & Backup' : x.label}</span>
             </button>
           </>
         ))}
