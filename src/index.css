@@ -4134,3 +4134,26 @@ button.gt-toggle:disabled {
 .gt-goal-menu button {
   white-space: nowrap;
 }
+
+/* Desktop web UI (≥1024px only — mobile untouched, no logic changes) */
+.gt-side { display: none; }
+@media (min-width: 1024px) {
+  .gt-stage { flex-direction: row; }
+  .gt-side { display: flex; flex-direction: column; gap: 4px; width: 232px; flex: 0 0 232px; height: 100dvh; position: sticky; top: 0; padding: 20px 14px; background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; transition: width .2s, flex-basis .2s; }
+  .gt-stage.side-folded .gt-side { width: 76px; flex-basis: 76px; align-items: center; }
+  .gt-stage.side-folded .gt-side-label, .gt-stage.side-folded .gt-side-logo { display: none; }
+  .gt-side-logo { font-size: 17px; font-weight: 800; padding: 4px 12px 16px; white-space: nowrap; }
+  .gt-side-logo span { color: var(--primary); }
+  .gt-side-item { display: flex; align-items: center; gap: 12px; width: 100%; text-align: left; background: none; border: 0; color: var(--muted); font-size: 14.5px; font-weight: 600; padding: 11px 14px; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+  .gt-side-item:hover { background: var(--highlight); color: var(--text); }
+  .gt-side-item.on { background: var(--highlight); color: var(--primary); }
+  .gt-side-item svg { width: 21px; height: 21px; flex: 0 0 auto; }
+  .gt-side-fold { margin-top: auto; }
+  .gt-phone { max-width: none; flex: 1; min-width: 0; }
+  .gt-app-nav { display: none !important; }
+  .gt-app-body { padding: 10px 34px 48px; max-width: 1280px; margin: 0 auto; width: 100%; }
+  .gt-app-head { padding-left: 34px; padding-right: 34px; max-width: 1280px; margin: 0 auto; width: 100%; }
+  .gt-kpi-pair { grid-template-columns: repeat(4, 1fr) !important; }
+  .gt-goal-cards { grid-template-columns: repeat(3, 1fr) !important; display: grid !important; gap: 14px; }
+  .gt-hero-num { font-size: 32px; }
+}
