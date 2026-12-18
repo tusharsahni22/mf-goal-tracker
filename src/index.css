@@ -4360,3 +4360,6 @@ button.gt-toggle:disabled {
 
 
 .gt-row .ic, .gt-goal-tile { background: color-mix(in srgb, var(--highlight) 18%, transparent) !important; }
+
+.gt-side { scrollbar-width: none; }
+.gt-side::-webkit-scrollbar { display: none; width: 0; }
