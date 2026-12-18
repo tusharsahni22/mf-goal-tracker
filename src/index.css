@@ -4257,3 +4257,8 @@ button.gt-toggle:disabled {
   .gt-asset-strip { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
   .gt-asset-card { width: auto; max-width: none; height: auto; min-height: 150px; }
 }
+
+@media (min-width: 1024px) {
+  .gt-confirm { bottom: auto !important; top: 50%; transform: translateY(-50%); width: min(480px, 92vw) !important; max-width: 480px !important; }
+  .gt-sheet-panel { --sheet-px: 30px; --sheet-pb: 26px; }
+}

@@ -46,7 +46,7 @@ export default function ConfirmSheet({
         onClick={onCancel}
       />
       <div
-        className="gt-sheet-panel absolute inset-x-4 bottom-24 mx-auto max-w-md overflow-y-auto rounded-3xl border p-5 shadow-xl"
+        className="gt-sheet-panel gt-confirm absolute inset-x-4 bottom-24 mx-auto max-w-md overflow-y-auto rounded-3xl border p-5 shadow-xl"
         style={{
           background: 'var(--bg-surface)',
           borderColor: 'var(--border-strong)',
