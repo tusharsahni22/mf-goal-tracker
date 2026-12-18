@@ -490,6 +490,57 @@ export default function GoalsTab({
           </button>
         </div>
 
+        {/* Linked funds / buckets */}
+        <div>
+          <div className="gt-sec-head">
+            <h3>Linked holdings</h3>
+            {onManageBuckets && (
+              <button type="button" className="link" onClick={() => onManageBuckets({ goalId: g.id, returnToDetail: true })}>
+                Edit splits
+              </button>
+            )}
+          </div>
+          {goalBuckets.length === 0 ? (
+            <p className="gt-sub">No buckets feeding this goal yet.</p>
+          ) : (
+            <div className="gt-rows">
+              {goalBuckets.map((b, i) => {
+                const v = bucketValue(b, holdings)
+                const bTarget = b.targetAmount ?? g.targetAmount
+                const prog = bTarget > 0 ? Math.round((v.current / bTarget) * 100) : 0
+                return (
+                  <button
+                    key={b.id}
+                    type="button"
+                    className="gt-row"
+                    onClick={() => onManageBuckets?.({ bucketId: b.id, goalId: g.id, returnToDetail: true })}
+                  >
+                    <span className={`ic ${i === 0 ? 'gt-ic-gold' : 'gt-ic-grey'}`} aria-hidden>
+                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
+                      </svg>
+                    </span>
+                    <span className="main">
+                      <b>{b.name}</b>
+                      <span>Bucket · folio owner {b.name} · {v.count} holding{v.count === 1 ? '' : 's'} linked to {g.name}</span>
+                    </span>
+                    <span className="amt">
+                      <b>{inr(v.current)}</b>
+                      <span>Current value · {prog}% of target</span>
+                    </span>
+                    <span className="chev" aria-hidden>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m9 5 7 7-7 7" />
+                      </svg>
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
+        </div>
+
+
         {/* Per-goal SIP needed at the one assumed return for this goal */}
         <div className="gt-rows" style={{ marginTop: 10 }}>
           {sip > 0 && (
@@ -674,56 +725,6 @@ export default function GoalsTab({
               <span><i style={{ background: 'var(--red)' }} />Poor markets</span>
             </div>
           </div>
-        </div>
-
-        {/* Linked funds / buckets */}
-        <div>
-          <div className="gt-sec-head">
-            <h3>Linked holdings</h3>
-            {onManageBuckets && (
-              <button type="button" className="link" onClick={() => onManageBuckets({ goalId: g.id, returnToDetail: true })}>
-                Edit splits
-              </button>
-            )}
-          </div>
-          {goalBuckets.length === 0 ? (
-            <p className="gt-sub">No buckets feeding this goal yet.</p>
-          ) : (
-            <div className="gt-rows">
-              {goalBuckets.map((b, i) => {
-                const v = bucketValue(b, holdings)
-                const bTarget = b.targetAmount ?? g.targetAmount
-                const prog = bTarget > 0 ? Math.round((v.current / bTarget) * 100) : 0
-                return (
-                  <button
-                    key={b.id}
-                    type="button"
-                    className="gt-row"
-                    onClick={() => onManageBuckets?.({ bucketId: b.id, goalId: g.id, returnToDetail: true })}
-                  >
-                    <span className={`ic ${i === 0 ? 'gt-ic-gold' : 'gt-ic-grey'}`} aria-hidden>
-                      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" />
-                      </svg>
-                    </span>
-                    <span className="main">
-                      <b>{b.name}</b>
-                      <span>Bucket · folio owner {b.name} · {v.count} holding{v.count === 1 ? '' : 's'} linked to {g.name}</span>
-                    </span>
-                    <span className="amt">
-                      <b>{inr(v.current)}</b>
-                      <span>Current value · {prog}% of target</span>
-                    </span>
-                    <span className="chev" aria-hidden>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="m9 5 7 7-7 7" />
-                      </svg>
-                    </span>
-                  </button>
-                )
-              })}
-            </div>
-          )}
         </div>
 
         {/* Extra SIP slider (prototype extraSipHtml) */}
