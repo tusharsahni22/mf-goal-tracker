@@ -37,6 +37,12 @@ if (isFirebaseConfigured) {
 
 const googleProvider = new GoogleAuthProvider()
 
+function isMobileBrowser(): boolean {
+  if (typeof window === 'undefined') return false
+  const ua = window.navigator.userAgent || ''
+  return /iPhone|iPad|iPod|Android/i.test(ua) || window.matchMedia?.('(pointer: coarse)').matches === true
+}
+
 function isStandalonePwa(): boolean {
   if (typeof window === 'undefined') return false
   return (
@@ -59,7 +65,7 @@ export function subscribeAuth(cb: (user: User | null) => void): () => void {
 
 export async function signInWithGoogle(): Promise<User | null> {
   if (!auth) throw new Error('Firebase is not configured yet.')
-  if (isStandalonePwa()) {
+  if (isStandalonePwa() || isMobileBrowser()) {
     await signInWithRedirect(auth, googleProvider)
     return null
   }
@@ -70,6 +76,8 @@ export async function signInWithGoogle(): Promise<User | null> {
     const code = (err as { code?: string })?.code ?? ''
     if (
       code === 'auth/popup-blocked' ||
+      code === 'auth/popup-closed-by-user' ||
+      code === 'auth/cancelled-popup-request' ||
       code === 'auth/operation-not-supported-in-this-environment'
     ) {
       await signInWithRedirect(auth, googleProvider)
