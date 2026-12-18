@@ -4337,3 +4337,10 @@ button.gt-toggle:disabled {
   .gt-app-body::-webkit-scrollbar { width: 8px; display: block; }
   .gt-app-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 999px; }
 }
+
+@media (min-width: 1024px) {
+  .gt-app-head { padding-top: 10px !important; padding-bottom: 10px !important; min-height: 0 !important; }
+  .gt-app-head .screen-name { font-size: 20px !important; line-height: 1.1; }
+  .gt-crumb { font-size: 12px; margin-top: 2px; white-space: nowrap; }
+  .gt-app-head .titles { min-width: max-content; }
+}
