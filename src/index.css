@@ -4225,3 +4225,8 @@ button.gt-toggle:disabled {
   .gt-btn-row .gt-btn { flex: 0 0 auto !important; width: auto !important; min-width: 170px; }
   .gt-vibration-row { display: none !important; }
 }
+
+@media (min-width: 1024px) {
+  .gt-app-head { background: var(--bg) !important; border-bottom: 1px solid var(--border); z-index: 50; }
+  input[type='number'] { max-width: 220px; }
+}
