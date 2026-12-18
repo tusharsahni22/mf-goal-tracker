@@ -4157,3 +4157,12 @@ button.gt-toggle:disabled {
   .gt-goal-cards { grid-template-columns: repeat(3, 1fr) !important; display: grid !important; gap: 14px; }
   .gt-hero-num { font-size: 32px; }
 }
+
+@media (min-width: 1024px) {
+  .gt-side { padding: 14px 12px; gap: 2px; }
+  .gt-side-item { padding: 8px 12px; font-size: 13.5px; }
+  .gt-side-logo { padding-bottom: 10px; }
+  .gt-side-fold { position: sticky; bottom: 0; background: var(--surface); border-top: 1px solid var(--border); border-radius: 0; margin-top: auto; padding-top: 12px; }
+  .gt-asset-strip { flex-wrap: wrap; overflow-x: visible; margin: 10px 0 0; padding: 4px 0 8px; }
+  .gt-asset-card { flex: 0 0 320px; width: 320px; min-height: 202px; aspect-ratio: 1.586; }
+}
