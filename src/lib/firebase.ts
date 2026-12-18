@@ -59,10 +59,8 @@ export function subscribeAuth(cb: (user: User | null) => void): () => void {
 
 export async function signInWithGoogle(): Promise<User | null> {
   if (!auth) throw new Error('Firebase is not configured yet.')
-  if (isStandalonePwa()) {
-    await signInWithRedirect(auth, googleProvider)
-    return null
-  }
+  // Popup first everywhere (incl. PWA): redirect opens an in-app Safari
+  // sheet on iOS that auto-closes without completing sign-in.
   try {
     const res = await signInWithPopup(auth, googleProvider)
     return res.user
