@@ -1451,6 +1451,72 @@ export default function App() {
             <path d="M4 20V10M12 20V4M20 20v-7" />
           </svg>
         )
+      case 'cas':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M12 16V4m0 0 4 4m-4-4L8 8M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>
+          </svg>
+        )
+      case 'expenses':
+        return (
+          <svg {...stroke} aria-hidden>
+            <rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/>
+          </svg>
+        )
+      case 'retirement':
+        return (
+          <svg {...stroke} aria-hidden>
+            <circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>
+          </svg>
+        )
+      case 'backup':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M12 3v12m0 0 4-4m-4 4-4-4M4 19h16"/>
+          </svg>
+        )
+      case 'rates':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M19 5 5 19"/><circle cx="7.5" cy="7.5" r="2.5"/><circle cx="16.5" cy="16.5" r="2.5"/>
+          </svg>
+        )
+      case 'emergency':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M12 3 2 20h20L12 3Zm0 7v4m0 3v.5"/>
+          </svg>
+        )
+      case 'family':
+        return (
+          <svg {...stroke} aria-hidden>
+            <circle cx="9" cy="8" r="3.5"/><circle cx="17" cy="10" r="2.5"/><path d="M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5M16 15c2.8.3 5 2 5 5"/>
+          </svg>
+        )
+      case 'buylist':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M4 5h2l2.5 12h10L21 8H7"/><circle cx="10" cy="21" r="1"/><circle cx="18" cy="21" r="1"/>
+          </svg>
+        )
+      case 'sips':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M21 12a9 9 0 1 1-2.6-6.4M21 4v5h-5"/>
+          </svg>
+        )
+      case 'year':
+        return (
+          <svg {...stroke} aria-hidden>
+            <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>
+          </svg>
+        )
+      case 'saver':
+        return (
+          <svg {...stroke} aria-hidden>
+            <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/>
+          </svg>
+        )
       default:
         return (
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
