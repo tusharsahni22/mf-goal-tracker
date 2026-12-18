@@ -4242,3 +4242,7 @@ button.gt-toggle:disabled {
   .gt-chart { max-width: 980px; }
   .gt-chart svg { max-height: 380px; }
 }
+
+@media (min-width: 1024px) {
+  .gt-sheet-panel { padding: 28px 30px 26px !important; margin: 24px; }
+}
