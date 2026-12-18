@@ -5,11 +5,11 @@ import { computeGoalStats } from './goals'
 import { shortHoldingName } from './activity'
 
 /** One plain-language insight per day, picked deterministically from real data. */
-export function todayInsight(
+export function allInsights(
   holdings: Holding[],
   goals: Goal[],
   allocations: Allocations,
-): string | null {
+): string[] {
   const candidates: string[] = []
   // Biggest mover at the latest NAV — the same one day-change definition as
   // Home/Analysis (fault 26): counted holdings only, fresh NAV pairs only,
@@ -45,6 +45,34 @@ export function todayInsight(
       `${nearest.goal.name} is your closest goal — ${pct(nearest.progressPct)} there, ${inr(nearest.gap)} to go.`,
     )
   }
+  // Largest holding share.
+  const totalValue = holdings.reduce((a, h) => a + h.currentValue, 0)
+  const largest = [...holdings].sort((a, b) => b.currentValue - a.currentValue)[0]
+  if (largest && totalValue > 0) {
+    candidates.push(`${shortHoldingName(largest.name)} is your largest holding — ${inr(largest.currentValue)}, ${pct((largest.currentValue / totalValue) * 100, 0)} of everything you own here.`)
+  }
+  // Best and worst gain % among holdings with cost basis.
+  const withGain = holdings.filter((h) => h.invested > 0).map((h) => ({ h, g: ((h.currentValue - h.invested) / h.invested) * 100 }))
+  if (withGain.length > 1) {
+    const best = [...withGain].sort((a, b) => b.g - a.g)[0]
+    const worst = [...withGain].sort((a, b) => a.g - b.g)[0]
+    candidates.push(`${shortHoldingName(best.h.name)} is up ${pct(best.g, 0)} on what you put in — your best performer so far.`)
+    if (worst.g < 0) candidates.push(`${shortHoldingName(worst.h.name)} is down ${pct(Math.abs(worst.g), 0)} on cost — your only holding below water right now.`)
+  }
+  // Invested this calendar month.
+  const monthStart = localDateString().slice(0, 8) + '01'
+  let monthIn = 0
+  for (const h of holdings) for (const tx of h.transactions ?? []) if (tx.amount > 0 && tx.date >= monthStart) monthIn += tx.amount
+  if (monthIn > 0) candidates.push(`You have invested ${inr(monthIn)} so far this month.`)
+  return candidates
+}
+
+export function todayInsight(
+  holdings: Holding[],
+  goals: Goal[],
+  allocations: Allocations,
+): string | null {
+  const candidates = allInsights(holdings, goals, allocations)
   if (candidates.length === 0) return null
   const dayOfYear = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0).getTime()) / 86400000)
   return candidates[dayOfYear % candidates.length]

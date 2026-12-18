@@ -14,7 +14,7 @@ import { detectMissedSips } from '../lib/sipMissed'
 import type { EffectivePlanner } from '../lib/plannerSettings'
 import { monthsUntil } from '../lib/format'
 import { computeDayChange, computeGoalDayChange, dayChangeScopeLabel } from '../lib/dayChange'
-import { streak, todayInsight } from '../lib/insights'
+import { allInsights, streak } from '../lib/insights'
 import { countFolios, stripFolioFromTag } from '../lib/folios'
 import { MASKED_AMOUNT, MASKED_PCT, maskAmountsInText } from '../lib/masking'
 import GoalSelector from './GoalSelector'
@@ -211,8 +211,8 @@ export default function Dashboard({
 
   const st = streak(checkIns)
   const [insightOpen, setInsightOpen] = useState(false)
-  const [insightIdx, setInsightIdx] = useState(0)
-  const insight = todayInsight(holdings, goals, allocations)
+  const [insightIdx, setInsightIdx] = useState(() => Math.floor(Math.random() * 1000))
+  const insightList = useMemo(() => allInsights(holdings, goals, allocations), [holdings, goals, allocations])
   const insightItems = useMemo(() => {
     const list: { text: string; explain: string; cta?: string; onCta?: () => void }[] = []
     const nearestDue = [...stats]
@@ -227,16 +227,16 @@ export default function Dashboard({
         onCta: () => (onOpenGoal ? onOpenGoal(nearestDue.goal.id) : onGoGoals?.()),
       })
     }
-    if (insight) {
+    for (const text of insightList) {
       list.push({
-        text: insight,
+        text,
         explain: 'Calculated live from your holdings, transactions, and latest NAVs on this device.',
         cta: 'Open today’s break-up',
         onCta: onOpenDaySheet,
       })
     }
     return list
-  }, [stats, insight, onOpenGoal, onGoGoals, onOpenDaySheet])
+  }, [stats, insightList, onOpenGoal, onGoGoals, onOpenDaySheet])
   const activeInsight = insightItems.length > 0 ? insightItems[insightIdx % insightItems.length] : null
   const progressById = useMemo(
     () => Object.fromEntries(stats.map((s) => [s.goal.id, s.progressPct])),
@@ -479,7 +479,7 @@ export default function Dashboard({
                 )}
               </div>
               {insightItems.length > 1 && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2 }}>
+                <span className="insight-nav">
                   <span className="gt-sub" aria-live="polite">
                     {(insightIdx % insightItems.length) + 1} of {insightItems.length}
                   </span>
@@ -616,7 +616,7 @@ export default function Dashboard({
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('xirr')}>
               <span>{selectedStat ? 'Goal XIRR' : 'Portfolio XIRR'}</span>
-              <b>{kpi.xirr != null ? pctShown(pct(kpi.xirr, 2)) : '—'}</b>
+              <b>{kpi.xirr != null ? pctShown(pct(kpi.xirr, 2)) : '—'}{kpi.xirr != null && <sub style={{ fontSize: 11, fontWeight: 700, marginLeft: 4, color: 'var(--muted)' }}>real</sub>}</b>
               <small>{txt(kpi.xirrSub)} · tap to compare</small>
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('invested')}>

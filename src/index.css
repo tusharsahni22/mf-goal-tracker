@@ -2425,8 +2425,8 @@ nav.bottom-nav,
 }
 .gt-insight {
   display: flex;
-  gap: 10px;
-  align-items: flex-start;
+  flex-direction: column;
+  gap: 8px;
   background: var(--highlight);
   border: 1px solid var(--border);
   border-radius: 24px !important;
@@ -2445,14 +2445,15 @@ nav.bottom-nav,
   min-height: 36px;
 }
 .gt-insight .insight-toggle b {
-  font-size: 14px;
-  line-height: 1.45;
+  font-size: 15px;
+  line-height: 1.5;
   display: block;
   color: var(--text);
 }
-.gt-insight .gt-pill {
-  margin-top: 2px;
-}
+.gt-insight .gt-pill { align-self: flex-start; }
+.gt-insight { position: relative; }
+.gt-insight .insight-nav { position: absolute; top: 10px; right: 12px; display: inline-flex; align-items: center; gap: 2px; }
+.gt-insight .insight-nav .gt-icon-btn { width: 32px; height: 32px; }
 .gt-insight .gt-icon-btn {
   background: var(--highlight);
 }
