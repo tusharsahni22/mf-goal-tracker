@@ -4273,3 +4273,9 @@ button.gt-toggle:disabled {
   .gt-refresh-gold { display: inline-flex; align-items: center; gap: 8px; padding: 12px 22px; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-weight: 800; font-size: 14.5px; cursor: pointer; white-space: nowrap; }
   .gt-refresh-gold svg { width: 18px; height: 18px; }
 }
+
+@media (min-width: 1024px) {
+  .gt-app-head { flex-wrap: nowrap !important; align-items: center; gap: 12px; }
+  .gt-app-head .titles { flex: 1 1 auto; min-width: 0; }
+  .gt-app-head .gt-icon-btn, .gt-app-head .gt-avatar { flex: 0 0 auto; }
+}
