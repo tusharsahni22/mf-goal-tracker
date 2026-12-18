@@ -4306,3 +4306,13 @@ button.gt-toggle:disabled {
   .gt-side-item:focus, .gt-side-item:focus-visible, .gt-side-fold:focus, .gt-side-fold:focus-visible { outline: none !important; box-shadow: none !important; }
   .gt-side-fold { border-color: var(--border) !important; }
 }
+
+@media (min-width: 1024px) {
+  .gt-side { padding: 18px 14px 14px; gap: 3px; }
+  .gt-side-item { padding: 8px 14px; font-size: 13.5px; min-height: 38px; }
+  .gt-side-item svg { width: 18px; height: 18px; }
+  .gt-side-item.on { background: var(--primary) !important; color: var(--on-primary) !important; }
+  .gt-side-item:not(.on):hover { background: var(--highlight) !important; color: var(--text) !important; }
+  .gt-stage.side-folded .gt-side-item { width: 48px; height: 44px; min-height: 44px; }
+  .gt-stage.side-folded .gt-side-item svg { width: 21px; height: 21px; }
+}
