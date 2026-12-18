@@ -112,7 +112,7 @@ export default function Dashboard({
   const isEmpty = holdings.length === 0
   const [buyDoneRev, setBuyDoneRev] = useState(0)
   // Home compaction (owner, 14 Dec 2026): bought buy-list rows collapse
-  // under one summary line; combined same-fund rows expand on tap.
+  // under one summary line; combined same-fund rows expand on click.
   const [boughtExpanded, setBoughtExpanded] = useState(false)
   const [expandedBuyGroups, setExpandedBuyGroups] = useState<Record<string, boolean>>({})
   const [investHandoff, setInvestHandoff] = useState<{
@@ -452,7 +452,7 @@ export default function Dashboard({
                   type="button"
                   className="insight-toggle"
                   aria-expanded={insightOpen}
-                  aria-label="Today insight — tap for explanation"
+                  aria-label="Today insight — click for explanation"
                   onClick={() => {
                     haptics.tap()
                     setInsightOpen((v) => !v)
@@ -506,12 +506,12 @@ export default function Dashboard({
           )}
 
           {/* Goal filter chips (fault 62): the ONLY way the Home filter is
-              set — explicit tap; All goals or the × chip clears it. */}
+              set — explicit click; All goals or the × chip clears it. */}
           {goals.length > 0 && (
             <div>
               <p className="gt-sub" style={{ margin: '0 0 6px' }}>
                 Home shows: <b style={{ color: 'var(--text)' }}>{selectedStat ? selectedStat.goal.name : 'All goals'}</b>
-                {selectedStat ? ' — tap All goals to see everything again.' : ' — tap a goal to see only that goal.'}
+                {selectedStat ? ' — click All goals to see everything again.' : ' — click a goal to see only that goal.'}
               </p>
               <GoalSelector
                 goals={goals}
@@ -615,12 +615,12 @@ export default function Dashboard({
               >
                 {kpi.dayChange != null ? amtSigned(kpi.dayChange) : '—'}
               </b>
-              <small>{txt(kpi.currentSub)} · tap for break-up</small>
+              <small>{txt(kpi.currentSub)} · click for break-up</small>
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('xirr')}>
               <span>{selectedStat ? 'Goal XIRR' : 'Portfolio XIRR'}</span>
               <b>{kpi.xirr != null ? pctShown(pct(kpi.xirr, 2)) : '—'}{kpi.xirrReal != null && <sub style={{ fontSize: 11, fontWeight: 800, marginLeft: 5, padding: '2px 7px', borderRadius: 999, background: 'var(--highlight)', color: 'var(--muted)', verticalAlign: 'baseline' }}>real {pctShown(pct(kpi.xirrReal, 2))}</sub>}</b>
-              <small>{txt(kpi.xirrSub)} · tap to compare</small>
+              <small>{txt(kpi.xirrSub)} · click to compare</small>
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('invested')}>
               <span>Invested</span>
@@ -782,7 +782,7 @@ export default function Dashboard({
                     onClick={onOpenSips}
                   >
                     <b>{summary.missed.length} SIP{summary.missed.length === 1 ? '' : 's'} missed</b>
-                    <p>{txt(summary.missed[0].sip.name)} ({amt(summary.missed[0].catchUpLumpSum)}) — tap for catch-up plan →</p>
+                    <p>{txt(summary.missed[0].sip.name)} ({amt(summary.missed[0].catchUpLumpSum)}) — click for catch-up plan →</p>
                   </button>
                 )}
                 {(() => {
@@ -872,7 +872,7 @@ export default function Dashboard({
                 </p>
                 {(() => {
                   // Home compaction (owner, 14 Dec 2026): same scheme +
-                  // platform combines into one row ("· 2 SIPs", tap to
+                  // platform combines into one row ("· 2 SIPs", click to
                   // expand); bought rows collapse under one summary line
                   // so a completed month is one line, not a full list
                   // repeating the SIPs section above.
@@ -976,7 +976,7 @@ export default function Dashboard({
                             <b>{g.shortName} · {g.members.length} SIPs</b>
                             <span>
                               {g.platform && <><span className="gt-broker-pill">{g.platform}</span>{' '}</>}
-                              {first.cleanGoalTag} · tap to {expanded ? 'collapse' : 'see each SIP'}
+                              {first.cleanGoalTag} · click to {expanded ? 'collapse' : 'see each SIP'}
                             </span>
                           </button>
                           <span className="amt">
@@ -1005,7 +1005,7 @@ export default function Dashboard({
                       </span>
                       <span className="main">
                         <b>{allBought ? `${monthName} plan complete` : `${bought.length} bought`} · {amt(boughtAmount)} invested</b>
-                        <span>Tap to {boughtExpanded ? 'collapse' : 'see bought items'}</span>
+                        <span>Click to {boughtExpanded ? 'collapse' : 'see bought items'}</span>
                       </span>
                       <span className="chev" aria-hidden style={{ transform: boughtExpanded ? 'rotate(90deg)' : undefined }}>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">

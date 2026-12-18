@@ -4189,10 +4189,10 @@ button.gt-toggle:disabled {
   .gt-sheet-panel { width: min(640px, 92vw) !important; max-width: 640px !important; max-height: 86dvh !important; border-radius: 28px !important; }
   .sheet-panel { width: min(640px, 92vw); max-width: 640px; }
   .gt-sheet-panel .mx-auto.mb-4.h-\[5px\] { display: none !important; }
-  .gt-btn { width: auto; min-width: 180px; padding: 12px 28px; display: inline-flex; justify-content: center; }
+  .gt-btn { width: auto; min-width: 0; padding: 12px 28px; display: inline-flex; justify-content: center; }
   .gt-sheet-actions .gt-btn { flex: 1; }
-  .gt-rows .gt-row, .gt-row { max-width: 980px; }
-  .gt-insight { max-width: 980px; }
+  .gt-rows .gt-row, .gt-row { max-width: none; }
+  .gt-insight { max-width: none; }
   input, select, textarea { max-width: 640px; }
 }
 
@@ -4213,4 +4213,9 @@ button.gt-toggle:disabled {
   .gt-insight { max-width: none; }
   .gt-kpi-pair > *, .gt-goal-cards > * { min-width: 0; }
   input, select, textarea { max-width: 100%; }
+}
+
+@media (min-width: 1024px) {
+  .gt-sheet-actions button, .gt-sheet-panel .gt-btn { width: auto !important; flex: 0 0 auto !important; }
+  .gt-app-body > * { max-width: none !important; }
 }

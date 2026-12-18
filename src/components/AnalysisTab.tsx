@@ -582,7 +582,7 @@ export default function AnalysisTab({
                   ? 'No bucket yet — the editor is open with a new one started for you.'
                   : bucketScope.scopedIds.length === 1
                     ? 'Showing the 1 bucket in scope. Its editor opens from the bucket row.'
-                    : `Showing only the ${bucketScope.scopedIds.length} buckets in scope — tap a bucket, then Edit, to change its splits.`}
+                    : `Showing only the ${bucketScope.scopedIds.length} buckets in scope — click a bucket, then Edit, to change its splits.`}
               </span>
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -728,7 +728,7 @@ export default function AnalysisTab({
                   <div className="gt-sub-head">Custom buckets</div>
                   {customList.length === 0 ? (
                     <p className="gt-sub" style={{ margin: '10px 0 0' }}>
-                      {buckets.length === 0 ? 'No buckets yet — tap + New bucket above.' : 'No custom buckets match your search.'}
+                      {buckets.length === 0 ? 'No buckets yet — click + New bucket above.' : 'No custom buckets match your search.'}
                     </p>
                   ) : (
                     customList.map(({ b, total, goalName, members }) => (
@@ -760,7 +760,7 @@ export default function AnalysisTab({
                             </span>
                             <span className="main">
                               <b>{b.name}</b>
-                              <span>→ {goalName} · {members.length} fund{members.length === 1 ? '' : 's'} · tap to see names</span>
+                              <span>→ {goalName} · {members.length} fund{members.length === 1 ? '' : 's'} · click to see names</span>
                             </span>
                             <span className="amt">
                               <span className="gt-amt-label">Current value</span>
@@ -909,7 +909,7 @@ export default function AnalysisTab({
                       <span className="amt">
                         <span className="gt-amt-label">Current value</span>
                         <b>{inr(unassigned.current)}</b>
-                        <span>{unassignedCount} {unassignedCount === 1 ? 'holding' : 'holdings'} · tap to see which</span>
+                        <span>{unassignedCount} {unassignedCount === 1 ? 'holding' : 'holdings'} · click to see which</span>
                       </span>
                     </button>
                   </div>
@@ -1187,7 +1187,7 @@ export default function AnalysisTab({
             if (pts.length < 2) {
               return (
                 <p className="gt-sub py-6 text-center">
-                  {loading ? 'Loading NAV history…' : 'Tap Refresh above to load live NAV & Nifty 50 comparison.'}
+                  {loading ? 'Loading NAV history…' : 'Click Refresh above to load live NAV & Nifty 50 comparison.'}
                 </p>
               )
             }
@@ -1250,7 +1250,7 @@ export default function AnalysisTab({
           })()}
         </div>
         <p className="gt-sub" style={{ margin: '8px 0 0' }}>
-          Tap or hover any point for the portfolio and Nifty 50 values on that date.
+          Click or hover any point for the portfolio and Nifty 50 values on that date.
         </p>
 
         {(() => {
@@ -1582,7 +1582,7 @@ export default function AnalysisTab({
                 <b>Redeem preview — {redeemHolding.name}</b>
                 <span>
                   Sell {inr(defaultRedeemPreview.value)} → tax {inr(defaultRedeemPreview.totalTax)}
-                  {defaultRedeemPreview.exitLoad > 0 ? ` · exit load ${inr(defaultRedeemPreview.exitLoad)}` : ''} · tap to change fund or amount
+                  {defaultRedeemPreview.exitLoad > 0 ? ` · exit load ${inr(defaultRedeemPreview.exitLoad)}` : ''} · click to change fund or amount
                 </span>
               </span>
               <span className="amt">
@@ -2387,7 +2387,7 @@ export default function AnalysisTab({
                       </span>
                       <span className="amt">
                         <b>Saves {inr(splitPlan.totalSaved)}</b>
-                        <span>Tap to {showSplit ? 'hide' : 'see split'}</span>
+                        <span>Click to {showSplit ? 'hide' : 'see split'}</span>
                       </span>
                       <span className="chev" aria-hidden>
                         <svg

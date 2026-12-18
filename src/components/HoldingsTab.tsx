@@ -1223,7 +1223,7 @@ export default function HoldingsTab({
                   setOpenAssetScreenId(a.id)
                   document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
                 }}
-                aria-label={`${a.name} account, balance ${inr(a.balance)}. Tap to open.`}
+                aria-label={`${a.name} account, balance ${inr(a.balance)}. Click to open.`}
               >
                 <span className="gt-asset-top">
                   <span className="gt-asset-title-row">
@@ -1347,7 +1347,7 @@ export default function HoldingsTab({
           <b>Needs your CAS</b>
           <p>
             {needsCasHoldings.length} fund{needsCasHoldings.length === 1 ? '' : 's'}{' '}
-            {needsCasHoldings.length === 1 ? 'has' : 'have'} no units or purchase dates yet. Tap to import Detailed CAS →
+            {needsCasHoldings.length === 1 ? 'has' : 'have'} no units or purchase dates yet. Click to import Detailed CAS →
           </p>
         </button>
       )}
@@ -1893,7 +1893,7 @@ export default function HoldingsTab({
                 <button
                   type="button"
                   className="gt-row-btn"
-                  aria-label={`${fullSchemeName} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}. Tap for details.`}
+                  aria-label={`${fullSchemeName} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}. Click for details.`}
                   onClick={() => {
                     haptics.tap()
                     setOpenMenuHoldingId(null)
@@ -2418,7 +2418,7 @@ export default function HoldingsTab({
                     <button type="button" className="gt-banner amber" onClick={() => onOpenRates?.()}>
                       <b>Rate may be revised — check and update</b>
                       <p>
-                        The PPF rate was last checked {fmtDate(resolvedRates.ppf.lastChecked)} and its next review (~{fmtDate(resolvedRates.ppf.nextReview)}) has passed. Tap to update it in Interest rates.
+                        The PPF rate was last checked {fmtDate(resolvedRates.ppf.lastChecked)} and its next review (~{fmtDate(resolvedRates.ppf.nextReview)}) has passed. Click to update it in Interest rates.
                       </p>
                     </button>
                   )}
@@ -2618,7 +2618,7 @@ export default function HoldingsTab({
                     <button type="button" className="gt-banner amber" onClick={() => onOpenRates?.()}>
                       <b>Rate may be revised — check and update</b>
                       <p>
-                        The EPF rate was last checked {fmtDate(resolvedRates.epf.lastChecked)} and its next review (~{fmtDate(resolvedRates.epf.nextReview)}) has passed. Tap to update it in Interest rates.
+                        The EPF rate was last checked {fmtDate(resolvedRates.epf.lastChecked)} and its next review (~{fmtDate(resolvedRates.epf.nextReview)}) has passed. Click to update it in Interest rates.
                       </p>
                     </button>
                   )}

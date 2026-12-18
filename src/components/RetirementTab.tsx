@@ -469,7 +469,7 @@ export default function RetirementTab({
             />
             <p className="mt-1 text-xs" style={{ color: 'var(--muted)' }}>
               {picker.canSet
-                ? `Current retirement goal: ${goal.name}. Tap the button to switch the planner over.`
+                ? `Current retirement goal: ${goal.name}. Click the button to switch the planner over.`
                 : `${goal.name} is your retirement goal. Pick another goal to switch the planner over.`}
             </p>
             <button
@@ -671,7 +671,7 @@ export default function RetirementTab({
             </button>
           </div>
           <p className="mt-2 text-[11px]" style={{ color: 'var(--muted)' }}>
-            Nothing changes until you tap Save inputs — clearing a field while typing is safe.
+            Nothing changes until you click Save inputs — clearing a field while typing is safe.
           </p>
         </Collapsible>
       </div>

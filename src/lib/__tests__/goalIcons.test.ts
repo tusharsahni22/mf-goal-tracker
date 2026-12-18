@@ -4,7 +4,7 @@ import { GOAL_ICONS, defaultGoalIconId, goalEmoji, goalIconFor } from '../goalIc
 describe('goalIcons (prototype set)', () => {
   it('prototype picker set comes first, in prototype order', () => {
     expect(GOAL_ICONS.slice(0, 8).map((i) => i.emoji)).toEqual([
-      '🎯', '💍', '🌴', '🛟', '🏠', '🚗', '🧒', '🪙',
+      '🎯', '💍', '🌴', '🚨', '🏠', '🚗', '🧒', '🥇',
     ])
   })
 
@@ -12,11 +12,11 @@ describe('goalIcons (prototype set)', () => {
     expect(goalEmoji({ name: 'Sister Marriage' })).toBe('💍')
     expect(goalEmoji({ name: 'Marriage' })).toBe('💍')
     expect(goalEmoji({ name: 'Retirement Fund' })).toBe('🌴')
-    expect(goalEmoji({ name: 'Emergency' })).toBe('🛟')
+    expect(goalEmoji({ name: 'Emergency' })).toBe('🚨')
     expect(goalEmoji({ name: 'Short-Term Goal' })).toBe('🎯')
     expect(goalEmoji({ name: 'Child 1' })).toBe('🧒')
     expect(goalEmoji({ name: 'Child 1 — Marriage' })).toBe('🧒')
-    expect(goalEmoji({ name: 'Gold Reserve' })).toBe('🪙')
+    expect(goalEmoji({ name: 'Gold Reserve' })).toBe('🥇')
     expect(goalEmoji({ name: 'Home down payment' })).toBe('🏠')
     expect(goalEmoji({ name: 'Car' })).toBe('🚗')
   })

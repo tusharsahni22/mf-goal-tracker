@@ -200,7 +200,7 @@ export default function App() {
   const [openHoldingId, setOpenHoldingId] = useState<string | null>(null)
   const [closeHoldingNonce, setCloseHoldingNonce] = useState(0)
   // Stack items carry the browser-history identity (id + physical
-  // sequence) so entries dropped by a bottom-nav tap can be recognised
+  // sequence) so entries dropped by a bottom-nav click can be recognised
   // and skipped when Back/Forward lands on them.
   const navStackRef = useRef<{ id: number; seq: number; entry: NavEntry }[]>([])
   const navIndexRef = useRef(-1)
@@ -700,7 +700,7 @@ export default function App() {
   // Home goal filter (fault 62): null means All goals and STAYS null —
   // the old fallback to the retirement goal made the filter impossible
   // to clear. A deleted selection clears to All goals. The filter is
-  // set only by an explicit chip tap on Home.
+  // set only by an explicit chip click on Home.
   const effectiveGoalId = resolveHomeFilter(selectedGoalId, state.goals)
 
   const update = (patch: Partial<AppState>) => setState((s) => ({ ...s, ...patch }))
@@ -801,7 +801,7 @@ export default function App() {
           errors.push(
             `${h.name.split(' — ')[0]}: ${
               networkish
-                ? "couldn't load (network dropped the download) — tap Refresh NAV to try again"
+                ? "couldn't load (network dropped the download) — click Refresh NAV to try again"
                 : raw
             }`,
           )
@@ -1216,7 +1216,7 @@ export default function App() {
         navIndexRef.current = stackIndex
         physicalSeqRef.current = navStackRef.current[stackIndex].seq
       } else if (typeof st?.gtSeq === 'number' && st.gtNav) {
-        // A dropped entry (child history removed by a bottom-nav tap):
+        // A dropped entry (child history removed by a bottom-nav click):
         // keep moving in the same direction so Back/Forward never
         // resurrects it. Running out of entries exits as before.
         const direction = st.gtSeq < physicalSeqRef.current ? 'back' : 'forward'
@@ -1281,7 +1281,7 @@ export default function App() {
   }
 
   /**
-   * Bottom-nav tab tap (owner rule, 14 Dec 2026): land on the tab's
+   * Bottom-nav tab click (owner rule, 14 Dec 2026): land on the tab's
    * root/parent screen and drop child history — open details, the
    * bucket-editor context and every child entry leave the stack, so
    * Back afterwards walks root tabs only. Inside a child screen the
@@ -2355,7 +2355,7 @@ export default function App() {
                   <div key={key}>
                     <button type="button" className="gt-row" style={{ width: '100%', textAlign: 'left' }} aria-expanded={kpiExpand === key} onClick={() => setKpiExpand(kpiExpand === key ? null : key)}>
                       <span className="main"><b>{title}</b>{sub && <span>{sub}</span>}</span>
-                      <span className="amt"><b>{inr(amount)}</b><span>{kpiExpand === key ? 'tap to hide' : 'tap for funds'}</span></span>
+                      <span className="amt"><b>{inr(amount)}</b><span>{kpiExpand === key ? 'click to hide' : 'click for funds'}</span></span>
                     </button>
                     {kpiExpand === key && <div style={{ padding: '4px 2px 10px' }}>{body}</div>}
                   </div>

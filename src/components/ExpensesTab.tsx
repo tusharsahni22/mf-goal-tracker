@@ -134,11 +134,11 @@ export default function ExpensesTab({
             type="button"
             className="gt-row"
             onClick={() => openEdit('takeHome')}
-            aria-label={`Take-home pay ${inr(takeHome)}. Tap to edit.`}
+            aria-label={`Take-home pay ${inr(takeHome)}. Click to edit.`}
           >
             <span className="main">
               <b>Take-home pay</b>
-              <span>{planner.takeHomeIsAssumed ? 'Assumed — tap to enter yours' : 'Tap to edit'}</span>
+              <span>{planner.takeHomeIsAssumed ? 'Assumed — click to enter yours' : 'Click to edit'}</span>
             </span>
             <span className="amt"><b>{inr(takeHome)}</b></span>
             <span aria-hidden style={{ color: 'var(--muted)', fontSize: 18, lineHeight: 1 }}>›</span>
@@ -148,7 +148,7 @@ export default function ExpensesTab({
             className="gt-row"
             onClick={() => setShowSipNote((v) => !v)}
             aria-expanded={showSipNote}
-            aria-label={`SIPs and goal investing ${inr(monthlyInvesting)}, detected automatically. Tap for details.`}
+            aria-label={`SIPs and goal investing ${inr(monthlyInvesting)}, detected automatically. Click for details.`}
           >
             <span className="main">
               <b>SIPs &amp; goal investing</b>
@@ -174,11 +174,11 @@ export default function ExpensesTab({
             type="button"
             className="gt-row"
             onClick={() => openEdit('fixed')}
-            aria-label={`Rent plus card bills ${fixedOutflows != null ? inr(fixedOutflows) : 'not set'}. Tap to edit.`}
+            aria-label={`Rent plus card bills ${fixedOutflows != null ? inr(fixedOutflows) : 'not set'}. Click to edit.`}
           >
             <span className="main">
               <b>Rent + card bills</b>
-              <span>Fixed outflows · tap to edit</span>
+              <span>Fixed outflows · click to edit</span>
             </span>
             <span className="amt"><b>{fixedOutflows != null ? `− ${inr(fixedOutflows)}` : 'Not set'}</b></span>
             <span aria-hidden style={{ color: 'var(--muted)', fontSize: 18, lineHeight: 1 }}>›</span>

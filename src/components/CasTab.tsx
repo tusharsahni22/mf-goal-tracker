@@ -100,7 +100,7 @@ export default function CasTab({
       const msg = e instanceof Error ? e.message : 'Parsing failed.'
       if (/password|encrypted/i.test(msg)) {
         setNeedsPassword(true)
-        setError('This file is protected — enter its password, usually your PAN in capitals, then tap Parse CAS again.')
+        setError('This file is protected — enter its password, usually your PAN in capitals, then click Parse CAS again.')
       } else if (/issuer|identify/i.test(msg)) {
         setError('This file is not a Detailed CAS — download the Detailed CAS from MFCentral, then upload it here.')
       } else {
@@ -113,7 +113,7 @@ export default function CasTab({
   }
 
   // Shared by the file picker and the drop zone: take a file, clear the old
-  // preview, and parse straight away — no extra tap. Only a protected file
+  // preview, and parse straight away — no extra click. Only a protected file
   // needs the password field below.
   const takeFile = (f: File | null) => {
     setFile(f)
@@ -169,7 +169,7 @@ export default function CasTab({
         </p>
         <p className="gt-sub" style={{ marginTop: 6 }}>
           {user
-            ? 'You are signed in: when you apply an import below, the parsed holdings (fund names, folios, units, invested/current values and transactions) are saved to your account in MongoDB as a CAS snapshot, and your tracker data syncs there too — that is what the history below reads. Nothing is saved until you tap Merge or Replace.'
+            ? 'You are signed in: when you apply an import below, the parsed holdings (fund names, folios, units, invested/current values and transactions) are saved to your account in MongoDB as a CAS snapshot, and your tracker data syncs there too — that is what the history below reads. Nothing is saved until you click Merge or Replace.'
             : 'You are not signed in: parsed holdings stay on this device only. If you sign in and apply an import, the parsed holdings are saved to your account in MongoDB as a CAS snapshot so history can be shown across devices.'}
         </p>
 
@@ -356,7 +356,7 @@ export default function CasTab({
             their goal links; genuinely new funds are linked by type where a matching goal exists, and any
             that cannot be linked are left unassigned and named in the result message. Merge: CAS schemes not
             already present are added; existing ones are updated with CAS units and transactions. Either way,
-            nothing changes until you tap one of these buttons — a failed parse changes nothing.
+            nothing changes until you click one of these buttons — a failed parse changes nothing.
           </p>
         </div>
       )}

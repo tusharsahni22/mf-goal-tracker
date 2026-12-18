@@ -4,7 +4,7 @@ import { useEffect, useRef, type CSSProperties } from 'react'
  * In-app confirm sheet — replaces native window.confirm() everywhere.
  * Native confirms are auto-dismissed by automated/headless browsers (so the
  * "Load demo data" button looked dead) and suppressed by some webviews, so
- * destructive actions must ask in-app. Backdrop tap or Escape cancels.
+ * destructive actions must ask in-app. Backdrop click or Escape cancels.
  */
 export default function ConfirmSheet({
   open,

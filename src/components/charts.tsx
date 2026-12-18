@@ -41,7 +41,7 @@ function useTipSize(estimate: { w: number; h: number }) {
   return { ref, size }
 }
 
-/** Touch tooltip stays until a tap outside the chart (12 Dec rule). */
+/** Touch tooltip stays until a click outside the chart (12 Dec rule). */
 function useOutsideClear(
   ref: React.RefObject<HTMLElement>,
   active: boolean,
@@ -231,7 +231,7 @@ export function LineChart({
           onTouchStart={onTouch}
           onTouchMove={onTouch}
           role="img"
-          aria-label="Line chart — hover or tap a point to see values"
+          aria-label="Line chart — hover or click a point to see values"
           style={{ display: 'block', touchAction: 'pan-y', cursor: 'crosshair' }}
         >
           <defs>
@@ -408,7 +408,7 @@ export function DonutChart({
   return (
     <div className="flex flex-col items-center gap-3 sm:flex-row sm:gap-5">
       <div className="relative shrink-0" style={{ width: 200, height: 200 }}>
-        <svg width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Allocation donut — tap a slice to highlight it">
+        <svg width="200" height="200" viewBox="0 0 200 200" role="img" aria-label="Allocation donut — click a slice to highlight it">
           <circle cx="100" cy="100" r={R} fill="none" stroke="var(--input-bg)" strokeWidth="26" />
           {segments.map((s, i) => {
             const frac = total > 0 ? s.value / total : 0
@@ -609,7 +609,7 @@ export function GroupedBars({
             if (idx >= 0 && idx < groups.length) setSel(idx)
           }}
           role="img"
-          aria-label="Bar chart — hover or tap a month to see values"
+          aria-label="Bar chart — hover or click a month to see values"
           style={{ display: 'block', touchAction: 'pan-y' }}
         >
           <defs>

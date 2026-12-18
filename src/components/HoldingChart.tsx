@@ -47,7 +47,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
   if (hist.length < 2) {
     return (
       <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
-        NAV history didn&rsquo;t load for this fund — check your connection and tap Refresh NAV.
+        NAV history didn&rsquo;t load for this fund — check your connection and click Refresh NAV.
       </p>
     )
   }

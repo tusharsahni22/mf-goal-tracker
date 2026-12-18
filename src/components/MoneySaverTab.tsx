@@ -608,7 +608,7 @@ export default function MoneySaverTab({
             {r.nominee.missing.length} holding{r.nominee.missing.length === 1 ? '' : 's'} missing
             nominee
           </b>
-          <p>Tap a holding to open it and add the nominee name.</p>
+          <p>Click a holding to open it and add the nominee name.</p>
         </div>
       ) : (
         <div className="gt-banner green">
@@ -676,7 +676,7 @@ export default function MoneySaverTab({
         CAS PDFs do not include nominee names, so a folio can show missing here even if the AMC has
         one recorded.
       </p>
-        <WhatToDo>tap each missing holding and add the nominee name.</WhatToDo>
+        <WhatToDo>click each missing holding and add the nominee name.</WhatToDo>
       </SaverSection>
 
       {/* 4. Fund health */}

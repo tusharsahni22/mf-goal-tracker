@@ -475,7 +475,7 @@ export default function GoalsTab({
           <button type="button" className="gt-kpi" onClick={() => startEdit(g)}>
             <span>Monthly SIP</span>
             <b>{sip > 0 ? inr(sip) : 'no SIP yet'}</b>
-            <small>{s.sipSource === 'detected' ? 'Detected running · tap to edit goal' : 'Tap to edit goal'}</small>
+            <small>{s.sipSource === 'detected' ? 'Detected running · click to edit goal' : 'Click to edit goal'}</small>
           </button>
           <button type="button" className="gt-kpi" onClick={() => onManageBuckets?.({ goalId: g.id, returnToDetail: true })}>
             <span>Glide path</span>
@@ -978,7 +978,7 @@ export default function GoalsTab({
                   </button>
                 ))}
               </div>
-              <p className="gt-sub" style={{ margin: '6px 0 0' }}>Tap again to go back to auto icon by name.</p>
+              <p className="gt-sub" style={{ margin: '6px 0 0' }}>Click again to go back to auto icon by name.</p>
             </div>
             <div className="gt-field">
               <label htmlFor="gfTarget">Target amount (₹)</label>

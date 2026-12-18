@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 /**
- * Tap-to-explain: a "?" button with plain words, for jargon (XIRR, NAV,
+ * Click-to-explain: a "?" button with plain words, for jargon (XIRR, NAV,
  * LTCG, FIFO, glide path, drawdown…). The button is a full 44px-tall row so
  * it stays tappable on mobile; the explanation is one plain sentence.
  */

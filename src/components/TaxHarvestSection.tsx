@@ -106,7 +106,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
             <h3 style={{ fontSize: 17, fontWeight: 800, color: 'var(--text)' }}>Which funds are included?</h3>
             <p className="gt-sub" style={{ marginTop: 2 }}>
               All {summary.candidates.length} of your equity funds with long-term gains, from your CAS lot
-              history. Tap to include or exclude. Debt, gold, FD and short-term lots are never included — the
+              history. Click to include or exclude. Debt, gold, FD and short-term lots are never included — the
               exemption is equity LTCG only.
             </p>
             <div className="gt-rows" style={{ marginTop: 8 }}>
@@ -178,7 +178,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
           </div>
 
           <button type="button" className={`gt-btn ${reminded ? 'done' : 'ghost'}`} onClick={toggleReminder}>
-            {reminded ? `Reminder set for 1 Mar ${reminderDate?.slice(0, 4)} ✓ — tap to cancel` : 'Remind me in March'}
+            {reminded ? `Reminder set for 1 Mar ${reminderDate?.slice(0, 4)} ✓ — click to cancel` : 'Remind me in March'}
           </button>
         </>
       )}

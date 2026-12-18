@@ -164,7 +164,7 @@ export default function BackupTab({
   > = {
     demo: {
       title: 'Load 29 Nov 2026 demo data?',
-      body: 'Sample data only. Your real holdings and goals stay untouched and come back when you tap Exit demo. Demo changes are not saved to this device or your account.',
+      body: 'Sample data only. Your real holdings and goals stay untouched and come back when you click Exit demo. Demo changes are not saved to this device or your account.',
       confirmLabel: 'Load demo data',
     },
     goals: {
@@ -536,7 +536,7 @@ export default function BackupTab({
         >
           <span className="main">
             <b>How this tracker works</b>
-            <span>{howOpen ? 'Tap to hide' : 'NAV schedule, CAS privacy & XIRR'}</span>
+            <span>{howOpen ? 'Click to hide' : 'NAV schedule, CAS privacy & XIRR'}</span>
           </span>
           <Chevron />
         </button>
