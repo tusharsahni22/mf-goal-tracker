@@ -1429,26 +1429,26 @@ export default function App() {
         return (
           <svg {...stroke} aria-hidden>
             <path d="M3 10.5 12 3l9 7.5" />
-            <path d="M5 9.5V21h14V9.5" />
+            <path d="M5 9.5V21h14V9.5" /><path d="M9.5 21v-6h5v6" />
           </svg>
         )
       case 'goals':
         return (
           <svg {...stroke} aria-hidden>
             <circle cx="12" cy="12" r="9" />
-            <circle cx="12" cy="12" r="4.5" />
+            <circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1.4" fill="currentColor" />
           </svg>
         )
       case 'holdings':
         return (
           <svg {...stroke} aria-hidden>
-            <path d="M4 19V9M10 19V5M16 19v-8M22 19H2" />
+            <path d="m12 3 9 5-9 5-9-5 9-5Z" /><path d="m3 13 9 5 9-5" />
           </svg>
         )
       case 'analysis':
         return (
           <svg {...stroke} aria-hidden>
-            <path d="M4 20V10M12 20V4M20 20v-7" />
+            <path d="M4 20V10" /><path d="M10 20V4" /><path d="M16 20v-8" /><path d="M22 20H2" />
           </svg>
         )
       case 'cas':
@@ -1460,13 +1460,13 @@ export default function App() {
       case 'expenses':
         return (
           <svg {...stroke} aria-hidden>
-            <rect x="3" y="6" width="18" height="13" rx="3"/><path d="M3 10h18M7 15h4"/>
+            <path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21V3Z"/><path d="M9 8h6M9 12h6"/>
           </svg>
         )
       case 'retirement':
         return (
           <svg {...stroke} aria-hidden>
-            <circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>
+            <path d="M12 3a8 8 0 0 1 8 8H4a8 8 0 0 1 8-8Z"/><path d="M12 11v6a3 3 0 0 0 6 0"/>
           </svg>
         )
       case 'backup':
@@ -1514,15 +1514,13 @@ export default function App() {
       case 'saver':
         return (
           <svg {...stroke} aria-hidden>
-            <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z"/>
+            <path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>
           </svg>
         )
       default:
         return (
           <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-            <circle cx="5" cy="12" r="1.8" />
-            <circle cx="12" cy="12" r="1.8" />
-            <circle cx="19" cy="12" r="1.8" />
+            {[5, 12, 19].map((y) => [5, 12, 19].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.6" />))}
           </svg>
         )
     }
