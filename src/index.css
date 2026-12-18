@@ -4228,7 +4228,7 @@ button.gt-toggle:disabled {
 
 @media (min-width: 1024px) {
   .gt-app-head { background: var(--bg) !important; border-bottom: 1px solid var(--border); z-index: 50; }
-  input[type='number'] { max-width: 220px; }
+  input[type='number'], #rate-ppf, #rate-epf { max-width: 220px; }
 }
 
 .gt-bucket-detail .gt-rows { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; padding-right: 6px; }
