@@ -4299,3 +4299,10 @@ button.gt-toggle:disabled {
   .gt-app-body > *:first-child { margin-top: 0 !important; }
   .gt-analysis-nav { padding-top: 0; margin-top: 0; }
 }
+
+@media (min-width: 1024px) {
+  .gt-side-item:not(.on) { background: none !important; color: var(--muted) !important; font-weight: 600; }
+  .gt-side-item.on { background: var(--highlight) !important; color: var(--primary) !important; font-weight: 700; }
+  .gt-side-item:focus, .gt-side-item:focus-visible, .gt-side-fold:focus, .gt-side-fold:focus-visible { outline: none !important; box-shadow: none !important; }
+  .gt-side-fold { border-color: var(--border) !important; }
+}
