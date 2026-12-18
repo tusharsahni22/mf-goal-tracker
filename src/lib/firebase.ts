@@ -37,14 +37,6 @@ if (isFirebaseConfigured) {
 
 const googleProvider = new GoogleAuthProvider()
 
-function isStandalonePwa(): boolean {
-  if (typeof window === 'undefined') return false
-  return (
-    window.matchMedia?.('(display-mode: standalone)').matches === true ||
-    (window.navigator as Navigator & { standalone?: boolean }).standalone === true
-  )
-}
-
 export function subscribeAuth(cb: (user: User | null) => void): () => void {
   if (!auth) {
     cb(null)
