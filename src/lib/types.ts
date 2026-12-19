@@ -94,6 +94,8 @@ export interface EpfPassbookTx {
 /** One Member ID (one establishment) inside a merged EPF passbook. Additive. */
 export interface EpfPassbookAccount {
   memberIdMasked?: string
+  /** Full Member ID from the passbook PDF — shown only on EPF detail behind eye toggle. Additive. */
+  memberId?: string
   employer?: string
   fy?: string
   employeeShare: number
@@ -107,6 +109,9 @@ export interface EpfPassbookAccount {
 export interface EpfPassbookMeta {
   memberIdMasked?: string
   uanMasked?: string
+  /** Full Member ID / UAN from the passbook PDF — EPF detail eye toggle only. Additive. */
+  memberId?: string
+  uan?: string
   employer?: string
   employeeShare: number
   employerShare: number

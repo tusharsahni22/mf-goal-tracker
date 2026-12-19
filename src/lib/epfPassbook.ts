@@ -185,6 +185,8 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
       meta: {
         memberIdMasked: memberId ? maskTail(memberId) : undefined,
         uanMasked: uan ? maskTail(uan) : undefined,
+        memberId: memberId || undefined,
+        uan: uan || undefined,
         employer: employer || undefined,
         employeeShare: Math.round(employeeShare),
         employerShare: Math.round(employerShare),
@@ -197,6 +199,7 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
         importedFys: fy ? [fy] : undefined,
         accounts: [{
           memberIdMasked: memberId ? maskTail(memberId) : undefined,
+          memberId: memberId || undefined,
           employer: employer || undefined,
           fy,
           employeeShare: Math.round(employeeShare),
@@ -309,6 +312,7 @@ function accountsOf(meta: EpfPassbookMeta): EpfPassbookAccount[] {
   const fy = effectiveFy(meta)
   return [{
     memberIdMasked: meta.memberIdMasked,
+    memberId: meta.memberId,
     employer: meta.employer,
     fy,
     employeeShare: meta.employeeShare,
@@ -398,10 +402,11 @@ export function mergeEpfPassbookMeta(
       merged = {
         ...a,
         memberIdMasked: a.memberIdMasked ?? prev.memberIdMasked,
+        memberId: a.memberId ?? prev.memberId,
         employer: a.employer ?? prev.employer,
       }
     } else if (!prev.memberIdMasked && a.memberIdMasked) {
-      merged = { ...prev, memberIdMasked: a.memberIdMasked, employer: prev.employer ?? a.employer }
+      merged = { ...prev, memberIdMasked: a.memberIdMasked, memberId: a.memberId ?? prev.memberId, employer: prev.employer ?? a.employer }
     }
     if (merged) {
       // Rekey under the canonical Member-ID key once it is known.
@@ -494,6 +499,8 @@ export function mergeEpfPassbookMeta(
   return {
     memberIdMasked: latest?.memberIdMasked ?? incoming.memberIdMasked ?? existing?.memberIdMasked,
     uanMasked: incoming.uanMasked ?? existing?.uanMasked,
+    memberId: latest?.memberId ?? incoming.memberId ?? existing?.memberId,
+    uan: incoming.uan ?? existing?.uan,
     employer: latest?.employer ?? incoming.employer ?? existing?.employer,
     employeeShare: sum((a) => a.employeeShare),
     employerShare: sum((a) => a.employerShare),

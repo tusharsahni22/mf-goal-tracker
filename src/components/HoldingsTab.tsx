@@ -477,6 +477,7 @@ export default function HoldingsTab({
   const [epfServiceInput, setEpfServiceInput] = useState('')
   const [epfPensionOpen, setEpfPensionOpen] = useState<boolean | null>(null)
   const [epfImportOpen, setEpfImportOpen] = useState(false)
+  const [epfShowIds, setEpfShowIds] = useState<Record<string, boolean>>({})
   const [localFdShowTds, setLocalFdShowTds] = useState(true)
   const [localFdTdsRate, setLocalFdTdsRate] = useState<10 | 20>(10)
   const fdShowTds = fdTdsPref?.show ?? localFdShowTds
@@ -2663,13 +2664,46 @@ export default function HoldingsTab({
                     </button>
                   )}
                   <div className="gt-acct-panel gt-epf-acct">
+                    {(() => {
+                      const fullUan = (primaryEpf?.accountNumber && !primaryEpf.accountNumber.includes('•') ? primaryEpf.accountNumber : primaryEpf?.epfPassbook?.uan) ?? ''
+                      const maskedUan = primaryEpf?.epfPassbook?.uanMasked ?? (fullUan ? maskTail(fullUan) : epfInfo.uan)
+                      const showUan = !!epfShowIds.uan
+                      const eye = (key: string, label: string) => (
+                        <button type="button" className="gt-epf-eye" aria-label={`${epfShowIds[key] ? 'Hide' : 'Show'} ${label}`} aria-pressed={!!epfShowIds[key]}
+                          onClick={() => { haptics.tap(); setEpfShowIds((v) => ({ ...v, [key]: !v[key] })) }}>
+                          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                            <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" />
+                            {epfShowIds[key] && <path d="m4 4 16 16" />}
+                          </svg>
+                        </button>
+                      )
+                      const memberAccounts = primaryEpf?.epfPassbook
+                        ? (primaryEpf.epfPassbook.accounts?.length ? primaryEpf.epfPassbook.accounts : [{ memberIdMasked: primaryEpf.epfPassbook.memberIdMasked, memberId: primaryEpf.epfPassbook.memberId, employer: primaryEpf.epfPassbook.employer }])
+                        : []
+                      return (<>
                     <div className="gt-row">
                       <span className="main">
                         <b>UAN</b>
-                        <span>Optional · shown masked</span>
+                        <span>{maskedUan && !fullUan ? 'Full UAN shows after next passbook update' : 'Optional · shown masked'}</span>
                       </span>
-                      <span className="amt"><b>{epfInfo.uan ? (epfInfo.uan.includes('•') ? epfInfo.uan : maskTail(epfInfo.uan)) : 'Not added'}</b></span>
+                      <span className="amt gt-epf-id-amt"><b>{maskedUan ? (showUan && fullUan ? fullUan : maskedUan) : 'Not added'}</b>{maskedUan ? eye('uan', 'UAN') : null}</span>
                     </div>
+                    {memberAccounts.map((a, i) => {
+                      const key = `member-${i}`
+                      const masked = a.memberIdMasked ?? (a.memberId ? maskTail(a.memberId) : '')
+                      if (!masked) return null
+                      return (
+                        <div className="gt-row" key={key}>
+                          <span className="main">
+                            <b>Member ID{memberAccounts.length > 1 ? ` ${i + 1}` : ''}</b>
+                            <span>{a.memberId ? (a.employer ?? 'Shown masked') : 'Full Member ID shows after next passbook update'}</span>
+                          </span>
+                          <span className="amt gt-epf-id-amt"><b>{epfShowIds[key] && a.memberId ? a.memberId : masked}</b>{eye(key, 'Member ID')}</span>
+                        </div>
+                      )
+                    })}
+                      </>)
+                    })()}
                     <div className="gt-row">
                       <span className="main">
                         <b>Interest rate</b>
@@ -2772,7 +2806,7 @@ export default function HoldingsTab({
                       </span>
                       <span className="main">
                         <b>EPF passbook</b>
-                        <span>{primaryEpf?.epfPassbook ? `Updated ${fmtDate(primaryEpf.epfPassbook.lastUpdated)} · tap to re-upload and refresh` : 'Import passbook PDF to set balance + transactions'}</span>
+                        <span>{primaryEpf?.epfPassbook ? `Updated ${fmtDate(primaryEpf.epfPassbook.lastUpdated)} · tap to update and refresh` : 'Import passbook PDF to set balance + transactions'}</span>
                       </span>
                       <span className="amt"><b>{primaryEpf?.epfPassbook ? inr(primaryEpf.epfPassbook.closingBalance) : 'Not set'}</b><span>{primaryEpf?.epfPassbook ? 'Current value' : 'EPFO / UMANG PDF'}</span></span>
                     </button>
@@ -2781,7 +2815,7 @@ export default function HoldingsTab({
                       className="gt-btn gt-epf-reupload"
                       onClick={() => { haptics.tap(); setEpfImportOpen(true) }}
                     >
-                      {primaryEpf?.epfPassbook ? 'Re-upload passbook PDF' : 'Import passbook PDF'}
+                      {primaryEpf?.epfPassbook ? 'Update passbook PDF' : 'Import passbook PDF'}
                     </button>
                     {primaryEpf?.epfPassbook && (
                       <p className="gt-proj-note">

@@ -248,7 +248,7 @@ export default function EpfImportSheet({
                 </div>
               ))}
               <p className="gt-sub" style={{ marginTop: 6 }}>
-                Same way INDmoney does it: you download the passbook, the app reads the PDF. To refresh later, just re-upload a newer passbook. Two financial years or two employers (different Member IDs)? Upload them one by one — transactions merge and every account&apos;s balance is added.
+                Same way INDmoney does it: you download the passbook, the app reads the PDF. To refresh later, just update with a newer passbook. Two financial years or two employers (different Member IDs)? Upload them one by one — transactions merge and every account&apos;s balance is added.
               </p>
             </div>
           </>
@@ -409,7 +409,7 @@ export default function EpfImportSheet({
             <div className="gt-epf-card">
               <div className="gt-rows">
                 <div className="gt-row"><span className="main"><b>Goal link</b><span>EPF counts towards this goal</span></span><span className="amt"><b>{linkedGoal?.name ?? 'No goal link'}</b></span></div>
-                <div className="gt-row"><span className="main"><b>Last updated</b><span>Re-upload a newer passbook to refresh — same as INDmoney</span></span><span className="amt"><b>{fmtDate(localDateString())}</b></span></div>
+                <div className="gt-row"><span className="main"><b>Last updated</b><span>Update with a newer passbook to refresh — same as INDmoney</span></span><span className="amt"><b>{fmtDate(localDateString())}</b></span></div>
                 {(mergedMeta.accounts ?? []).map((a, i) => (
                   <div key={i} className="gt-row">
                     <span className="main"><b>Member ID {a.memberIdMasked ?? ''}</b><span>{a.employer ?? 'EPF account'}{a.fy ? ` · FY ${a.fy}` : ''}</span></span>
@@ -446,7 +446,7 @@ export default function EpfImportSheet({
           </>)}
           {step === 'success' && mergedMeta && (<>
             <button type="button" className="gt-btn" onClick={close}>View EPF holding</button>
-            <button type="button" className="gt-btn ghost" onClick={reupload}>{I.refresh} Re-upload to refresh</button>
+            <button type="button" className="gt-btn ghost" onClick={reupload}>{I.refresh} Update passbook PDF</button>
             <button type="button" className="gt-btn ghost" onClick={close}>Done — back to Holdings</button>
           </>)}
         </div>

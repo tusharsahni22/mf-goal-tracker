@@ -4451,6 +4451,9 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
 .gt-epf-service .gt-proj-note{margin-top:10px}
 .gt-epf-acct>.gt-btn{margin-top:12px}
 .gt-epf-acct>.gt-epf-passbook-row{margin-top:12px;border-top:1px solid var(--border);padding:13px 0}
+.gt-epf-id-amt{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.gt-epf-id-amt b{word-break:break-all;text-align:right}
+.gt-epf-eye{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:999px;border:1px solid var(--border);background:var(--highlight);color:var(--primary);cursor:pointer;padding:0}
 /* EPF import sheet layout: full-viewport on mobile (header fixed, body
    scrolls inside, footer sticky), centred dialog on desktop. Dedicated
    classes — .gt-sheet-panel caps height at 64dvh and floated mid-page. */

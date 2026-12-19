@@ -279,6 +279,10 @@ describe('real bilingual passbook FY2026-27 (user screenshot)', () => {
     expect(r.meta?.interestCredited).toBe(0)
     expect(r.meta?.fy).toBe('2026-27')
     expect(r.meta?.memberIdMasked).toBe('••••1422')
+    // Full IDs stored for EPF-detail eye toggle only.
+    expect(r.meta?.memberId).toBe('GNGGN19505400000041422')
+    expect(r.meta?.uan).toBe('100123456789')
+    expect(r.meta?.accounts?.[0].memberId).toBe('GNGGN19505400000041422')
     expect(r.meta?.transactions.length).toBe(10)
     expect(r.meta?.transactions.reduce((s, t) => s + t.employeeShare, 0)).toBe(71264)
     expect(r.meta?.transactions.reduce((s, t) => s + t.employerShare, 0)).toBe(30960)
