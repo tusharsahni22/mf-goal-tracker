@@ -1,4 +1,5 @@
 import { useEffect, useRef, type CSSProperties } from 'react'
+import { createPortal } from 'react-dom'
 
 /**
  * In-app confirm sheet — replaces native window.confirm() everywhere.
@@ -38,8 +39,8 @@ export default function ConfirmSheet({
   }, [open, onCancel])
 
   if (!open) return null
-  return (
-    <div className="fixed inset-0 z-50" role="alertdialog" aria-modal="true" aria-label={title}>
+  return createPortal(
+    <div className="gt-confirm-overlay fixed inset-0 z-50" role="alertdialog" aria-modal="true" aria-label={title}>
       <button
         className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60"
         aria-label="Cancel"
@@ -79,6 +80,7 @@ export default function ConfirmSheet({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

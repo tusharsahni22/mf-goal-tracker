@@ -4543,3 +4543,34 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
   .gt-epf-txn{padding:13px 0}
   .gt-epf-goal{padding:18px 20px}
 }
+
+/* EPF actions wrapper (mobile: stacked full-width like before) */
+.gt-epf-actions{display:flex;flex-direction:column;gap:10px;margin-top:12px}
+.gt-epf-actions>.gt-btn{margin:0;width:100%}
+/* Confirm dialog: portalled to body; desktop centred in viewport.
+   Root cause of bottom-left: desktop .gt-sheet-panel{margin:24px}
+   overrode mx-auto centring on the absolute inset-x-4 panel. */
+@media(min-width:1024px){
+  .gt-confirm-overlay{position:fixed;inset:0;z-index:100;display:grid;place-items:center;padding:24px}
+  .gt-confirm-overlay .gt-confirm{position:relative;inset:auto;margin:0 !important;transform:none;width:min(480px,92vw) !important;max-width:480px !important;max-height:86dvh}
+  .gt-confirm-overlay .gt-sheet-actions{display:flex;justify-content:flex-end;gap:10px}
+  /* EPF account panel: aligned grid, actions beside pension */
+  .gt-epf-acct{grid-template-rows:auto;row-gap:0}
+  .gt-epf-acct>.gt-row,.gt-epf-acct>.gt-epf-pension,.gt-epf-acct>.gt-epf-actions{border-top:1px solid var(--border);padding:14px 0;min-height:64px;box-sizing:border-box}
+  .gt-epf-acct>.gt-row:nth-child(-n+2){border-top:0}
+  .gt-epf-acct>.gt-epf-pension{border-top:1px solid var(--border)}
+  .gt-epf-pension-head{padding:0}
+  .gt-epf-acct>.gt-epf-actions{flex-direction:row;align-items:center;gap:10px;margin-top:0}
+  .gt-epf-acct>.gt-epf-actions>.gt-btn{width:auto !important;flex:0 0 auto;min-width:0;padding:11px 20px;margin:0}
+  .gt-epf-acct>.gt-epf-passbook-row{grid-column:1/-1;margin-top:0}
+  .gt-epf-acct>.gt-epf-reupload{grid-column:1/-1;justify-self:start}
+  .gt-epf-acct>.gt-proj-note{grid-column:1/-1}
+  /* Entries full-width tidy rows; transactions two columns */
+  .gt-epf-detail .gt-epf-entries{display:block}
+  .gt-epf-detail .gt-epf-entries>.gt-row{padding:14px 18px;align-items:center}
+  .gt-epf-detail .gt-epf-txns{display:grid;grid-template-columns:1fr 1fr;column-gap:40px}
+  .gt-epf-detail .gt-epf-txns>.gt-row{padding:13px 0;align-items:center;min-width:0}
+  .gt-epf-detail .gt-epf-entries .amt,.gt-epf-detail .gt-epf-txns .amt{margin-left:auto;text-align:right;white-space:nowrap}
+  /* Hero/KPI/panel same width */
+  .gt-epf-detail,.gt-epf-detail .gt-epf-kpis,.gt-epf-detail .gt-acct-panel{width:100%;box-sizing:border-box}
+}

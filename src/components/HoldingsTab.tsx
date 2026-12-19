@@ -2782,6 +2782,7 @@ export default function HoldingsTab({
                         </div>
                       )}
                     </div>
+                    <div className="gt-epf-actions">
                     <button
                       type="button"
                       className="gt-btn ghost"
@@ -2800,6 +2801,7 @@ export default function HoldingsTab({
                         Edit interest rates
                       </button>
                     )}
+                    </div>
                     <button type="button" className="gt-row gt-epf-passbook-row" onClick={() => { haptics.tap(); setEpfImportOpen(true) }}>
                       <span className="ic gt-ic-violet" aria-hidden>
                         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="18" height="13" rx="3" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" /></svg>
@@ -3069,7 +3071,7 @@ export default function HoldingsTab({
                 Add a transaction to create the first entry.
               </div>
             ) : (
-              <div className="gt-rows">
+              <div className={`gt-rows${asset.id === 'epf' ? ' gt-epf-entries' : ''}`}>
                 {asset.items.map((e) => renderEntryRow(e, false))}
                 {asset.hiddenItems.length > 0 && (
                   <>
@@ -3112,7 +3114,7 @@ export default function HoldingsTab({
               )}
             </div>
             {asset.id === 'epf' && (primaryEpfHolding?.epfPassbook?.transactions.length ?? 0) > 0 ? (
-              <div className="gt-rows">
+              <div className="gt-rows gt-epf-txns">
                 {[...primaryEpfHolding!.epfPassbook!.transactions].reverse().slice(0, 24).map((tx, idx) => {
                   const total = tx.employeeShare + tx.employerShare
                   const isInterest = /interest/i.test(tx.particulars ?? '')
