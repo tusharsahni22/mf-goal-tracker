@@ -480,7 +480,6 @@ export default function EpfImportSheet({
           {step === 'success' && mergedMeta && (<>
             <button type="button" className="gt-btn" onClick={close}>View EPF holding</button>
             <button type="button" className="gt-btn ghost" onClick={reupload}>{I.refresh} Update passbook PDF</button>
-            <button type="button" className="gt-btn ghost" onClick={close}>Done — back to Holdings</button>
           </>)}
         </div>
       </div>

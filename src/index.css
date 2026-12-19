@@ -4575,3 +4575,44 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
   /* Hero/KPI/panel same width */
   .gt-epf-detail,.gt-epf-detail .gt-epf-kpis,.gt-epf-detail .gt-acct-panel{width:100%;box-sizing:border-box}
 }
+
+/* EPF end-to-end audit batch: every step fits, footer always visible.
+   Desktop panel was height:auto in a grid — content height won over
+   max-height, footer (3 success buttons) fell below the fold. */
+.gt-epf-panel-head,.gt-epf-panel-foot{flex-shrink:0}
+.gt-epf-success{padding:14px 6px 2px}
+.gt-epf-success .orb{width:64px;height:64px;margin-bottom:12px}
+.gt-epf-success .orb svg{width:30px;height:30px}
+.gt-epf-parse{padding-top:18px}
+.gt-epf-parse .orb{width:64px;height:64px;margin-bottom:12px}
+.gt-epf-balance{padding:16px 18px}
+.gt-epf-card{padding:16px}
+.gt-epf-panel .gt-row{padding:11px 0;min-width:0}
+.gt-epf-panel .gt-row .main{min-width:0}
+.gt-epf-panel .gt-row .amt{white-space:nowrap;text-align:right}
+.gt-epf-panel .gt-kpi{min-width:0}
+.gt-epf-panel .gt-kpi b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gt-epf-goal .gt-pill{white-space:nowrap;vertical-align:2px}
+.gt-epf-detail{min-width:0;overflow-x:hidden}
+.gt-epf-detail .gt-row .main{min-width:0}
+.gt-epf-detail .gt-kpi{min-width:0}
+.gt-epf-detail .gt-kpi b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gt-asset-card-epf{min-width:0;overflow:hidden}
+@media(min-width:1024px){
+  .gt-epf-overlay{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,1fr)}
+  .gt-epf-panel{align-self:center;justify-self:center;min-height:0;height:auto;max-height:calc(100dvh - 48px)}
+  .gt-epf-panel-body{min-height:0}
+  .gt-epf-panel-foot{flex-wrap:nowrap}
+  .gt-epf-panel-foot .gt-btn{min-width:0;flex:0 1 auto;white-space:nowrap}
+  .gt-epf-success{padding-top:18px}
+  .gt-epf-balance{padding:20px 24px}
+  .gt-confirm-overlay{grid-template-rows:minmax(0,1fr)}
+  .gt-confirm-overlay .gt-confirm{align-self:center;min-height:0;overflow-y:auto;scrollbar-width:none}
+  .gt-confirm-overlay .gt-confirm::-webkit-scrollbar{display:none}
+}
+@media(max-width:1023px){
+  .gt-epf-panel-foot .gt-btn{min-height:50px}
+  .gt-epf-head .ic{width:44px;height:44px}
+  .gt-epf-steps{margin-top:12px}
+  .gt-epf-detail .gt-asset-actions .gt-btn{min-width:0}
+}
