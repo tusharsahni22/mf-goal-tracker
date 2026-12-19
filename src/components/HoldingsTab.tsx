@@ -437,6 +437,7 @@ export default function HoldingsTab({
   const [openAssetScreenId, setOpenAssetScreenId] = useState<AssetType | null>(null)
   const [showHiddenMf, setShowHiddenMf] = useState(false)
   const [showHiddenAssetEntries, setShowHiddenAssetEntries] = useState(false)
+  const [showAllEpfTxns, setShowAllEpfTxns] = useState(false)
   const [openMenuEntryId, setOpenMenuEntryId] = useState<string | null>(null)
   const [entryMenuUp, setEntryMenuUp] = useState(false)
   const [withdrawAssetId, setWithdrawAssetId] = useState<AssetType | null>(null)
@@ -3122,7 +3123,7 @@ export default function HoldingsTab({
             </div>
             {asset.id === 'epf' && (primaryEpfHolding?.epfPassbook?.transactions.length ?? 0) > 0 ? (
               <div className="gt-rows gt-epf-txns">
-                {[...primaryEpfHolding!.epfPassbook!.transactions].reverse().slice(0, 24).map((tx, idx) => {
+                {[...primaryEpfHolding!.epfPassbook!.transactions].reverse().slice(0, showAllEpfTxns ? undefined : 4).map((tx, idx) => {
                   const total = tx.employeeShare + tx.employerShare
                   const isInterest = /interest/i.test(tx.particulars ?? '')
                   return (
@@ -3144,6 +3145,26 @@ export default function HoldingsTab({
                     </div>
                   )
                 })}
+                {primaryEpfHolding!.epfPassbook!.transactions.length > 4 && (
+                  <button
+                    type="button"
+                    className="gt-show-hidden-row"
+                    aria-expanded={showAllEpfTxns}
+                    onClick={() => {
+                      haptics.tap()
+                      setShowAllEpfTxns((v) => !v)
+                    }}
+                  >
+                    <span className="main">
+                      {showAllEpfTxns ? 'Show less' : `Show all (${primaryEpfHolding!.epfPassbook!.transactions.length})`}
+                    </span>
+                    <span className={`gt-expand-chev${showAllEpfTxns ? ' open' : ''}`} aria-hidden="true">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="m9 5 7 7-7 7" />
+                      </svg>
+                    </span>
+                  </button>
+                )}
               </div>
             ) : assetTxns.length === 0 ? (
               <div className="gt-empty">
