@@ -2401,6 +2401,36 @@ export default function HoldingsTab({
                 <small>{kpi2Sub}</small>
               </div>
             </div>
+            {asset.id === 'epf' && primaryEpfHolding?.epfPassbook && (
+              <>
+                <div className="gt-kpi-pair">
+                  <div className="gt-kpi">
+                    <span>Employee share</span>
+                    <b>{inr(primaryEpfHolding.epfPassbook.employeeShare)}</b>
+                    <small>Your 12% contributions + interest</small>
+                  </div>
+                  <div className="gt-kpi">
+                    <span>Employer share</span>
+                    <b>{inr(primaryEpfHolding.epfPassbook.employerShare)}</b>
+                    <small>Employer EPF part + interest</small>
+                  </div>
+                </div>
+                <div className="gt-kpi-pair">
+                  <div className="gt-kpi">
+                    <span>Pension (EPS)</span>
+                    <b>{inr(primaryEpfHolding.epfPassbook.pension)}</b>
+                    <small>Separate — pays pension later, not in balance</small>
+                  </div>
+                  <div className="gt-kpi">
+                    <span>Interest credited</span>
+                    <b>{inr(primaryEpfHolding.epfPassbook.interestCredited)}</b>
+                    <small>{primaryEpfHolding.epfPassbook.interestByFy && Object.keys(primaryEpfHolding.epfPassbook.interestByFy).length
+                      ? Object.entries(primaryEpfHolding.epfPassbook.interestByFy).map(([fy, v]) => `FY ${fy} ${inr(v)}`).join(' · ')
+                      : 'As credited in the passbook'}</small>
+                  </div>
+                </div>
+              </>
+            )}
             {ppfInfo && (() => {
               const primaryPpf = allAssetItems[0]
               const updatePpfPrimary = (patch: Partial<Holding>) => {

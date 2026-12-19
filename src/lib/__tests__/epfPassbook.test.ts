@@ -324,3 +324,103 @@ describe('real bilingual passbook FY2026-27 (user screenshot)', () => {
     expect(m.fy).toBe('2026-27')
   })
 })
+
+const FY25 = `EPF Passbook [ Financial Year - 2025-2026 ]
+Member ID
+GNGGN19505400000041422
+OB Int. Updated upto 31/03/2025 0 0 0
+Jul-2025 01-08-2025 CR Cont. for the Due-Month 202508 32,258 15,000 3,871 2,621 1,250
+Aug-2025 01-09-2025 CR Cont. for the Due-Month 202509 40,000 15,000 7,800 3,550 1,250
+Sep-2025 01-10-2025 CR Cont. for the Due-Month 202510 40,000 15,000 7,800 3,550 1,250
+Oct-2025 01-11-2025 CR Cont. for the Due-Month 202511 40,000 15,000 7,800 3,550 1,250
+Oct-2025 01-12-2025 CR TRANSFER IN (Old Member Id-:DSNHP003369100E0044034) 0 0 88,037 26,899 0
+Nov-2025 01-12-2025 CR Cont. for the Due-Month 202512 40,000 15,000 7,800 3,550 1,250
+Dec-2025 01-01-2026 CR Cont. for the Due-Month 202601 40,000 15,000 7,800 3,550 1,250
+Jan-2026 01-02-2026 CR Cont. for the Due-Month 202602 40,000 15,000 7,800 3,550 1,250
+Feb-2026 01-12-2025 CR TRANSFER IN (Old Member Id-:DSNHP003369100E0044034) 0 0 4,718 1,442 0
+Feb-2026 01-03-2026 CR Cont. for the Due-Month 202603 40,000 15,000 7,800 3,550 1,250
+Total Contributions for the year [ 2025 ] 58,471 27,471 10,000
+Total Transfer-Ins/VDRs for the year [ 2025 ] 92,755 28,341 0
+Total Withdrawals for the year [ 2025 ] 0 0 0
+Int. Updated upto 31/03/2026 3,733 1,378 0
+Closing Balance as on 31/03/2026 1,54,959 57,190 10,000`
+
+const FY26 = `EPF Passbook [ Financial Year - 2026-2027 ]
+Member ID
+GNGGN19505400000041422
+OB Int. Updated upto 31/03/2026 1,54,959 57,190 10,000
+Mar-2026 01-04-2026 CR Cont. for the Due-Month 202604 40,000 15,000 7,800 3,550 1,250
+Apr-2026 01-05-2026 CR Cont. for the Due-Month 202605 40,000 15,000 7,800 3,550 1,250
+May-2026 01-06-2026 CR Cont. for the Due-Month 202606 41,107 15,000 7,933 3,683 1,250
+Jun-2026 27-10-2026 CR Cont. for the Due-Month 202607 1,107 0 133 133 0
+Jun-2026 26-07-2026 CR Cont. for the Due-Month 202607 41,107 15,000 7,933 3,683 1,250
+Jul-2026 18-08-2026 CR Cont. for the Due-Month 202608 41,107 15,000 7,933 3,683 1,250
+Aug-2026 20-09-2026 CR Cont. for the Due-Month 202609 41,107 15,000 7,933 3,683 1,250
+Sep-2026 30-10-2026 CR Cont. for the Due-Month 202610 41,107 19,667 7,933 3,295 1,638
+Oct-2026 19-11-2026 CR Cont. for the Due-Month 202611 41,107 25,000 7,933 2,850 2,083
+Nov-2026 17-12-2026 CR Cont. for the Due-Month 202612 41,107 25,000 7,933 2,850 2,083
+Total Contributions for the year [ 2026 ] 71,264 30,960 13,304
+Total Transfer-Ins/VDRs for the year [ 2026 ] 0 0 0
+Total Withdrawals for the year [ 2026 ] 0 0 0
+Int. Updated upto 31/03/2027 0 0 0
+Closing Balance as on 31/03/2027 2,26,223 88,150 23,304`
+
+// Split-line variant: pdfjs column grouping may put amounts on next line
+const split = (s: string) => s
+  .replace(/Closing Balance as on (\S+) /, 'Closing Balance as on $1\n')
+  .replace(/Int\. Updated upto (\S+) /, 'Int. Updated upto $1\n')
+  .replace(/OB Int\. Updated upto (\S+) /, 'OB Int. Updated upto $1\n')
+
+
+describe('real two-FY passbooks, same Member ID (user screenshots 19 Dec)', () => {
+  const checkMerged = (m: EpfPassbookMeta) => {
+    expect(m.accounts?.length).toBe(1) // transfer-in Old Member Id is not an account
+    expect(m.employeeShare).toBe(226223)
+    expect(m.employerShare).toBe(88150)
+    expect(m.pension).toBe(23304)
+    expect(m.closingBalance).toBe(314373)
+    expect(m.interestCredited).toBe(5111)
+    expect(m.interestByFy).toEqual({ '2025-26': 5111 })
+    expect(m.closingBalance - m.interestCredited).toBe(309262) // invested
+    expect(m.transactions.length).toBe(20) // incl. 2 transfer-in rows
+    expect(m.fy).toBe('2026-27')
+  }
+  it('FY2025-26 alone: closing 212149, interest 5111, invested 207038', () => {
+    const m = metaOf(FY25, '2026-12-19')
+    expect(m.closingBalance).toBe(212149)
+    expect(m.employeeShare).toBe(154959)
+    expect(m.employerShare).toBe(57190)
+    expect(m.pension).toBe(10000)
+    expect(m.interestCredited).toBe(5111)
+    expect(m.transactions.length).toBe(10)
+    expect(m.memberIdMasked).toBe('••••1422') // not Old Member Id ••••4034
+  })
+  it('both orders merge to 314373 / invested 309262 / interest 5111 / 1 account', () => {
+    checkMerged(mergeEpfPassbookMeta(metaOf(FY25, '2026-12-19'), metaOf(FY26, '2026-12-19')))
+    checkMerged(mergeEpfPassbookMeta(metaOf(FY26, '2026-12-19'), metaOf(FY25, '2026-12-19')))
+  })
+  it('split-line pdfjs layout (amounts on next line) parses identically', () => {
+    checkMerged(mergeEpfPassbookMeta(metaOf(split(FY25), '2026-12-19'), metaOf(split(FY26), '2026-12-19')))
+    checkMerged(mergeEpfPassbookMeta(metaOf(split(FY26), '2026-12-19'), metaOf(split(FY25), '2026-12-19')))
+  })
+  it('legacy phantom 2-account save heals to 1 account on re-upload', () => {
+    const legacy: EpfPassbookMeta = {
+      ...metaOf(FY26, '2026-12-19'), closingBalance: 310103, interestCredited: 0, interestByFy: undefined,
+      accounts: [
+        { fy: '2025-26', employeeShare: 151226, employerShare: 55812, pension: 10000, interestCredited: 0, closingBalance: 207038 },
+        { memberIdMasked: '••••1422', fy: '2026-27', employeeShare: 72238, employerShare: 30827, pension: 13304, interestCredited: 0, closingBalance: 103065 },
+      ],
+    }
+    const healed = mergeEpfPassbookMeta(
+      mergeEpfPassbookMeta(legacy, metaOf(FY26, '2026-12-20')),
+      metaOf(FY25, '2026-12-20'),
+    )
+    checkMerged(healed)
+  })
+  it('detail display: passbook closing authoritative over stale aggregate 310103', () => {
+    const m = mergeEpfPassbookMeta(metaOf(FY25, '2026-12-19'), metaOf(FY26, '2026-12-19'))
+    const holding = { assetType: 'epf', currentValue: 310103, invested: 310103, epfPassbook: m }
+    expect(epfDetailDisplay(holding, 310103, 310103))
+      .toEqual({ balance: 314373, invested: 309262, interest: 5111 })
+  })
+})

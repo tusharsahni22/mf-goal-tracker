@@ -4431,3 +4431,6 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
 .gt-epf-success h3{font-size:22px;margin:0;letter-spacing:-.02em}
 .gt-epf-drop-ic{width:56px;height:56px;border-radius:50%;background:var(--highlight);color:var(--primary);display:grid;place-items:center;margin:0 auto 12px}
 .gt-epf-drop-ic svg{width:26px;height:26px}
+/* Button icons must never stretch: unsized svg in .gt-btn filled the
+   pill (giant oval confirm button with huge check). */
+.gt-btn svg{width:18px;height:18px;flex:0 0 auto}

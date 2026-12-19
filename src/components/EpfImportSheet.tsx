@@ -166,19 +166,16 @@ export default function EpfImportSheet({
   const confirm = () => {
     if (!previewMeta) return
     const merged = previewMeta
-    const contributions = merged.transactions
-      .filter((t) => !/interest/i.test(t.particulars ?? t.wageMonth))
-      .reduce((s, t) => s + t.employeeShare + t.employerShare, 0)
     const patch: Partial<Holding> = {
+      // Closing balance is the current value; invested is closing minus
+      // credited interest. Never store invested as the balance.
       currentValue: merged.closingBalance,
+      invested: Math.max(0, merged.closingBalance - merged.interestCredited),
       // Imported balance is known: clear flags that exclude it from totals.
       valuePending: false,
       hidden: false,
       snapshotDate: localDateString(),
       epfPassbook: merged,
-      ...(contributions > 0
-        ? { invested: Math.max(0, merged.closingBalance - merged.interestCredited) }
-        : {}),
     }
     if (existing) {
       onUpdateHoldings(holdings.map((h) => (h.id === existing.id ? { ...h, ...patch } : h)))

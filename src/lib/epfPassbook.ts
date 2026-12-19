@@ -50,11 +50,16 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
 
     const uan = /\bUAN\s*[:\-]?\s*(\d{12})\b/i.exec(text)?.[1]
     // Member ID formats: slash BG/BNG/0012345/000/0000678 and compact
-    // GNGGN19505400000041422 (letters + digits, no slashes).
+    // GNGGN19505400000041422 (letters + digits, no slashes). TRANSFER IN
+    // rows cite the OLD Member Id in particulars — that must never be
+    // read as this passbook's Member ID (it created a phantom 2nd
+    // account), so strip those mentions before searching. Label and
+    // value may be split across pdfjs lines; \s spans the newline.
+    const idText = text.replace(/Old\s*Member\s*Id\s*[:\-]?\s*[A-Z0-9/]+/gi, ' ')
     const memberId = (
-      /Member\s*ID\s*[:\-]?\s*([A-Z0-9]+(?:\/[A-Z0-9]+)+)/i.exec(text)?.[1]
-      ?? /Member\s*ID\s*[:\-]?\s*([A-Z]{2,}[A-Z0-9]*\d[A-Z0-9]{6,})/i.exec(text)?.[1]
-      ?? /\b([A-Z]{5}\d{12,})\b/.exec(text)?.[1]
+      /Member\s*ID\s*[:\-]?\s*([A-Z0-9]+(?:\/[A-Z0-9]+)+)/i.exec(idText)?.[1]
+      ?? /Member\s*ID\s*[:\-]?\s*([A-Z]{2,}[A-Z0-9]*\d[A-Z0-9]{6,})/i.exec(idText)?.[1]
+      ?? /\b([A-Z]{5}\d{12,})\b/.exec(idText)?.[1]
     )?.replace(/\s/g, '')
     const employer =
       /Establishment\s*(?:Name)?\s*[:\-]\s*(.+)/i.exec(text)?.[1]?.split(/\s{2,}|Establishment ID/i)[0]?.trim() ||
@@ -94,10 +99,18 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
     // "OB Int. Updated upto 31/03/2026 1,54,959 57,190 10,000".
     // Last three numbers on the row are employee / employer / pension.
     const rowShares = (re: RegExp) => {
-      const line = lines.find((l) => re.test(l))
-      if (!line) return null
-      const nums = [...line.replace(/\d{2}[/.\-]\d{2}[/.\-]\d{4}/g, '')
+      const idx = lines.findIndex((l) => re.test(l))
+      if (idx < 0) return null
+      const numsIn = (s: string) => [...s.replace(/\d{2}[/.\-]\d{2}[/.\-]\d{4}/g, '')
         .matchAll(/-?\(?\d[\d,]*(?:\.\d+)?\)?/g)].map((m) => parseIndianNumber(m[0]))
+      // pdfjs column grouping can split a table row: label on one line,
+      // the three share amounts on the next (or previous) mostly-numeric
+      // line. Missing this made closing fall back to contributions-only
+      // (₹2,07,038 = contributions + transfers, interest excluded).
+      const mostlyNumeric = (s?: string) => !!s && s.replace(/[\d,.\s()\-]/g, '').length <= 2
+      let nums = numsIn(lines[idx])
+      if (nums.length < 3 && mostlyNumeric(lines[idx + 1])) nums = [...nums, ...numsIn(lines[idx + 1])]
+      if (nums.length < 3 && mostlyNumeric(lines[idx - 1])) nums = [...numsIn(lines[idx - 1]), ...nums]
       if (nums.length < 3) return null
       const [employee, employer, pension] = nums.slice(-3)
       return { employee, employer, pension }
@@ -115,7 +128,9 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
     const wageRe = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[-/ ]\s*(\d{4})\b/i
     const dateRe = /\b(\d{2})[/-](\d{2})[/-](\d{4})\b/
     for (const line of lines) {
-      if (/opening balance|closing balance|total|transfer|withdrawal|int\.?\s*updated|^OB\b/i.test(line)) continue
+      // TRANSFER IN rows ARE transactions (old PF moved in); only the
+      // "Total Transfer-Ins" summary line is skipped, via `total`.
+      if (/opening balance|closing balance|total|withdrawal|int\.?\s*updated|^OB\b/i.test(line)) continue
       const wage = wageRe.exec(line)
       const isInterest = /interest\s*(credited|credit|for)/i.test(line)
       if (!wage && !isInterest) continue
@@ -151,9 +166,11 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
     const txEmpr = transactions.reduce((s, t) => s + t.employerShare, 0)
     const txPension = transactions.reduce((s, t) => s + t.pension, 0)
 
-    const employeeShare = closing.employee ?? ((opening.employee ?? 0) + txEmp || null)
-    const employerShare = closing.employer ?? ((opening.employer ?? 0) + txEmpr || null)
-    const pension = closing.pension ?? ((opening.pension ?? 0) + txPension || 0)
+    // Derived fallback must include credited interest, else closing is
+    // understated by exactly the interest (₹2,12,149 shown as ₹2,07,038).
+    const employeeShare = closing.employee ?? ((opening.employee ?? 0) + txEmp + (intRow?.employee ?? 0) || null)
+    const employerShare = closing.employer ?? ((opening.employer ?? 0) + txEmpr + (intRow?.employer ?? 0) || null)
+    const pension = closing.pension ?? ((opening.pension ?? 0) + txPension + (intRow?.pension ?? 0) || 0)
 
     if (employeeShare == null || employerShare == null) {
       warnings.push('Could not read employee/employer closing shares — check this is the full passbook PDF.')
@@ -375,15 +392,24 @@ export function mergeEpfPassbookMeta(
     }
     if (!prev) { accountsByKey.set(key, a); return }
     const diff = fyEndYear(a.fy) - fyEndYear(prev.fy)
+    let merged: EpfPassbookAccount | null = null
     if (diff > 0 || (diff === 0 && isIncoming)) {
       // Keep whichever Member ID / employer was actually read.
-      accountsByKey.set(key, {
+      merged = {
         ...a,
         memberIdMasked: a.memberIdMasked ?? prev.memberIdMasked,
         employer: a.employer ?? prev.employer,
-      })
+      }
     } else if (!prev.memberIdMasked && a.memberIdMasked) {
-      accountsByKey.set(key, { ...prev, memberIdMasked: a.memberIdMasked, employer: prev.employer ?? a.employer })
+      merged = { ...prev, memberIdMasked: a.memberIdMasked, employer: prev.employer ?? a.employer }
+    }
+    if (merged) {
+      // Rekey under the canonical Member-ID key once it is known.
+      // Without this, a legacy unkeyed account merged under
+      // e:unknown|FY kept that key, the next upload keyed m:••••1422
+      // missed it, and a phantom 2nd account appeared.
+      accountsByKey.delete(key)
+      accountsByKey.set(accountKey(merged), merged)
     }
   }
   for (const a of existing ? accountsOf(existing) : []) putAccount(a, false)
@@ -528,8 +554,11 @@ export function epfDetailDisplay(
   if (!pb || pb.closingBalance <= 0) {
     return { balance: assetBalance, invested: assetInvested, interest: assetBalance - assetInvested }
   }
-  const balance = Math.max(assetBalance, pb.closingBalance)
-  const passbookInvested = Math.max(0, pb.closingBalance - Math.max(0, pb.interestCredited))
-  const invested = assetBalance >= pb.closingBalance && assetInvested > 0 ? assetInvested : passbookInvested
-  return { balance, invested, interest: balance - invested }
+  // Passbook closing is authoritative: the asset aggregate can hold a
+  // stale invested-as-balance figure (₹3,10,103 shown instead of the
+  // ₹3,14,373 closing), so never max() against it.
+  const balance = pb.closingBalance
+  const interest = Math.max(0, pb.interestCredited)
+  const invested = Math.max(0, balance - interest)
+  return { balance, invested, interest }
 }
