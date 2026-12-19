@@ -3055,7 +3055,9 @@ export default function HoldingsTab({
             </div>
             {displayBalance <= 0 && (
               <p className="gt-sub" style={{ marginTop: 8 }}>
-                Withdraw is off because the balance is ₹0 — add a transaction first.
+                {asset.id === 'epf'
+                  ? 'Withdraw is off because the balance is ₹0 — import your passbook PDF first.'
+                  : 'Withdraw is off because the balance is ₹0 — add a transaction first.'}
                 {asset.items.length === 0 && asset.hiddenItems.length === 0
                   ? ` There is no ${asset.name} entry to remove yet.`
                   : displayInvested <= 0
@@ -3071,7 +3073,9 @@ export default function HoldingsTab({
             {asset.items.length === 0 && asset.hiddenItems.length === 0 ? (
               <div className="gt-empty">
                 <b>No entries yet</b>
-                Add a transaction to create the first entry.
+                {asset.id === 'epf'
+                  ? 'Import your passbook PDF to create the first entry.'
+                  : 'Add a transaction to create the first entry.'}
               </div>
             ) : (
               <div className={`gt-rows${asset.id === 'epf' ? ' gt-epf-entries' : ''}`}>
