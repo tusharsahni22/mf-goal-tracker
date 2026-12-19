@@ -49,8 +49,13 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
     }
 
     const uan = /\bUAN\s*[:\-]?\s*(\d{12})\b/i.exec(text)?.[1]
-    // Real EPFO format is slash-separated, e.g. BG/BNG/0012345/000/0000678.
-    const memberId = /Member\s*ID\s*[:\-]?\s*([A-Z0-9]+(?:\/[A-Z0-9]+)+|[A-Z]{2,5}\s?\d[\d\s]{6,})/i.exec(text)?.[1]?.replace(/\s/g, '')
+    // Member ID formats: slash BG/BNG/0012345/000/0000678 and compact
+    // GNGGN19505400000041422 (letters + digits, no slashes).
+    const memberId = (
+      /Member\s*ID\s*[:\-]?\s*([A-Z0-9]+(?:\/[A-Z0-9]+)+)/i.exec(text)?.[1]
+      ?? /Member\s*ID\s*[:\-]?\s*([A-Z]{2,}[A-Z0-9]*\d[A-Z0-9]{6,})/i.exec(text)?.[1]
+      ?? /\b([A-Z]{5}\d{12,})\b/.exec(text)?.[1]
+    )?.replace(/\s/g, '')
     const employer =
       /Establishment\s*(?:Name)?\s*[:\-]\s*(.+)/i.exec(text)?.[1]?.split(/\s{2,}|Establishment ID/i)[0]?.trim() ||
       /Employer\s*[:\-]\s*(.+)/i.exec(text)?.[1]?.trim()
@@ -62,6 +67,12 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
     if (!fy) {
       const ob = /Opening Balance as on\s*01[/.\-]04[/.\-](\d{4})/i.exec(text)
       if (ob) fy = `${ob[1]}-${String(Number(ob[1]) + 1).slice(-2)}`
+    }
+    // Closing date is authoritative: 31/03/2027 => FY 2026-27 (Apr-Mar).
+    const closingDate = /Closing Balance as on\s*(\d{2})[/.\-](\d{2})[/.\-](\d{4})/i.exec(text)
+    if (closingDate) {
+      const startYear = Number(closingDate[2]) >= 4 ? Number(closingDate[3]) : Number(closingDate[3]) - 1
+      fy = `${startYear}-${String(startYear + 1).slice(-2)}`
     }
 
     // Opening / closing share blocks. Layouts vary; take labelled amounts
@@ -78,22 +89,46 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
     })
     const closing = shareFrom(closingBlock)
     const opening = shareFrom(openingBlock)
+    // Bilingual table layout: shares are COLUMNS, not labels —
+    // "Closing Balance as on 31/03/2027 2,26,223 88,150 23,304" and
+    // "OB Int. Updated upto 31/03/2026 1,54,959 57,190 10,000".
+    // Last three numbers on the row are employee / employer / pension.
+    const rowShares = (re: RegExp) => {
+      const line = lines.find((l) => re.test(l))
+      if (!line) return null
+      const nums = [...line.replace(/\d{2}[/.\-]\d{2}[/.\-]\d{4}/g, '')
+        .matchAll(/-?\(?\d[\d,]*(?:\.\d+)?\)?/g)].map((m) => parseIndianNumber(m[0]))
+      if (nums.length < 3) return null
+      const [employee, employer, pension] = nums.slice(-3)
+      return { employee, employer, pension }
+    }
+    const closingRow = rowShares(/Closing Balance/i)
+    if (closingRow) { closing.employee = closingRow.employee; closing.employer = closingRow.employer; closing.pension = closingRow.pension }
+    const openingRow = rowShares(/Opening Balance/i) ?? rowShares(/^OB\b|OB Int/i)
+    if (openingRow) { opening.employee = openingRow.employee; opening.employer = openingRow.employer; opening.pension = openingRow.pension }
+    // "Int. Updated upto 31/03/2027 0 0 0" — interest for the FY, not a txn.
+    const intRow = rowShares(/^(?!OB\b).*Int\.?\s*Updated/i) // not the OB Int. opening row
 
     // Transactions: wage month + date + particulars + 3 amounts (emp, empr, pension)
     const transactions: EpfPassbookTx[] = []
-    let interestCredited = 0
+    let interestCredited = intRow ? intRow.employee + intRow.employer : 0
     const wageRe = /\b(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\s*[-/ ]\s*(\d{4})\b/i
     const dateRe = /\b(\d{2})[/-](\d{2})[/-](\d{4})\b/
     for (const line of lines) {
-      if (/opening balance|closing balance|total/i.test(line)) continue
+      if (/opening balance|closing balance|total|transfer|withdrawal|int\.?\s*updated|^OB\b/i.test(line)) continue
       const wage = wageRe.exec(line)
       const isInterest = /interest\s*(credited|credit|for)/i.test(line)
       if (!wage && !isInterest) continue
       const cleaned = line.replace(new RegExp(dateRe, 'g'), '').replace(new RegExp(wageRe, 'gi'), '')
         .replace(/\b20\d{2}\s*[-/]\s*\d{2,4}\b/g, '')
-      // Amounts in passbooks carry commas/decimals; bare years do not.
-      const amounts = [...cleaned.matchAll(NUM)]
-        .filter((m) => /[,.]/.test(m[0]))
+        .replace(/Due-Month\s*\d+/gi, '')
+      // Row layout: Wages EPF, Wages EPS, then Contribution Employee /
+      // Employer / Pension — contributions are the LAST three numbers.
+      // Small amounts (133 / 133 / 0) carry no commas, so do not filter
+      // on commas/decimals or the wage column gets picked instead.
+      // Plain integers included: pension 0 / contribution 133 have no
+      // commas and dropping them shifts the wage column into shares.
+      const amounts = [...cleaned.matchAll(/-?\(?\d[\d,]*(?:\.\d+)?\)?/g)]
         .map((m) => parseIndianNumber(m[0]))
       if (amounts.length < 1) continue
       const [employeeShare = 0, employerShare = 0, pension = 0] = amounts.slice(-3).length === 3
@@ -222,8 +257,14 @@ function effectiveFy(meta: EpfPassbookMeta): string | undefined {
 }
 
 function txKey(t: EpfPassbookTx, withMember = true): string {
-  return [withMember ? (t.memberIdMasked ?? '') : '', t.wageMonth, t.date ?? '',
-    t.employeeShare, t.employerShare, t.pension, (t.particulars ?? '').trim()].join('|')
+  // Particulars deliberately excluded: parser versions word them
+  // differently ("CR Cont. for the Due-Month" vs "Contribution"), which
+  // broke dedupe on re-upload (10 old + 10 new). Wage month normalised
+  // so "Mar-2026" / "Mar-26" / "2026-03" all match.
+  const w = wageMonthTime(t.wageMonth)
+  const wage = w != null ? new Date(w).toISOString().slice(0, 7) : t.wageMonth.trim().toLowerCase()
+  return [withMember ? (t.memberIdMasked ?? '') : '', wage, (t.date ?? '').slice(0, 10),
+    Math.round(t.employeeShare), Math.round(t.employerShare), Math.round(t.pension)].join('|')
 }
 
 /** Per-FY interest map, seeding from the single-FY fields of older saves. */
@@ -316,12 +357,34 @@ export function mergeEpfPassbookMeta(
 
   // --- accounts -----------------------------------------------------------
   const accountsByKey = new Map<string, EpfPassbookAccount>()
+  const employersCompatible = (a: EpfPassbookAccount, b: EpfPassbookAccount) =>
+    !a.employer || !b.employer
+    || a.employer.trim().toLowerCase() === b.employer.trim().toLowerCase()
   const putAccount = (a: EpfPassbookAccount, isIncoming: boolean) => {
-    const key = accountKey(a)
-    const prev = accountsByKey.get(key)
+    let key = accountKey(a)
+    let prev = accountsByKey.get(key)
+    if (!prev) {
+      // Member ID not read on one side (older parser / legacy save): an
+      // unkeyed account is the SAME account as the stored one when the
+      // employer is compatible — otherwise re-upload creates a phantom
+      // second account and balances double/replace wrongly. Only match
+      // unambiguously: exactly one candidate.
+      const candidates = [...accountsByKey.entries()].filter(([, x]) =>
+        (!a.memberIdMasked || !x.memberIdMasked) && employersCompatible(a, x))
+      if (candidates.length === 1) { [key, prev] = candidates[0] }
+    }
     if (!prev) { accountsByKey.set(key, a); return }
     const diff = fyEndYear(a.fy) - fyEndYear(prev.fy)
-    if (diff > 0 || (diff === 0 && isIncoming)) accountsByKey.set(key, a)
+    if (diff > 0 || (diff === 0 && isIncoming)) {
+      // Keep whichever Member ID / employer was actually read.
+      accountsByKey.set(key, {
+        ...a,
+        memberIdMasked: a.memberIdMasked ?? prev.memberIdMasked,
+        employer: a.employer ?? prev.employer,
+      })
+    } else if (!prev.memberIdMasked && a.memberIdMasked) {
+      accountsByKey.set(key, { ...prev, memberIdMasked: a.memberIdMasked, employer: prev.employer ?? a.employer })
+    }
   }
   for (const a of existing ? accountsOf(existing) : []) putAccount(a, false)
   for (const a of accountsOf(incoming)) {
@@ -357,6 +420,25 @@ export function mergeEpfPassbookMeta(
       }
     }
   }
+  // Canonicalise interest account keys: a legacy save may key interest
+  // under e:unknown|2025-26 while the account now keys m:••••1422 —
+  // without remapping, the same FY interest is summed twice and
+  // invested = closing - interest subtracts it twice.
+  const canonicalInterest: Record<string, Record<string, number>> = {}
+  for (const [key, byFy] of Object.entries(interestByAccountFy)) {
+    let target = key
+    if (!accounts.some((a) => accountKey(a) === key)) {
+      const byEmployer = accounts.filter((a) =>
+        key.startsWith('e:') && a.employer
+        && key.slice(2).split('|')[0] === a.employer.trim().toLowerCase())
+      if (byEmployer.length === 1) target = accountKey(byEmployer[0])
+      else if (accounts.length === 1) target = accountKey(accounts[0])
+    }
+    const m = canonicalInterest[target] ?? (canonicalInterest[target] = {})
+    for (const [fy, v] of Object.entries(byFy)) m[fy] = Math.max(m[fy] ?? 0, v)
+  }
+  Object.keys(interestByAccountFy).forEach((k) => delete interestByAccountFy[k])
+  Object.assign(interestByAccountFy, canonicalInterest)
   const interestByFy: Record<string, number> = {}
   for (const byFy of Object.values(interestByAccountFy)) {
     for (const [fy, v] of Object.entries(byFy)) interestByFy[fy] = (interestByFy[fy] ?? 0) + v

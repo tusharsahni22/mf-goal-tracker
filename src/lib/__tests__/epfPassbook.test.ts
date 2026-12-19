@@ -241,3 +241,86 @@ describe('EPF primary selection + detail display (₹0 screen fix)', () => {
     expect(epfDetailDisplay(undefined, 0, 0)).toEqual({ balance: 0, invested: 0, interest: 0 })
   })
 })
+
+const REAL_FY2627 = `
+Employees' Provident Fund Organisation
+Member Passbook
+UAN : 100123456789
+Member ID : GNGGN19505400000041422
+Establishment Name : EXAMPLE EMPLOYER PVT LTD
+विवरण / Particulars कर्मचारी शेयर / Employee Balance नियोक्ता शेयर / Employer Balance पेंशन शेयर / Pension Balance
+OB Int. Updated upto 31/03/2026 1,54,959 57,190 10,000
+वेतन माह / Wage Month ट्रांसेक्शन / Transaction विवरण / Particulars वेतन / Wages अंशदान / Contribution
+Mar-2026 01-04-2026 CR Cont. for the Due-Month 202604 40,000 15,000 7,800 3,550 1,250
+Apr-2026 01-05-2026 CR Cont. for the Due-Month 202605 40,000 15,000 7,800 3,550 1,250
+May-2026 01-06-2026 CR Cont. for the Due-Month 202606 41,107 15,000 7,933 3,683 1,250
+Jun-2026 27-10-2026 CR Cont. for the Due-Month 202607 1,107 0 133 133 0
+Jun-2026 26-07-2026 CR Cont. for the Due-Month 202607 41,107 15,000 7,933 3,683 1,250
+Jul-2026 18-08-2026 CR Cont. for the Due-Month 202608 41,107 15,000 7,933 3,683 1,250
+Aug-2026 20-09-2026 CR Cont. for the Due-Month 202609 41,107 15,000 7,933 3,683 1,250
+Sep-2026 30-10-2026 CR Cont. for the Due-Month 202610 41,107 19,667 7,933 3,295 1,638
+Oct-2026 19-11-2026 CR Cont. for the Due-Month 202611 41,107 25,000 7,933 2,850 2,083
+Nov-2026 17-12-2026 CR Cont. for the Due-Month 202612 41,107 25,000 7,933 2,850 2,083
+Total Contributions for the year [ 2026 ] 71,264 30,960 13,304
+Total Transfer-Ins/VDRs for the year [ 2026 ] 0 0 0
+Total Withdrawals for the year [ 2026 ] 0 0 0
+Int. Updated upto 31/03/2027 0 0 0
+Closing Balance as on 31/03/2027 2,26,223 88,150 23,304
+`
+
+describe('real bilingual passbook FY2026-27 (user screenshot)', () => {
+  it('closing row authoritative, FY from closing date, member ID no-slash, 10 txns', () => {
+    const r = parseEpfPassbookText(REAL_FY2627)
+    expect(r.ok).toBe(true)
+    expect(r.meta?.employeeShare).toBe(226223)
+    expect(r.meta?.employerShare).toBe(88150)
+    expect(r.meta?.pension).toBe(23304)
+    expect(r.meta?.closingBalance).toBe(314373)
+    expect(r.meta?.interestCredited).toBe(0)
+    expect(r.meta?.fy).toBe('2026-27')
+    expect(r.meta?.memberIdMasked).toBe('••••1422')
+    expect(r.meta?.transactions.length).toBe(10)
+    expect(r.meta?.transactions.reduce((s, t) => s + t.employeeShare, 0)).toBe(71264)
+    expect(r.meta?.transactions.reduce((s, t) => s + t.employerShare, 0)).toBe(30960)
+    expect(r.meta?.transactions.reduce((s, t) => s + t.pension, 0)).toBe(13304)
+    expect(r.meta?.transactions.find((t) => t.date === '2026-10-27')).toMatchObject({ employeeShare: 133, employerShare: 133, pension: 0 })
+  })
+
+  it('re-upload same PDF merges to same totals, one account, no double txns', () => {
+    const m1 = metaOf(REAL_FY2627, '2026-12-19')
+    const m = mergeEpfPassbookMeta(m1, metaOf(REAL_FY2627, '2026-12-20'))
+    expect(m.accounts?.length).toBe(1)
+    expect(m.closingBalance).toBe(314373)
+    expect(m.employeeShare).toBe(226223)
+    expect(m.transactions.length).toBe(10)
+    expect(m.interestCredited).toBe(0)
+  })
+
+  it('legacy stored copy (member not read, FY 2025-26, untagged txns) + re-upload = one account', () => {
+    const fresh = metaOf(REAL_FY2627, '2026-12-20')
+    const legacy: EpfPassbookMeta = {
+      ...fresh, memberIdMasked: undefined, fy: '2025-26', lastUpdated: '2026-12-19',
+      employeeShare: 223464, employerShare: 86639, closingBalance: 310103,
+      transactions: fresh.transactions.map((t) => ({ ...t, memberIdMasked: undefined, particulars: 'Contribution' })),
+      accounts: [{ fy: '2025-26', employeeShare: 223464, employerShare: 86639, pension: 23304, interestCredited: 0, closingBalance: 310103 }],
+      importedFys: ['2025-26'],
+    }
+    const m = mergeEpfPassbookMeta(legacy, fresh)
+    expect(m.accounts?.length).toBe(1)
+    expect(m.closingBalance).toBe(314373)
+    expect(m.employeeShare).toBe(226223)
+    expect(m.employerShare).toBe(88150)
+    expect(m.fy).toBe('2026-27')
+    expect(m.transactions.length).toBe(10)
+  })
+
+  it('older FY same member keeps FY2026-27 closing 314373', () => {
+    const olderFy = REAL_FY2627
+      .replace('OB Int. Updated upto 31/03/2026 1,54,959 57,190 10,000', 'OB Int. Updated upto 31/03/2025 1,00,000 40,000 5,000')
+      .replace(/Closing Balance as on 31\/03\/2027.*/, 'Closing Balance as on 31/03/2026 1,54,959 57,190 10,000')
+    const m = mergeEpfPassbookMeta(metaOf(REAL_FY2627, '2026-12-19'), metaOf(olderFy, '2026-12-20'))
+    expect(m.accounts?.length).toBe(1)
+    expect(m.closingBalance).toBe(314373)
+    expect(m.fy).toBe('2026-27')
+  })
+})
