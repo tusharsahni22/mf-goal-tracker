@@ -7,6 +7,7 @@ import {
   bucketsFromAllocations,
   bucketValue,
   freePercentForHolding,
+  linkHoldingToGoal,
   migrateBucketShapes,
   overCapHoldings,
   remapBucketHoldingIds,
@@ -204,5 +205,52 @@ describe('issue 5/7 — local dates and the check-in streak', () => {
     const st = streak([today])
     expect(st.days).toBe(1)
     expect(st.last).toBe(today)
+  })
+})
+
+
+describe('linkHoldingToGoal — EPF import Goal-link choice', () => {
+  it('creates a dedicated EPF bucket at 100% when unlinked', () => {
+    const out = linkHoldingToGoal([], 'epf1', 'g-ret', 'EPF')
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ name: 'EPF', goalId: 'g-ret', members: [{ holdingId: 'epf1', percent: 100 }] })
+  })
+
+  it('reuses a sole-member bucket and updates its goal', () => {
+    const buckets: Bucket[] = [{ id: 'b1', name: 'EPF', goalId: 'g1', members: [{ holdingId: 'epf1', percent: 60 }] }]
+    const out = linkHoldingToGoal(buckets, 'epf1', 'g2', 'EPF')
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ id: 'b1', goalId: 'g2', members: [{ holdingId: 'epf1', percent: 100 }] })
+  })
+
+  it('unlinks with No goal but keeps the bucket', () => {
+    const buckets: Bucket[] = [{ id: 'b1', name: 'EPF', goalId: 'g1', members: [{ holdingId: 'epf1', percent: 100 }] }]
+    const out = linkHoldingToGoal(buckets, 'epf1', null, 'EPF')
+    expect(out).toEqual([{ id: 'b1', name: 'EPF', goalId: null, members: [{ holdingId: 'epf1', percent: 100 }] }])
+  })
+
+  it('shared bucket: only EPF moves, other funds keep their goal', () => {
+    const buckets: Bucket[] = [{
+      id: 'b1', name: 'Retirement funds', goalId: 'g-ret',
+      members: [{ holdingId: 'mf1', percent: 100 }, { holdingId: 'epf1', percent: 100 }],
+    }]
+    const out = linkHoldingToGoal(buckets, 'epf1', 'g-marriage', 'EPF')
+    expect(out[0]).toMatchObject({ id: 'b1', goalId: 'g-ret', members: [{ holdingId: 'mf1', percent: 100 }] })
+    expect(out[1]).toMatchObject({ name: 'EPF', goalId: 'g-marriage', members: [{ holdingId: 'epf1', percent: 100 }] })
+  })
+
+  it('collapses splits to 100% on the chosen goal', () => {
+    const buckets: Bucket[] = [
+      { id: 'b1', name: 'A', goalId: 'g1', members: [{ holdingId: 'epf1', percent: 50 }] },
+      { id: 'b2', name: 'B', goalId: 'g2', members: [{ holdingId: 'epf1', percent: 50 }] },
+    ]
+    const out = linkHoldingToGoal(buckets, 'epf1', 'g2', 'EPF')
+    const total = out.flatMap((b) => b.members).filter((m) => m.holdingId === 'epf1').reduce((sum, m) => sum + m.percent, 0)
+    expect(total).toBe(100)
+    expect(out.find((b) => b.members.some((m) => m.holdingId === 'epf1'))?.goalId).toBe('g2')
+  })
+
+  it('No goal with nothing linked is a no-op', () => {
+    expect(linkHoldingToGoal([], 'epf1', null, 'EPF')).toEqual([])
   })
 })

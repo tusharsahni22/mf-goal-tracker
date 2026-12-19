@@ -336,6 +336,58 @@ export function addHoldingToGoalBucket(
   ]
 }
 
+/**
+ * Point one holding at a goal (or unlink it) at 100% — the EPF import
+ * Goal-link choice. A bucket whose ONLY member is this holding is reused
+ * (its goalId is updated, bucket kept). If the holding sits in a shared
+ * bucket, only this holding moves into a dedicated bucket so the other
+ * funds in that bucket never change goals as a side effect. Splits across
+ * several buckets collapse to the single chosen routing (100% total).
+ * goalId null unlinks: the bucket is kept with goalId null.
+ */
+export function linkHoldingToGoal(
+  buckets: Bucket[],
+  holdingId: string,
+  goalId: string | null,
+  bucketName = 'EPF',
+): Bucket[] {
+  const membersOf = (b: Bucket) => (Array.isArray(b.members) ? b.members : [])
+  const containing = buckets.filter((b) => membersOf(b).some((m) => m.holdingId === holdingId))
+  const sole = containing.find((b) => membersOf(b).every((m) => m.holdingId === holdingId))
+  if (sole) {
+    return buckets
+      .map((b) => {
+        if (b.id === sole.id) {
+          return { ...b, goalId, members: [{ holdingId, percent: 100 }] }
+        }
+        // Collapse any split slices elsewhere so the total stays 100%.
+        if (membersOf(b).some((m) => m.holdingId === holdingId)) {
+          return { ...b, members: membersOf(b).filter((m) => m.holdingId !== holdingId) }
+        }
+        return b
+      })
+      .filter((b) => b.id === sole.id || membersOf(b).length > 0 || !containing.some((c) => c.id === b.id))
+  }
+  // No bucket, or only shared buckets: strip this holding from shared
+  // buckets (others untouched) and give it a dedicated bucket. With no
+  // goal chosen and nothing containing it, there is nothing to unlink.
+  if (!goalId && containing.length === 0) return buckets
+  const stripped = buckets.map((b) =>
+    membersOf(b).some((m) => m.holdingId === holdingId)
+      ? { ...b, members: membersOf(b).filter((m) => m.holdingId !== holdingId) }
+      : b,
+  )
+  return [
+    ...stripped,
+    {
+      id: uid('bucket'),
+      name: bucketName,
+      goalId,
+      members: [{ holdingId, percent: 100 }],
+    },
+  ]
+}
+
 // ---------------------------------------------------------------------------
 // Migration — never silently reassign, never lose data
 // ---------------------------------------------------------------------------

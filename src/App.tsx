@@ -1918,6 +1918,7 @@ export default function App() {
               })
             }}
             onAddHolding={handleAddHolding}
+            onUpdateBuckets={setBuckets}
             onManageBuckets={(focus) => {
               const holding = focus.holdingId
                 ? state.holdings.find((h) => h.id === focus.holdingId)

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import type { Bucket, EpfPassbookMeta, EpfPassbookTx, Goal, Holding } from '../lib/types'
 import { fmtDate, inr, localDateString, uid } from '../lib/format'
 import { mergeEpfPassbookMeta, parseEpfPassbookPdf, selectPrimaryEpfHolding, type EpfParseResult } from '../lib/epfPassbook'
+import { linkHoldingToGoal } from '../lib/buckets'
 import { haptics } from '../lib/haptics'
 
 /**
@@ -11,7 +12,8 @@ import { haptics } from '../lib/haptics'
  * success). Separate flow: confirm updates only the EPF holding's
  * value/invested/snapshot + epfPassbook metadata. No existing calculation
  * logic is changed; pension is shown separately, never in the balance.
- * Goal link is display-only (current bucket routing) — no linking logic here.
+ * Goal link is selectable on the confirm step and applied through the
+ * bucket routing layer (linkHoldingToGoal) — no calculation logic here.
  */
 
 type Step = 'guide' | 'upload' | 'parsing' | 'preview' | 'confirm' | 'success'
@@ -95,6 +97,7 @@ export default function EpfImportSheet({
   buckets = [],
   onUpdateHoldings,
   onAddHolding,
+  onUpdateBuckets,
   onClose,
 }: {
   open: boolean
@@ -102,7 +105,8 @@ export default function EpfImportSheet({
   goals?: Goal[]
   buckets?: Bucket[]
   onUpdateHoldings: (h: Holding[]) => void
-  onAddHolding: (h: Holding) => void
+  onAddHolding: (h: Holding, goalId?: string | null) => void
+  onUpdateBuckets?: (b: Bucket[]) => void
   onClose: () => void
 }) {
   const [step, setStep] = useState<Step>('guide')
@@ -112,6 +116,10 @@ export default function EpfImportSheet({
   const [fyFilter, setFyFilter] = useState<string | null>(null)
   const [result, setResult] = useState<EpfParseResult | null>(null)
   const [mergedMeta, setMergedMeta] = useState<EpfPassbookMeta | null>(null)
+  // Goal-link choice: undefined = untouched (existing link preselected,
+  // else No goal — money is never linked silently); null = No goal link.
+  const [goalChoice, setGoalChoice] = useState<string | null | undefined>(undefined)
+  const [confirmedGoalId, setConfirmedGoalId] = useState<string | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
 
@@ -131,11 +139,15 @@ export default function EpfImportSheet({
   // shadow the imported one (that split caused the ₹0 detail screen).
   const existing = selectPrimaryEpfHolding(holdings)
 
-  // Display-only goal link: which goal the EPF holding's bucket feeds today.
+  // Current goal link: which goal the EPF holding's bucket feeds today.
   const linkedBucket = existing
-    ? buckets.find((b) => b.members?.some((m) => m.holdingId === existing.id))
+    ? buckets.find((b) => b.members?.some((m) => m.holdingId === existing.id && m.percent > 0) && b.goalId)
     : undefined
   const linkedGoal = linkedBucket?.goalId ? goals.find((g) => g.id === linkedBucket.goalId) : undefined
+  const selectedGoalId = goalChoice === undefined ? (linkedGoal?.id ?? null) : goalChoice
+  const selectedGoal = selectedGoalId ? goals.find((g) => g.id === selectedGoalId) : undefined
+  const isRetirementGoal = (g: Goal) => Boolean(g.isRetirement) || /retire/i.test(g.name)
+  const orderedGoals = [...goals].sort((a, b) => Number(isRetirementGoal(b)) - Number(isRetirementGoal(a)))
 
   const readPassbook = async () => {
     if (!file) return
@@ -184,25 +196,30 @@ export default function EpfImportSheet({
     }
     if (existing) {
       onUpdateHoldings(holdings.map((h) => (h.id === existing.id ? { ...h, ...patch } : h)))
+      // Apply the Goal-link choice through the bucket routing layer.
+      onUpdateBuckets?.(linkHoldingToGoal(buckets, existing.id, selectedGoalId, 'EPF'))
     } else {
+      // App routes a new holding into the chosen goal's bucket atomically
+      // (holdings + buckets + allocations in one update).
       onAddHolding({
         id: uid('asset'), name: 'EPF Account', assetType: 'epf',
         invested: patch.invested ?? merged.closingBalance,
         currentValue: merged.closingBalance, source: 'manual',
         snapshotDate: localDateString(), transactions: [],
         epfPassbook: merged,
-      })
+      }, selectedGoalId)
     }
+    setConfirmedGoalId(selectedGoalId)
     haptics.success()
     setMergedMeta(merged)
     setStep('success')
   }
 
   const close = () => {
-    setStep('guide'); setFile(null); setResult(null); setMergedMeta(null); setFyFilter(null)
+    setStep('guide'); setFile(null); setResult(null); setMergedMeta(null); setFyFilter(null); setGoalChoice(undefined)
     onClose()
   }
-  const reupload = () => { setFile(null); setResult(null); setMergedMeta(null); setStep('upload') }
+  const reupload = () => { setFile(null); setResult(null); setMergedMeta(null); setGoalChoice(undefined); setStep('upload') }
   const idx = ORDER.indexOf(step)
   const src = SOURCES[source]
   const warnings = meta ? [...new Set([...(result?.warnings ?? []), ...(meta.warnings ?? [])])] : []
@@ -380,17 +397,33 @@ export default function EpfImportSheet({
                 {existing && existing.currentValue !== meta.closingBalance ? ` · replaces current ${inr(existing.currentValue)}` : ''}
               </p>
             </div>
-            <div className="gt-sec-head"><h3>Goal link</h3></div>
-            <div className={`gt-epf-goal${linkedGoal ? ' on' : ''}`} aria-label="Current goal link">
-              <span className="radio">{linkedGoal ? I.check : null}</span>
-              <span className="main">
-                <b>{linkedGoal ? linkedGoal.name : 'No goal link'}</b>
-                <span>{linkedGoal
-                  ? `EPF already counts towards your ${linkedGoal.name} goal through its bucket. Importing does not change linking — manage splits in Analysis → Buckets.`
-                  : 'Just track the EPF balance in Holdings. Link it to a goal anytime in Analysis → Buckets.'}</span>
-              </span>
+            <div className="gt-sec-head"><h3>Goal link</h3><span className="gt-sub">Where this EPF balance counts</span></div>
+            <div role="radiogroup" aria-label="Goal link">
+              {orderedGoals.map((g) => {
+                const on = selectedGoalId === g.id
+                return (
+                  <button key={g.id} type="button" role="radio" aria-checked={on}
+                    className={`gt-epf-goal${on ? ' on' : ''}`}
+                    onClick={() => { haptics.tap(); setGoalChoice(g.id) }}>
+                    <span className="radio">{on ? I.check : null}</span>
+                    <span className="main">
+                      <b>{g.name}{isRetirementGoal(g) && <span className="gt-pill gt-pill-gold" style={{ marginLeft: 8 }}>Recommended</span>}</b>
+                      <span>EPF balance counts towards this goal · target {inr(g.targetAmount)} by {fmtDate(g.targetDate)}{linkedGoal?.id === g.id ? ' · currently linked' : ''}</span>
+                    </span>
+                  </button>
+                )
+              })}
+              <button type="button" role="radio" aria-checked={selectedGoalId === null}
+                className={`gt-epf-goal${selectedGoalId === null ? ' on' : ''}`}
+                onClick={() => { haptics.tap(); setGoalChoice(null) }}>
+                <span className="radio">{selectedGoalId === null ? I.check : null}</span>
+                <span className="main">
+                  <b>No goal link</b>
+                  <span>Just track the EPF balance in Holdings. Link it to a goal anytime in Analysis → Buckets.</span>
+                </span>
+              </button>
             </div>
-            <p className="gt-proj-note">Confirm updates your EPF holding to {inr(meta.closingBalance)} with {meta.transactions.length} merged transactions. Nothing else changes.</p>
+            <p className="gt-proj-note">Confirm updates your EPF holding to {inr(meta.closingBalance)} with {meta.transactions.length} merged transactions{selectedGoal ? ` and counts it towards ${selectedGoal.name}` : ' with no goal link'}. Nothing else changes.</p>
           </>
         )}
 
@@ -408,7 +441,7 @@ export default function EpfImportSheet({
             </div>
             <div className="gt-epf-card">
               <div className="gt-rows">
-                <div className="gt-row"><span className="main"><b>Goal link</b><span>EPF counts towards this goal</span></span><span className="amt"><b>{linkedGoal?.name ?? 'No goal link'}</b></span></div>
+                <div className="gt-row"><span className="main"><b>Goal link</b><span>EPF counts towards this goal</span></span><span className="amt"><b>{goals.find((g) => g.id === confirmedGoalId)?.name ?? 'No goal link'}</b></span></div>
                 <div className="gt-row"><span className="main"><b>Last updated</b><span>Update with a newer passbook to refresh — same as INDmoney</span></span><span className="amt"><b>{fmtDate(localDateString())}</b></span></div>
                 {(mergedMeta.accounts ?? []).map((a, i) => (
                   <div key={i} className="gt-row">

@@ -189,6 +189,7 @@ export default function HoldingsTab({
   buckets,
   onUpdateHoldings,
   onAddHolding,
+  onUpdateBuckets,
   onManageBuckets,
   onPreviewTax,
   onImportCas,
@@ -218,6 +219,8 @@ export default function HoldingsTab({
   onUpdateHoldings: (h: Holding[]) => void
   /** Add a holding; the app routes it into the chosen goal's bucket and fetches its NAV. */
   onAddHolding: (h: Holding, goalId?: string | null) => void
+  /** Bucket routing updates (EPF import Goal-link choice). */
+  onUpdateBuckets?: (b: Bucket[]) => void
   /** Re-fetch the latest NAV for one holding (used for the pending-NAV retry and after linking a scheme). */
   /** Open the Analysis bucket editor scoped to a holding (fault 35). */
   onManageBuckets?: (focus: BucketFocus) => void
@@ -4557,6 +4560,7 @@ export default function HoldingsTab({
         buckets={buckets}
         onUpdateHoldings={onUpdateHoldings}
         onAddHolding={onAddHolding}
+        onUpdateBuckets={onUpdateBuckets}
         onClose={() => setEpfImportOpen(false)}
       />
     </div>
