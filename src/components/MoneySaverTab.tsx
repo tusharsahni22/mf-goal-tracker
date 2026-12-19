@@ -103,21 +103,18 @@ function SaverSection({
   const expandable = status !== 'all-good'
   const summaryContent = (
     <>
-      <span className={`ic gt-ic-${meta.iconTone}`} aria-hidden="true">
-        <SaverIcon name={icon} />
-      </span>
-      <span className="main">
-        <b>{title}</b>
-        <span>{summary}</span>
-      </span>
-      <span className={`gt-pill ${meta.pill}`}>
-        <span
-          aria-hidden="true"
-          style={{ width: 7, height: 7, borderRadius: '50%', background: meta.dot, flex: '0 0 auto' }}
-        />
-        {meta.label}
-      </span>
-      {expandable && (
+      <span className="gt-ms-card-top">
+        <span className={`ic gt-ic-${meta.iconTone}`} aria-hidden="true">
+          <SaverIcon name={icon} />
+        </span>
+        <span className={`gt-pill ${meta.pill}`}>
+          <span
+            aria-hidden="true"
+            style={{ width: 7, height: 7, borderRadius: '50%', background: meta.dot, flex: '0 0 auto' }}
+          />
+          {meta.label}
+        </span>
+        {expandable && (
         <span className="chev" aria-hidden="true">
           <svg
             width="18"
@@ -133,30 +130,32 @@ function SaverSection({
             <path d="m9 5 7 7-7 7" />
           </svg>
         </span>
-      )}
+        )}
+      </span>
+      <span className="main">
+        <b>{title}</b>
+        <span>{summary}</span>
+      </span>
     </>
   )
 
   return (
-    <section style={{ borderTop: '1px solid var(--border)' }}>
+    <section className={`gt-ms-card gt-ms-${status}${open ? ' is-open' : ''}`}>
       {expandable ? (
         <button
           type="button"
-          className="gt-row"
+          className="gt-ms-card-head"
           aria-expanded={open}
           aria-controls={`money-saver-${id}`}
           onClick={onToggle}
-          style={{ minHeight: 64 }}
         >
           {summaryContent}
         </button>
       ) : (
-        <div className="gt-row" style={{ minHeight: 64 }}>
-          {summaryContent}
-        </div>
+        <div className="gt-ms-card-head">{summaryContent}</div>
       )}
       {expandable && open && (
-        <div id={`money-saver-${id}`} style={{ padding: '2px 0 18px' }}>
+        <div id={`money-saver-${id}`} className="gt-ms-card-body">
           {children}
         </div>
       )}
@@ -235,6 +234,8 @@ export default function MoneySaverTab({
   const best = r.tax.harvest.bestCandidate
   const statuses = moneySaverStatuses(r, cover, multiple)
   const actNowCount = Object.values(statuses).filter((status) => status === 'act-now').length
+  const checkSoonCount = Object.values(statuses).filter((status) => status === 'check-soon').length
+  const allGoodCount = Object.values(statuses).filter((status) => status === 'all-good').length
   const toggleSection = (id: MoneySaverSectionId) =>
     setOpenSection((current) => (current === id ? null : id))
 
@@ -322,7 +323,8 @@ export default function MoneySaverTab({
 
   return (
     <div style={{ paddingBottom: 96 }}>
-      <div className="gt-banner gold" style={{ marginTop: 0 }}>
+      <div className="gt-banner gold gt-ms-hero" style={{ marginTop: 0 }}>
+        <div className="gt-ms-hero-main">
         <div className="gt-hero-label">Money you can save</div>
         <div className="gt-hero-num">{inr(r.heroRecurringPerYear)}/yr</div>
         <p>
@@ -334,8 +336,14 @@ export default function MoneySaverTab({
             ? ` ${actNowCount} check${actNowCount === 1 ? '' : 's'} need${actNowCount === 1 ? 's' : ''} action now.`
             : ' Nothing needs action right now.'}
         </p>
+        </div>
+        <div className="gt-ms-chips" aria-label="Check summary">
+          <span className="gt-ms-chip gt-ms-chip-red"><i aria-hidden="true" />Act now <b>{actNowCount}</b></span>
+          <span className="gt-ms-chip gt-ms-chip-amber"><i aria-hidden="true" />Check soon <b>{checkSoonCount}</b></span>
+          <span className="gt-ms-chip gt-ms-chip-green"><i aria-hidden="true" />All good <b>{allGoodCount}</b></span>
+        </div>
       </div>
-      <div style={{ marginTop: 18 }}>
+      <div className="gt-ms-grid">
 
       {/* 1. Cheaper plan switch */}
       <SaverSection

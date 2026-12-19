@@ -4868,3 +4868,66 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
   content: ''; position: absolute; left: 0; top: 3px; bottom: 3px;
   width: 4px; border-radius: 999px; background: var(--primary);
 }
+
+/* Money saver redesign: hero chips + check cards (both themes, vars only). */
+.gt-ms-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; padding: 20px 22px; }
+.gt-ms-hero-main { flex: 1 1 420px; min-width: 0; }
+.gt-ms-hero .gt-hero-num { font-size: 34px; }
+.gt-ms-hero p { max-width: 720px; }
+.gt-ms-chips { display: flex; flex-wrap: wrap; gap: 10px; flex: 0 1 auto; }
+.gt-ms-chip {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 16px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border-strong);
+  font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap;
+}
+.gt-ms-chip i { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
+.gt-ms-chip b { font-size: 16px; }
+.gt-ms-chip-red i { background: var(--red); } .gt-ms-chip-red b { color: var(--red); }
+.gt-ms-chip-amber i { background: var(--amber); } .gt-ms-chip-amber b { color: var(--amber); }
+.gt-ms-chip-green i { background: var(--green); } .gt-ms-chip-green b { color: var(--green); }
+
+.gt-ms-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin-top: 18px; align-items: start; }
+.gt-ms-card {
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 24px; box-shadow: var(--card-shadow); overflow: hidden;
+  border-top: 3px solid var(--border-strong);
+}
+.gt-ms-card.gt-ms-act-now { border-top-color: var(--red); }
+.gt-ms-card.gt-ms-check-soon { border-top-color: var(--amber); }
+.gt-ms-card.gt-ms-all-good { border-top-color: var(--green); }
+.gt-ms-card:hover { border-color: var(--outline-hover); }
+.gt-ms-card.is-open { border-color: var(--outline-hover); }
+.gt-ms-card-head {
+  display: flex; flex-direction: column; gap: 12px; width: 100%;
+  padding: 18px; text-align: left; background: transparent; border: 0;
+  color: var(--text); min-height: 132px;
+}
+button.gt-ms-card-head { cursor: pointer; }
+.gt-ms-card-top { display: flex; align-items: center; gap: 10px; }
+.gt-ms-card-top .ic {
+  width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center;
+  flex: 0 0 auto; border: 1px solid var(--border);
+}
+.gt-ms-card-top .ic svg { width: 20px; height: 20px; }
+.gt-ms-card-top .gt-pill { margin-left: auto; border: 1px solid var(--border); }
+.gt-ms-card-top .chev {
+  color: var(--muted); flex: 0 0 auto; display: grid; place-items: center;
+  width: 32px; height: 32px; border-radius: 50%;
+  background: var(--highlight); border: 1px solid var(--border);
+}
+.gt-ms-card-head .main { min-width: 0; }
+.gt-ms-card-head .main b { font-size: 16px; display: block; line-height: 1.35; }
+.gt-ms-card-head .main > span { color: var(--muted); font-size: 13px; display: block; margin-top: 4px; line-height: 1.5; }
+.gt-ms-card-body { padding: 4px 18px 18px; border-top: 1px solid var(--divider); }
+.gt-ms-card-body .gt-btn { width: auto; min-width: 220px; }
+
+@media (min-width: 1024px) {
+  .gt-ms-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+  .gt-ms-card.is-open { grid-column: 1 / -1; }
+  .gt-ms-chips { flex-direction: column; align-items: stretch; }
+  .gt-ms-chip { justify-content: space-between; min-width: 190px; }
+}
+@media (min-width: 1500px) {
+  .gt-ms-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
