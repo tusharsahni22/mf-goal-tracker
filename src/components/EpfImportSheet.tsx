@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Bucket, EpfPassbookMeta, EpfPassbookTx, Goal, Holding } from '../lib/types'
 import { fmtDate, inr, localDateString, uid } from '../lib/format'
-import { mergeEpfPassbookMeta, parseEpfPassbookPdf, type EpfParseResult } from '../lib/epfPassbook'
+import { mergeEpfPassbookMeta, parseEpfPassbookPdf, selectPrimaryEpfHolding, type EpfParseResult } from '../lib/epfPassbook'
 import { haptics } from '../lib/haptics'
 
 /**
@@ -122,8 +122,9 @@ export default function EpfImportSheet({
 
   if (!open) return null
 
-  const existing = holdings.find((h) => (h.assetType ?? 'mf') === 'epf' && !h.hidden)
-    ?? holdings.find((h) => (h.assetType ?? 'mf') === 'epf')
+  // Passbook-carrying holding first — an empty manual EPF entry must not
+  // shadow the imported one (that split caused the ₹0 detail screen).
+  const existing = selectPrimaryEpfHolding(holdings)
 
   // Display-only goal link: which goal the EPF holding's bucket feeds today.
   const linkedBucket = existing
@@ -170,6 +171,9 @@ export default function EpfImportSheet({
       .reduce((s, t) => s + t.employeeShare + t.employerShare, 0)
     const patch: Partial<Holding> = {
       currentValue: merged.closingBalance,
+      // Imported balance is known: clear flags that exclude it from totals.
+      valuePending: false,
+      hidden: false,
       snapshotDate: localDateString(),
       epfPassbook: merged,
       ...(contributions > 0

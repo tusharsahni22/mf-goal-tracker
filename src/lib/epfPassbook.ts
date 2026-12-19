@@ -402,3 +402,52 @@ export function mergeEpfPassbookMeta(
     interestByAccountFy: Object.keys(interestByAccountFy).length ? interestByAccountFy : undefined,
   }
 }
+
+/** Minimal holding shape for EPF primary/display selection (display only). */
+export interface EpfHoldingLike {
+  assetType?: string
+  currentValue: number
+  invested: number
+  hidden?: boolean
+  valuePending?: boolean
+  epfPassbook?: EpfPassbookMeta
+}
+
+/**
+ * Primary EPF holding: the one carrying an imported passbook first (largest
+ * closing balance), else the largest current value. An empty manual EPF
+ * entry created before import must never shadow the imported holding.
+ */
+export function selectPrimaryEpfHolding<T extends EpfHoldingLike>(holdings: T[]): T | undefined {
+  const epf = holdings.filter((h) => (h.assetType ?? 'mf') === 'epf')
+  if (!epf.length) return undefined
+  return [...epf].sort((a, b) => {
+    const pa = a.epfPassbook ? 1 : 0
+    const pb = b.epfPassbook ? 1 : 0
+    if (pa !== pb) return pb - pa
+    const ca = a.epfPassbook?.closingBalance ?? a.currentValue
+    const cb = b.epfPassbook?.closingBalance ?? b.currentValue
+    return cb - ca
+  })[0]
+}
+
+/**
+ * EPF detail hero figures. The asset aggregate excludes hidden/valuePending
+ * holdings, so an imported passbook holding can exist while the aggregate
+ * reads ₹0 — when a passbook exists the hero must reflect its closing
+ * balance, invested (closing − interest) and interest, never ₹0.
+ */
+export function epfDetailDisplay(
+  primary: EpfHoldingLike | undefined,
+  assetBalance: number,
+  assetInvested: number,
+): { balance: number; invested: number; interest: number } {
+  const pb = primary?.epfPassbook
+  if (!pb || pb.closingBalance <= 0) {
+    return { balance: assetBalance, invested: assetInvested, interest: assetBalance - assetInvested }
+  }
+  const balance = Math.max(assetBalance, pb.closingBalance)
+  const passbookInvested = Math.max(0, pb.closingBalance - Math.max(0, pb.interestCredited))
+  const invested = assetBalance >= pb.closingBalance && assetInvested > 0 ? assetInvested : passbookInvested
+  return { balance, invested, interest: balance - invested }
+}

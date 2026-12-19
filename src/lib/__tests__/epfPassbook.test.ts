@@ -211,3 +211,33 @@ describe('mergeEpfPassbookMeta (multi-FY)', () => {
     expect(m.interestCredited).toBe(11500)
   })
 })
+
+import { epfDetailDisplay, selectPrimaryEpfHolding } from '../epfPassbook'
+
+describe('EPF primary selection + detail display (₹0 screen fix)', () => {
+  const pb = (closing: number, interest: number): EpfPassbookMeta => ({
+    employeeShare: closing * 0.6, employerShare: closing * 0.4, pension: 13304,
+    interestCredited: interest, closingBalance: closing, fy: '2026-27',
+    lastUpdated: '2026-12-19', transactions: [],
+  })
+  it('passbook holding wins over empty manual entry listed first', () => {
+    const empty = { assetType: 'epf', currentValue: 0, invested: 0 }
+    const imported = { assetType: 'epf', currentValue: 314373, invested: 300000, epfPassbook: pb(314373, 14373) }
+    expect(selectPrimaryEpfHolding([empty, imported])).toBe(imported)
+  })
+  it('falls back to largest current value without passbook', () => {
+    const a = { assetType: 'epf', currentValue: 0, invested: 0 }
+    const b = { assetType: 'epf', currentValue: 50000, invested: 45000 }
+    expect(selectPrimaryEpfHolding([a, b])).toBe(b)
+    expect(selectPrimaryEpfHolding([{ assetType: 'mf', currentValue: 9, invested: 9 }])).toBeUndefined()
+  })
+  it('hero never ₹0 when passbook exists but aggregate excluded it', () => {
+    const imported = { assetType: 'epf', currentValue: 314373, invested: 300000, hidden: true, epfPassbook: pb(314373, 14373) }
+    expect(epfDetailDisplay(imported, 0, 0)).toEqual({ balance: 314373, invested: 300000, interest: 14373 })
+  })
+  it('keeps aggregate figures when they already include the passbook', () => {
+    const imported = { assetType: 'epf', currentValue: 314373, invested: 300000, epfPassbook: pb(314373, 14373) }
+    expect(epfDetailDisplay(imported, 314373, 300000)).toEqual({ balance: 314373, invested: 300000, interest: 14373 })
+    expect(epfDetailDisplay(undefined, 0, 0)).toEqual({ balance: 0, invested: 0, interest: 0 })
+  })
+})

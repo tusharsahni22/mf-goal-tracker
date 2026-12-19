@@ -43,6 +43,7 @@ import { fetchLiveMetalPrices, type LiveMetalPrices } from '../lib/metals'
 import HoldingChart from './HoldingChart'
 import ConfirmSheet from './ConfirmSheet'
 import EpfImportSheet from './EpfImportSheet'
+import { epfDetailDisplay, selectPrimaryEpfHolding } from '../lib/epfPassbook'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
 import { goalSelectLabel } from '../lib/pickerLabels'
@@ -171,8 +172,8 @@ function ppfAccountInfo(items: Holding[], balance: number, defaultRate: number) 
 }
 
 function epfAccountInfo(items: Holding[], balance: number, defaultRate: number) {
-  const primary = items[0]
-  const uan = primary?.accountNumber ?? ''
+  const primary = selectPrimaryEpfHolding(items)
+  const uan = primary?.accountNumber ?? primary?.epfPassbook?.uanMasked ?? ''
   const rate = defaultRate
   const serviceYears = primary?.epfServiceYears ?? 0
   const projected = projectEpfValue(balance, rate)
@@ -2197,7 +2198,16 @@ export default function HoldingsTab({
       ) : (() => {
         const asset = sortedOtherAssets.find((a) => a.id === openAssetScreenId)
         if (!asset) return null
-        const gain = asset.balance - asset.invested
+        // EPF: passbook holding may be excluded from the aggregate (hidden /
+        // valuePending) or shadowed by an empty manual entry — hero figures
+        // come from the primary passbook holding when one exists.
+        const primaryEpfHolding = asset.id === 'epf' ? selectPrimaryEpfHolding(holdings) : undefined
+        const epfDisplay = asset.id === 'epf'
+          ? epfDetailDisplay(primaryEpfHolding, asset.balance, asset.invested)
+          : null
+        const displayBalance = epfDisplay?.balance ?? asset.balance
+        const displayInvested = epfDisplay?.invested ?? asset.invested
+        const gain = displayBalance - displayInvested
         const kpi2Label = asset.id === 'stock' || asset.id === 'gold' ? 'Gain' : 'Interest earned'
         const kpi2Sub = asset.id === 'stock' || asset.id === 'gold' ? 'Current value minus invested' : asset.id === 'ppf' || asset.id === 'epf' ? 'Credited to the account' : 'Credited by the bank'
         const hasMultipleOpts = asset.id !== 'stock'
@@ -2207,7 +2217,7 @@ export default function HoldingsTab({
           .sort((a, b) => b.date.localeCompare(a.date))
 
         const ppfInfo = asset.id === 'ppf' ? ppfAccountInfo(allAssetItems, asset.balance, resolvedRates.ppf.rate) : null
-        const epfInfo = asset.id === 'epf' ? epfAccountInfo(allAssetItems, asset.balance, resolvedRates.epf.rate) : null
+        const epfInfo = asset.id === 'epf' ? epfAccountInfo(holdings, displayBalance, resolvedRates.epf.rate) : null
         const matList =
           asset.id === 'fd' || asset.id === 'rd'
             ? asset.items
@@ -2373,16 +2383,16 @@ export default function HoldingsTab({
               </span>
             </div>
             <div className="gt-hero-label" style={{ marginTop: 14, marginBottom: 2 }}>Current value</div>
-            <div className="gt-hero-num" style={{ marginTop: 0 }}>{inr(asset.balance)}</div>
+            <div className="gt-hero-num" style={{ marginTop: 0 }}>{inr(displayBalance)}</div>
             <p className="gt-sub" style={{ marginTop: 8 }}>
-              {asset.items.length > 0 || assetTxns.length > 0
-                ? `Invested (money you put in) ${inr(asset.invested)} · Current value ${inr(asset.balance)} · ${kpi2Label} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}`
+              {asset.items.length > 0 || assetTxns.length > 0 || (primaryEpfHolding?.epfPassbook?.transactions.length ?? 0) > 0
+                ? `Current value ${inr(displayBalance)} · Total invested ${inr(displayInvested)} · ${kpi2Label} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}${primaryEpfHolding?.epfPassbook ? ` · Passbook updated ${fmtDate(primaryEpfHolding.epfPassbook.lastUpdated)}` : ''}`
                 : 'No transactions yet — add an entry or transaction below.'}
             </p>
             <div className="gt-kpi-pair">
               <div className="gt-kpi">
                 <span>Total invested</span>
-                <b>{inr(asset.invested)}</b>
+                <b>{inr(displayInvested)}</b>
                 <small>{asset.id === 'ppf' ? 'Deposits you made' : 'Money you put in'}</small>
               </div>
               <div className="gt-kpi">
@@ -2592,7 +2602,7 @@ export default function HoldingsTab({
               )
             })()}
             {epfInfo && (() => {
-              const primaryEpf = allAssetItems[0]
+              const primaryEpf = primaryEpfHolding
               const updateEpfPrimary = (patch: Partial<Holding>) => {
                 if (primaryEpf) {
                   onUpdateHoldings(holdings.map((x) => (x.id === primaryEpf.id ? { ...x, ...patch } : x)))
@@ -2614,7 +2624,7 @@ export default function HoldingsTab({
                 <>
                   <div className="gt-sec-head">
                     <h3>Account details</h3>
-                    <span className="gt-sub">Single EPF account</span>
+                    {(primaryEpf?.epfPassbook?.accounts?.length ?? 0) > 1 ? <span className="gt-sub">{primaryEpf!.epfPassbook!.accounts!.length} Member ID accounts</span> : <span className="gt-sub">Single EPF account</span>}
                   </div>
                   {rateStale(resolvedRates.epf) && (
                     <button type="button" className="gt-banner amber" onClick={() => onOpenRates?.()}>
@@ -2630,7 +2640,7 @@ export default function HoldingsTab({
                         <b>UAN</b>
                         <span>Optional · shown masked</span>
                       </span>
-                      <span className="amt"><b>{epfInfo.uan ? maskTail(epfInfo.uan) : 'Not added'}</b></span>
+                      <span className="amt"><b>{epfInfo.uan ? (epfInfo.uan.includes('•') ? epfInfo.uan : maskTail(epfInfo.uan)) : 'Not added'}</b></span>
                     </div>
                     <div className="gt-row">
                       <span className="main">
@@ -2639,7 +2649,7 @@ export default function HoldingsTab({
                       </span>
                       <span className="amt"><b>{epfInfo.rate}% p.a.</b></span>
                     </div>
-                    {asset.balance > 0 && epfInfo.projected != null ? (
+                    {displayBalance > 0 && epfInfo.projected != null ? (
                       <>
                         <div className="gt-row">
                           <span className="main">
@@ -2931,7 +2941,7 @@ export default function HoldingsTab({
               <button
                 type="button"
                 className="gt-btn ghost"
-                disabled={asset.balance <= 0}
+                disabled={displayBalance <= 0}
                 onClick={() => {
                   haptics.tap()
                   setWithdrawAmt('')
@@ -2947,7 +2957,7 @@ export default function HoldingsTab({
                   type="button"
                   className="gt-btn ghost"
                   style={{ color: 'var(--red)' }}
-                  disabled={asset.balance <= 0 && asset.invested <= 0}
+                  disabled={displayBalance <= 0 && displayInvested <= 0}
                   onClick={() => {
                     haptics.tap()
                     setConfirmRemoveAssetId(asset.id)
@@ -2957,12 +2967,12 @@ export default function HoldingsTab({
                 </button>
               )}
             </div>
-            {asset.balance <= 0 && (
+            {displayBalance <= 0 && (
               <p className="gt-sub" style={{ marginTop: 8 }}>
                 Withdraw is off because the balance is ₹0 — add a transaction first.
                 {asset.items.length === 0 && asset.hiddenItems.length === 0
                   ? ` There is no ${asset.name} entry to remove yet.`
-                  : asset.invested <= 0
+                  : displayInvested <= 0
                     ? ' Remove is off while the entry is ₹0 — remove the single entry from its ⋮ menu if you added it by mistake.'
                     : ''}
               </p>
@@ -3016,8 +3026,36 @@ export default function HoldingsTab({
 
             <div className="gt-sec-head">
               <h3>Recent transactions</h3>
+              {asset.id === 'epf' && (primaryEpfHolding?.epfPassbook?.transactions.length ?? 0) > 0 && (
+                <span className="gt-sub">{primaryEpfHolding!.epfPassbook!.transactions.length} passbook rows</span>
+              )}
             </div>
-            {assetTxns.length === 0 ? (
+            {asset.id === 'epf' && (primaryEpfHolding?.epfPassbook?.transactions.length ?? 0) > 0 ? (
+              <div className="gt-rows">
+                {[...primaryEpfHolding!.epfPassbook!.transactions].reverse().slice(0, 24).map((tx, idx) => {
+                  const total = tx.employeeShare + tx.employerShare
+                  const isInterest = /interest/i.test(tx.particulars ?? '')
+                  return (
+                    <div key={`${tx.wageMonth}-${tx.date ?? ''}-${idx}`} className="gt-row">
+                      <span className={`ic ${isInterest ? 'gt-ic-green' : 'gt-ic-violet'}`} aria-hidden="true">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                          <path d={asset.iconPath} />
+                        </svg>
+                      </span>
+                      <span className="main">
+                        <b>{isInterest ? 'Interest credited' : `Contribution · ${tx.wageMonth}`}</b>
+                        <span>
+                          Employee {inr(tx.employeeShare)} · Employer {inr(tx.employerShare)}
+                          {tx.pension > 0 ? ` · Pension ${inr(tx.pension)} separate` : ''}
+                          {tx.memberIdMasked ? ` · ${tx.memberIdMasked}` : ''}
+                        </span>
+                      </span>
+                      <span className="amt"><b>+{inr(total)}</b></span>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : assetTxns.length === 0 ? (
               <div className="gt-empty">
                 <b>No {asset.name} transactions yet</b>
                 Your additions and withdrawals will show here.
