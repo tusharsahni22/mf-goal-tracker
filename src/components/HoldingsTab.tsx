@@ -2396,9 +2396,11 @@ export default function HoldingsTab({
                 <small>{asset.id === 'ppf' ? 'Deposits you made' : 'Money you put in'}</small>
               </div>
               <div className="gt-kpi">
-                <span>{kpi2Label}</span>
+                <span>{asset.id === 'epf' && primaryEpfHolding?.epfPassbook ? 'Interest credited' : kpi2Label}</span>
                 <b>{gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}</b>
-                <small>{kpi2Sub}</small>
+                <small>{asset.id === 'epf' && primaryEpfHolding?.epfPassbook?.interestByFy && Object.keys(primaryEpfHolding.epfPassbook.interestByFy).length
+                  ? Object.entries(primaryEpfHolding.epfPassbook.interestByFy).map(([fy, v]) => `FY ${fy} ${inr(v)}`).join(' · ')
+                  : kpi2Sub}</small>
               </div>
             </div>
             {asset.id === 'epf' && primaryEpfHolding?.epfPassbook && (
@@ -2416,17 +2418,10 @@ export default function HoldingsTab({
                   </div>
                 </div>
                 <div className="gt-kpi-pair">
-                  <div className="gt-kpi">
+                  <div className="gt-kpi" style={{ gridColumn: '1 / -1' }}>
                     <span>Pension (EPS)</span>
                     <b>{inr(primaryEpfHolding.epfPassbook.pension)}</b>
                     <small>Separate — pays pension later, not in balance</small>
-                  </div>
-                  <div className="gt-kpi">
-                    <span>Interest credited</span>
-                    <b>{inr(primaryEpfHolding.epfPassbook.interestCredited)}</b>
-                    <small>{primaryEpfHolding.epfPassbook.interestByFy && Object.keys(primaryEpfHolding.epfPassbook.interestByFy).length
-                      ? Object.entries(primaryEpfHolding.epfPassbook.interestByFy).map(([fy, v]) => `FY ${fy} ${inr(v)}`).join(' · ')
-                      : 'As credited in the passbook'}</small>
                   </div>
                 </div>
               </>
