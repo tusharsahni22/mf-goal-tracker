@@ -128,7 +128,7 @@ export default function TaxHarvestSection({ holdings }: TaxHarvestSectionProps) 
                         display: 'grid', placeItems: 'center', fontWeight: 900, fontSize: 14,
                         border: `2px solid ${on ? 'var(--gold, #f5c542)' : 'var(--border)'}`,
                         background: on ? 'var(--gold, #f5c542)' : 'transparent',
-                        color: on ? '#231a02' : 'transparent',
+                        color: on ? 'var(--on-primary)' : 'transparent',
                       }}
                     >
                       ✓
