@@ -475,6 +475,7 @@ export default function HoldingsTab({
   const [acctEditRate, setAcctEditRate] = useState('')
   const [ppfPlannedInput, setPpfPlannedInput] = useState('')
   const [epfServiceInput, setEpfServiceInput] = useState('')
+  const [epfPensionOpen, setEpfPensionOpen] = useState<boolean | null>(null)
   const [epfImportOpen, setEpfImportOpen] = useState(false)
   const [localFdShowTds, setLocalFdShowTds] = useState(true)
   const [localFdTdsRate, setLocalFdTdsRate] = useState<10 | 20>(10)
@@ -2677,60 +2678,75 @@ export default function HoldingsTab({
                       <span className="amt"><b>{epfInfo.rate}% p.a.</b></span>
                     </div>
                     {displayBalance > 0 && epfInfo.projected != null ? (
-                      <>
-                        <div className="gt-row">
-                          <span className="main">
-                            <b>Projected value at age 58</b>
-                            <span>At {epfInfo.rate}% p.a. on today&apos;s balance</span>
-                          </span>
-                          <span className="amt"><b>{inr(epfInfo.projected)}</b></span>
-                        </div>
-                        <p className="gt-proj-note">Projection — today&apos;s balance only, future contributions not included.</p>
-                      </>
-                    ) : (
-                      <p className="gt-proj-note">
-                        Add your EPF balance below to see a projection to age 58 — there is nothing
-                        to project from ₹0.
-                      </p>
-                    )}
-                    <div className="gt-row">
-                      <span className="main">
-                        <b>Pension (EPS) estimate</b>
-                        <span>
-                          {epfInfo.pensionMonthly != null
-                            ? `Estimate · (₹15,000 × ${epfInfo.serviceYears} years of service) / 70`
-                            : 'Enter years of service below to estimate it'}
+                      <div className="gt-row">
+                        <span className="main">
+                          <b>Projected value at age 58</b>
+                          <span>At {epfInfo.rate}% p.a. on today&apos;s balance · future contributions not included</span>
                         </span>
-                      </span>
-                      <span className="amt"><b>{epfInfo.pensionMonthly != null ? `${inr(epfInfo.pensionMonthly)}/month` : '—'}</b></span>
-                    </div>
-                    <div className="gt-epf-service">
-                    <label className="gt-field-label" htmlFor="gtEpfServiceYears">Years of service</label>
-                    <div className="gt-inline-field">
-                      <input
-                        id="gtEpfServiceYears"
-                        inputMode="decimal"
-                        placeholder="e.g. 10"
-                        value={epfServiceInput}
-                        onChange={(e) => setEpfServiceInput(e.target.value)}
-                      />
-                      <button
-                        type="button"
-                        className="gt-btn"
-                        onClick={() => {
-                          const raw = epfServiceInput.trim()
-                          const yrs = Math.min(50, Math.max(0, parseFloat(raw) || 0))
-                          haptics.success()
-                          updateEpfPrimary({ epfServiceYears: raw === '' ? 0 : yrs })
-                          setEpfServiceInput(yrs > 0 ? String(yrs) : '')
-                        }}
-                      >
-                        Save
-                      </button>
-                    </div>
-                    <p className="gt-proj-note">
-                      Pension is separate — the projection above is the EPF balance only. Estimate uses the ₹15,000 wage ceiling: monthly pension ≈ (₹15,000 × years of service) / 70.
-                    </p>
+                        <span className="amt"><b>{inr(epfInfo.projected)}</b></span>
+                      </div>
+                    ) : (
+                      <div className="gt-row">
+                        <span className="main">
+                          <b>Projected value at age 58</b>
+                          <span>Add your EPF balance to see a projection — nothing to project from ₹0</span>
+                        </span>
+                        <span className="amt"><b>—</b></span>
+                      </div>
+                    )}
+                    <div className="gt-epf-pension">
+                      <div className="gt-row gt-epf-pension-head">
+                        <span className="main">
+                          <b>Pension (EPS) estimate</b>
+                          <span>
+                            {epfInfo.pensionMonthly != null
+                              ? `${epfInfo.serviceYears} years of service · (₹15,000 × ${epfInfo.serviceYears}) / 70`
+                              : 'Add years of service to estimate it'}
+                          </span>
+                        </span>
+                        <span className="amt"><b>{epfInfo.pensionMonthly != null ? `${inr(epfInfo.pensionMonthly)}/month` : '—'}</b></span>
+                        <button
+                          type="button"
+                          className="gt-epf-edit-years"
+                          aria-expanded={epfPensionOpen ?? epfInfo.serviceYears <= 0}
+                          onClick={() => { haptics.tap(); setEpfPensionOpen(!(epfPensionOpen ?? epfInfo.serviceYears <= 0)) }}
+                        >
+                          {(epfPensionOpen ?? epfInfo.serviceYears <= 0) ? 'Hide' : 'Edit years'}
+                        </button>
+                      </div>
+                      {(epfPensionOpen ?? epfInfo.serviceYears <= 0) && (
+                        <div className="gt-epf-service">
+                          <label className="gt-field-label" htmlFor="gtEpfServiceYears">Years of service</label>
+                          <div className="gt-inline-field">
+                            <input
+                              id="gtEpfServiceYears"
+                              inputMode="decimal"
+                              placeholder="e.g. 10"
+                              value={epfServiceInput}
+                              onChange={(e) => setEpfServiceInput(e.target.value)}
+                            />
+                            <button
+                              type="button"
+                              className="gt-btn"
+                              onClick={() => {
+                                const raw = epfServiceInput.trim()
+                                const yrs = Math.min(50, Math.max(0, parseFloat(raw) || 0))
+                                haptics.success()
+                                updateEpfPrimary({ epfServiceYears: raw === '' ? 0 : yrs })
+                                setEpfServiceInput(yrs > 0 ? String(yrs) : '')
+                                if (yrs > 0) setEpfPensionOpen(false)
+                              }}
+                            >
+                              Save
+                            </button>
+                          </div>
+                          <p className="gt-proj-note">
+                            Estimate only: monthly pension ≈ (₹15,000 wage ceiling × years of service) / 70, from age 58.
+                            Monthly pension needs a minimum 10 years of service{epfInfo.serviceYears > 0 && epfInfo.serviceYears < 10 ? ` — at ${epfInfo.serviceYears} years you are below that yet` : ''}.
+                            This does not affect your EPF balance or projection — pension (EPS) is separate.
+                          </p>
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"
@@ -2745,6 +2761,11 @@ export default function HoldingsTab({
                     >
                       {epfInfo.uan ? 'Edit account details' : 'Add account details'}
                     </button>
+                    {onOpenRates && (
+                      <button type="button" className="gt-btn ghost gt-epf-rates-btn" onClick={() => { haptics.tap(); onOpenRates() }}>
+                        Edit interest rates
+                      </button>
+                    )}
                     <button type="button" className="gt-row gt-epf-passbook-row" onClick={() => { haptics.tap(); setEpfImportOpen(true) }}>
                       <span className="ic gt-ic-violet" aria-hidden>
                         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="18" height="13" rx="3" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" /></svg>
@@ -2767,11 +2788,6 @@ export default function HoldingsTab({
                         Passbook last updated {fmtDate(primaryEpf.epfPassbook.lastUpdated)}
                         {primaryEpf.epfPassbook.fy ? ` · FY ${primaryEpf.epfPassbook.fy}` : ''}{(primaryEpf.epfPassbook.accounts?.length ?? 0) > 1 ? ` · ${primaryEpf.epfPassbook.accounts!.length} Member ID accounts added` : ''} · pension (EPS) {inr(primaryEpf.epfPassbook.pension)} separate
                       </p>
-                    )}
-                    {onOpenRates && (
-                      <button type="button" className="gt-btn ghost" onClick={() => { haptics.tap(); onOpenRates() }}>
-                        Edit interest rates
-                      </button>
                     )}
                   </div>
                 </>

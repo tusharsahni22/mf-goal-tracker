@@ -4435,6 +4435,22 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
    pill (giant oval confirm button with huge check). */
 .gt-btn svg{width:18px;height:18px;flex:0 0 auto}
 
+
+/* EPF account details: compact aligned rows; Years of service lives
+   inside the Pension (EPS) estimate section (expandable). */
+.gt-epf-acct{padding:2px 16px 16px}
+.gt-epf-acct>.gt-row{padding:11px 0;align-items:flex-start}
+.gt-epf-acct>.gt-row .amt{padding-top:1px;white-space:nowrap}
+.gt-epf-pension{border-top:1px solid var(--border)}
+.gt-epf-pension-head{border-top:0 !important;padding:11px 0;align-items:flex-start}
+.gt-epf-pension-head .amt{white-space:nowrap;padding-top:1px}
+.gt-epf-edit-years{flex:0 0 auto;border:1px solid var(--border);background:var(--highlight);color:var(--primary);border-radius:999px;padding:7px 13px;font-size:12.5px;font-weight:800;cursor:pointer}
+.gt-epf-service{background:var(--highlight);border:1px solid var(--border);border-radius:18px;padding:12px 14px 14px;margin:2px 0 12px}
+.gt-epf-service .gt-field-label{margin-top:0}
+.gt-epf-service .gt-inline-field{margin-top:8px}
+.gt-epf-service .gt-proj-note{margin-top:10px}
+.gt-epf-acct>.gt-btn{margin-top:12px}
+.gt-epf-acct>.gt-epf-passbook-row{margin-top:12px;border-top:1px solid var(--border);padding:13px 0}
 /* EPF import sheet layout: full-viewport on mobile (header fixed, body
    scrolls inside, footer sticky), centred dialog on desktop. Dedicated
    classes — .gt-sheet-panel caps height at 64dvh and floated mid-page. */
@@ -4468,17 +4484,20 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
   .gt-epf-detail .gt-epf-kpis .gt-kpi small{font-size:12.5px}
   .gt-epf-detail .gt-sec-head{margin-top:34px}
   .gt-epf-detail .gt-sec-head h3{font-size:18px}
-  /* Account details: wide two-column rows */
-  .gt-epf-acct{display:grid;grid-template-columns:1fr 1fr;column-gap:40px;padding:8px 24px 20px}
-  .gt-epf-acct>.gt-row{padding:14px 0;min-width:0}
-  .gt-epf-acct>.gt-proj-note{grid-column:1/-1}
-  .gt-epf-acct>.gt-epf-service{min-width:0;padding:6px 0 2px}
-  .gt-epf-service .gt-field-label{margin-top:8px}
-  .gt-epf-service .gt-inline-field{max-width:360px}
-  .gt-epf-service .gt-inline-field input{max-width:220px}
-  .gt-epf-acct>.gt-btn{justify-self:start;width:auto !important;min-width:220px;margin-top:16px}
-  .gt-epf-acct>.gt-epf-passbook-row{grid-column:1/-1;padding:16px 0}
-  .gt-epf-acct>.gt-epf-reupload{min-width:260px}
+  /* Account details: compact aligned 2x2 facts, then full-width
+     passbook + actions. Pension expands in its own cell. */
+  .gt-epf-acct{display:grid;grid-template-columns:1fr 1fr;column-gap:44px;padding:6px 24px 18px;align-items:start}
+  .gt-epf-acct>.gt-row{padding:13px 0;min-width:0}
+  .gt-epf-acct>.gt-row:nth-child(-n+2){border-top:0}
+  .gt-epf-pension{min-width:0}
+  .gt-epf-pension-head{padding:13px 0}
+  .gt-epf-service .gt-inline-field{max-width:340px}
+  .gt-epf-service .gt-inline-field input{max-width:200px}
+  .gt-epf-acct>.gt-btn{justify-self:start;width:auto !important;min-width:210px;margin-top:14px}
+  .gt-epf-acct>.gt-epf-rates-btn{justify-self:start}
+  .gt-epf-acct>.gt-epf-passbook-row{grid-column:1/-1;padding:14px 0;margin-top:6px}
+  .gt-epf-acct>.gt-epf-reupload{min-width:260px;margin-top:12px}
+  .gt-epf-acct>.gt-proj-note{grid-column:1/-1;margin-top:10px}
   /* Entries + recent transactions: two wide columns, amounts right */
   .gt-epf-detail .gt-rows{display:grid;grid-template-columns:1fr 1fr;column-gap:40px}
   .gt-epf-detail .gt-rows>.gt-row{padding:14px 0;min-width:0}
