@@ -2706,6 +2706,16 @@ export default function HoldingsTab({
                     >
                       {epfInfo.uan ? 'Edit account details' : 'Add account details'}
                     </button>
+                    <button type="button" className="gt-row" onClick={() => { haptics.tap(); setEpfImportOpen(true) }}>
+                      <span className="ic gt-ic-violet" aria-hidden>
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="18" height="13" rx="3" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" /></svg>
+                      </span>
+                      <span className="main">
+                        <b>EPF passbook</b>
+                        <span>{primaryEpf?.epfPassbook ? `Updated ${fmtDate(primaryEpf.epfPassbook.lastUpdated)} · tap to re-upload and refresh` : 'Import passbook PDF to set balance + transactions'}</span>
+                      </span>
+                      <span className="amt"><b>{primaryEpf?.epfPassbook ? inr(primaryEpf.epfPassbook.closingBalance) : 'Not set'}</b><span>{primaryEpf?.epfPassbook ? 'Current value' : 'EPFO / UMANG PDF'}</span></span>
+                    </button>
                     <button
                       type="button"
                       className="gt-btn"
@@ -4422,6 +4432,8 @@ export default function HoldingsTab({
       <EpfImportSheet
         open={epfImportOpen}
         holdings={holdings}
+        goals={goals}
+        buckets={buckets}
         onUpdateHoldings={onUpdateHoldings}
         onAddHolding={onAddHolding}
         onClose={() => setEpfImportOpen(false)}
