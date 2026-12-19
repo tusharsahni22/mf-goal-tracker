@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import type { Holding } from '../lib/types'
+import type { EpfPassbookMeta, Holding } from '../lib/types'
 import { fmtDate, inr, localDateString, uid } from '../lib/format'
-import { parseEpfPassbookPdf, type EpfParseResult } from '../lib/epfPassbook'
+import { mergeEpfPassbookMeta, parseEpfPassbookPdf, type EpfParseResult } from '../lib/epfPassbook'
 import { haptics } from '../lib/haptics'
 
 /**
@@ -24,6 +24,7 @@ export default function EpfImportSheet({
 }) {
   const [step, setStep] = useState<'guide' | 'parsing' | 'preview' | 'done'>('guide')
   const [result, setResult] = useState<EpfParseResult | null>(null)
+  const [mergedMeta, setMergedMeta] = useState<EpfPassbookMeta | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
   if (!open) return null
@@ -39,39 +40,49 @@ export default function EpfImportSheet({
     setStep('preview')
   }
 
+  // Preview/confirm work on the MERGED passbook: uploading a second FY PDF
+  // (older or newer) unions transactions and keeps the later FY balance.
+  const incomingMeta: EpfPassbookMeta | null = result?.meta
+    ? { ...result.meta, warnings: result.warnings, lastUpdated: localDateString() }
+    : null
+  const previewMeta = incomingMeta
+    ? mergeEpfPassbookMeta(existing?.epfPassbook, incomingMeta)
+    : null
+  const oldTxCount = existing?.epfPassbook?.transactions.length ?? 0
+  const newTxCount = previewMeta ? previewMeta.transactions.length - oldTxCount : 0
+
   const confirm = () => {
-    const meta = result?.meta
-    if (!meta) return
-    const contributions = meta.transactions
+    if (!previewMeta) return
+    const merged = previewMeta
+    const contributions = merged.transactions
       .filter((t) => !/interest/i.test(t.particulars ?? t.wageMonth))
       .reduce((s, t) => s + t.employeeShare + t.employerShare, 0)
     const patch: Partial<Holding> = {
-      currentValue: meta.closingBalance,
+      currentValue: merged.closingBalance,
       snapshotDate: localDateString(),
-      epfPassbook: { ...meta, lastUpdated: localDateString() },
-      ...(contributions > 0 && existing
-        ? { invested: Math.max(0, meta.closingBalance - meta.interestCredited) }
-        : contributions > 0
-          ? { invested: Math.max(0, meta.closingBalance - meta.interestCredited) }
-          : {}),
+      epfPassbook: merged,
+      ...(contributions > 0
+        ? { invested: Math.max(0, merged.closingBalance - merged.interestCredited) }
+        : {}),
     }
     if (existing) {
       onUpdateHoldings(holdings.map((h) => (h.id === existing.id ? { ...h, ...patch } : h)))
     } else {
       onAddHolding({
         id: uid('asset'), name: 'EPF Account', assetType: 'epf',
-        invested: patch.invested ?? meta.closingBalance,
-        currentValue: meta.closingBalance, source: 'manual',
+        invested: patch.invested ?? merged.closingBalance,
+        currentValue: merged.closingBalance, source: 'manual',
         snapshotDate: localDateString(), transactions: [],
-        epfPassbook: patch.epfPassbook,
+        epfPassbook: merged,
       })
     }
     haptics.success()
+    setMergedMeta(merged)
     setStep('done')
   }
 
-  const close = () => { setStep('guide'); setResult(null); onClose() }
-  const meta = result?.meta
+  const close = () => { setStep('guide'); setResult(null); setMergedMeta(null); onClose() }
+  const meta = previewMeta
 
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Import EPF passbook">
@@ -85,7 +96,7 @@ export default function EpfImportSheet({
         {step === 'guide' && (
           <>
             <p className="mt-1.5 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Download your passbook PDF, then upload it here. No UAN, password or OTP is asked.
+              Download your passbook PDF, then upload it here. No UAN, password or OTP is asked. Have PDFs for two financial years? Upload them one by one — transactions merge, balance stays from the latest FY.
             </p>
             <div className="gt-acct-panel">
               <div className="gt-row"><span className="main"><b>EPFO website</b><span>passbook.epfindia.gov.in → login → Member ID → Download PDF</span></span></div>
@@ -120,13 +131,18 @@ export default function EpfImportSheet({
         {step === 'preview' && meta && (
           <>
             {result!.warnings.map((w) => <p key={w} className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>{w}</p>)}
+            {existing?.epfPassbook && (
+              <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Merging with existing FY {(existing.epfPassbook.importedFys ?? [existing.epfPassbook.fy]).filter(Boolean).join(', ') || 'passbook'} — {oldTxCount} old + {newTxCount} new transactions, balance from FY {meta.fy ?? 'latest'}.
+              </p>
+            )}
             <div className="gt-acct-panel">
               {meta.employer && <div className="gt-row"><span className="main"><b>Employer</b><span>{meta.memberIdMasked ? `Member ID ${meta.memberIdMasked}` : ''}{meta.uanMasked ? ` · UAN ${meta.uanMasked}` : ''}</span></span><span className="amt"><b>{meta.employer}</b></span></div>}
-              <div className="gt-row"><span className="main"><b>Closing balance</b><span>{meta.fy ? `FY ${meta.fy} · ` : ''}employee + employer share</span></span><span className="amt"><b>{inr(meta.closingBalance)}</b></span></div>
+              <div className="gt-row"><span className="main"><b>Closing balance</b><span>{meta.fy ? `FY ${meta.fy} · ` : ''}{meta.importedFys && meta.importedFys.length > 1 ? `merged FY ${meta.importedFys.join(' + ')} · ` : ''}employee + employer share</span></span><span className="amt"><b>{inr(meta.closingBalance)}</b></span></div>
               <div className="gt-row"><span className="main"><b>Employee share</b></span><span className="amt"><b>{inr(meta.employeeShare)}</b></span></div>
               <div className="gt-row"><span className="main"><b>Employer share</b></span><span className="amt"><b>{inr(meta.employerShare)}</b></span></div>
               <div className="gt-row"><span className="main"><b>Pension (EPS)</b><span>Separate — not added to balance</span></span><span className="amt"><b>{inr(meta.pension)}</b></span></div>
-              {meta.interestCredited > 0 && <div className="gt-row"><span className="main"><b>Interest credited</b></span><span className="amt"><b>{inr(meta.interestCredited)}</b></span></div>}
+              {meta.interestCredited > 0 && <div className="gt-row"><span className="main"><b>Interest credited</b><span>{meta.interestByFy ? Object.entries(meta.interestByFy).map(([fy, v]) => `FY ${fy} ${inr(v)}`).join(' · ') : ''}</span></span><span className="amt"><b>{inr(meta.interestCredited)}</b></span></div>}
             </div>
             {meta.transactions.length > 0 && (
               <div className="gt-acct-panel">
@@ -139,7 +155,7 @@ export default function EpfImportSheet({
                 ))}
               </div>
             )}
-            <p className="gt-proj-note">Confirm updates your EPF holding to {inr(meta.closingBalance)}. Nothing else changes.</p>
+            <p className="gt-proj-note">Confirm updates your EPF holding to {inr(meta.closingBalance)} with {meta.transactions.length} merged transactions. Nothing else changes.</p>
             <div className="gt-sheet-actions">
               <button type="button" className="gt-btn ghost" onClick={close}>Cancel</button>
               <button type="button" className="gt-btn" onClick={confirm}>Update EPF holding</button>
@@ -147,9 +163,9 @@ export default function EpfImportSheet({
           </>
         )}
 
-        {step === 'done' && meta && (
+        {step === 'done' && mergedMeta && (
           <>
-            <p className="mt-2 text-sm">EPF updated to <b>{inr(meta.closingBalance)}</b> · last updated {fmtDate(localDateString())}. Re-upload a newer passbook anytime to refresh.</p>
+            <p className="mt-2 text-sm">EPF updated to <b>{inr(mergedMeta.closingBalance)}</b> · {mergedMeta.transactions.length} transactions{mergedMeta.importedFys?.length ? ` · FY ${mergedMeta.importedFys.join(' + ')}` : ''} · last updated {fmtDate(localDateString())}. Upload another FY passbook anytime — it merges.</p>
             <div className="gt-sheet-actions">
               <button type="button" className="gt-btn" onClick={close}>Done</button>
             </div>

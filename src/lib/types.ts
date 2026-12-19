@@ -101,6 +101,12 @@ export interface EpfPassbookMeta {
   fy?: string
   lastUpdated: string // YYYY-MM-DD
   transactions: EpfPassbookTx[]
+  /** Interest credited per financial year, e.g. { '2025-26': 11500 }. Additive. */
+  interestByFy?: Record<string, number>
+  /** Financial years whose passbook PDFs have been merged in. Additive. */
+  importedFys?: string[]
+  /** Parser/merge warnings carried with the merged passbook. Additive. */
+  warnings?: string[]
 }
 
 export interface Goal {

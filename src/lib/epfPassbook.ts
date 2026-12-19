@@ -139,6 +139,8 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
         closingBalance: Math.round(employeeShare + employerShare), // pension excluded
         fy,
         transactions,
+        interestByFy: fy && interestCredited ? { [fy]: Math.round(interestCredited) } : undefined,
+        importedFys: fy ? [fy] : undefined,
       },
     }
   } catch {
@@ -153,5 +155,151 @@ export async function parseEpfPassbookPdf(file: File): Promise<EpfParseResult> {
     return parseEpfPassbookText(pages.join('\n'))
   } catch {
     return { ok: false, meta: null, warnings: ['Could not read this PDF (password-protected or damaged). Download a fresh passbook and retry.'] }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Multi-FY merge: user may upload one passbook PDF per financial year, in any
+// order. Transactions union + dedupe; balance/shares always from the LATER
+// passbook, so uploading an older FY after a newer one never regresses it.
+// ---------------------------------------------------------------------------
+
+const MONTHS: Record<string, number> = {
+  jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5,
+  jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11,
+}
+
+/** Normalise "2025-2026" / "2025-26" to "2025-26". */
+function normFy(fy?: string): string | undefined {
+  const m = fy ? /(\d{4})\s*[-–]\s*(\d{2,4})/.exec(fy) : null
+  return m ? `${m[1]}-${m[2].slice(-2)}` : undefined
+}
+
+/** FY end year: "2025-26" -> 2026. Unknown -> 0. */
+function fyEndYear(fy?: string): number {
+  const n = normFy(fy)
+  return n ? Number(n.slice(0, 4)) + 1 : 0
+}
+
+/** Sortable timestamp for a wage month like "Apr-2025"; null if unparseable. */
+function wageMonthTime(wageMonth: string): number | null {
+  const m = /^([A-Za-z]{3})[a-z]*[-/ ](\d{4})$/.exec(wageMonth.trim())
+  if (!m || !(m[1].toLowerCase() in MONTHS)) return null
+  return Date.UTC(Number(m[2]), MONTHS[m[1].toLowerCase()], 1)
+}
+
+function txTime(t: EpfPassbookTx): number {
+  const w = wageMonthTime(t.wageMonth)
+  if (w != null) return w
+  const d = t.date ? Date.parse(t.date) : NaN
+  return Number.isFinite(d) ? d : 0
+}
+
+function latestTxDate(meta: EpfPassbookMeta): string {
+  return meta.transactions.reduce((max, t) => (t.date && t.date > max ? t.date : max), '')
+}
+
+/** FY of a meta, inferred from its latest transaction when not labelled. */
+function effectiveFy(meta: EpfPassbookMeta): string | undefined {
+  const labelled = normFy(meta.fy)
+  if (labelled) return labelled
+  const latest = meta.transactions.reduce<EpfPassbookTx | null>(
+    (best, t) => (!best || txTime(t) > txTime(best) ? t : best), null)
+  if (!latest) return undefined
+  const t = txTime(latest)
+  if (!t) return undefined
+  const d = new Date(t)
+  const startYear = d.getUTCMonth() >= 3 ? d.getUTCFullYear() : d.getUTCFullYear() - 1
+  return `${startYear}-${String(startYear + 1).slice(-2)}`
+}
+
+function txKey(t: EpfPassbookTx): string {
+  return [t.wageMonth, t.date ?? '', t.employeeShare, t.employerShare, t.pension,
+    (t.particulars ?? '').trim()].join('|')
+}
+
+/** Per-FY interest map, seeding from the single-FY fields of older saves. */
+function interestMap(meta: EpfPassbookMeta): Record<string, number> {
+  const map: Record<string, number> = {}
+  for (const [fy, v] of Object.entries(meta.interestByFy ?? {})) {
+    const n = normFy(fy)
+    if (n && v) map[n] = Math.max(map[n] ?? 0, v)
+  }
+  if (!Object.keys(map).length && meta.interestCredited) {
+    map[effectiveFy(meta) ?? 'unknown'] = meta.interestCredited
+  }
+  return map
+}
+
+/**
+ * Merge an incoming passbook into the stored one. Pure; never throws.
+ * - Transactions: union, exact-key dedupe, chronological.
+ * - Balance/shares/pension/employer/member: from the later passbook
+ *   (FY end year, then latest transaction date; ties -> incoming, so a
+ *   same-FY re-upload refreshes). Older-after-newer cannot regress balance.
+ * - Interest: per-FY map, same FY takes max (no double count on re-upload);
+ *   interestCredited is the sum across FYs.
+ */
+export function mergeEpfPassbookMeta(
+  existing: EpfPassbookMeta | undefined,
+  incoming: EpfPassbookMeta,
+): EpfPassbookMeta {
+  const byKey = new Map<string, EpfPassbookTx>()
+  for (const t of [...(existing?.transactions ?? []), ...incoming.transactions]) {
+    if (!byKey.has(txKey(t))) byKey.set(txKey(t), t)
+  }
+  const transactions = [...byKey.values()].sort((a, b) =>
+    txTime(a) - txTime(b) || (a.date ?? '').localeCompare(b.date ?? ''))
+
+  const interestByFy: Record<string, number> = {}
+  for (const meta of [existing, incoming]) {
+    if (!meta) continue
+    for (const [fy, v] of Object.entries(interestMap(meta))) {
+      interestByFy[fy] = Math.max(interestByFy[fy] ?? 0, v)
+    }
+  }
+
+  const importedFys = [...new Set([
+    ...(existing?.importedFys ?? []).map(normFy),
+    effectiveFy(existing ?? incoming),
+    ...(incoming.importedFys ?? []).map(normFy),
+    effectiveFy(incoming),
+  ].filter((f): f is string => !!f))].sort((a, b) => fyEndYear(a) - fyEndYear(b))
+
+  const warnings = [...new Set([...(existing?.warnings ?? []), ...(incoming.warnings ?? [])])]
+
+  if (!existing) {
+    return {
+      ...incoming,
+      fy: effectiveFy(incoming),
+      transactions,
+      interestByFy: Object.keys(interestByFy).length ? interestByFy : undefined,
+      interestCredited: Object.values(interestByFy).reduce((s, v) => s + v, 0) || incoming.interestCredited,
+      importedFys: importedFys.length ? importedFys : undefined,
+      warnings: warnings.length ? warnings : undefined,
+    }
+  }
+
+  const fyDiff = fyEndYear(effectiveFy(incoming)) - fyEndYear(effectiveFy(existing))
+  const incomingIsLater = fyDiff > 0
+    || (fyDiff === 0 && latestTxDate(incoming) >= latestTxDate(existing))
+  const later = incomingIsLater ? incoming : existing
+  const earlier = incomingIsLater ? existing : incoming
+
+  return {
+    memberIdMasked: later.memberIdMasked ?? earlier.memberIdMasked,
+    uanMasked: later.uanMasked ?? earlier.uanMasked,
+    employer: later.employer ?? earlier.employer,
+    employeeShare: later.employeeShare,
+    employerShare: later.employerShare,
+    pension: later.pension,
+    closingBalance: later.closingBalance,
+    fy: effectiveFy(later) ?? effectiveFy(earlier),
+    lastUpdated: [existing.lastUpdated, incoming.lastUpdated].sort().slice(-1)[0],
+    transactions,
+    interestByFy: Object.keys(interestByFy).length ? interestByFy : undefined,
+    interestCredited: Object.values(interestByFy).reduce((s, v) => s + v, 0),
+    importedFys: importedFys.length ? importedFys : undefined,
+    warnings: warnings.length ? warnings : undefined,
   }
 }
