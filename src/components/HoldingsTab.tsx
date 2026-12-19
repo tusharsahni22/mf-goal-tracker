@@ -1218,7 +1218,7 @@ export default function HoldingsTab({
               <button
                 key={a.id}
                 type="button"
-                className="gt-asset-card"
+                className={`gt-asset-card${a.id === 'epf' ? ' gt-asset-card-epf' : ''}`}
                 onClick={() => {
                   haptics.tap()
                   setShowHiddenAssetEntries(false)
@@ -2357,7 +2357,7 @@ export default function HoldingsTab({
         }
 
         return (
-          <div>
+          <div className={asset.id === 'epf' ? 'gt-epf-detail' : undefined}>
             <button
               type="button"
               className="gt-ppf-back"
@@ -2389,6 +2389,7 @@ export default function HoldingsTab({
                 ? `Current value ${inr(displayBalance)} · Total invested ${inr(displayInvested)} · ${kpi2Label} ${gain >= 0 ? '+' : '−'}${inr(Math.abs(gain))}${primaryEpfHolding?.epfPassbook ? ` · Passbook updated ${fmtDate(primaryEpfHolding.epfPassbook.lastUpdated)}` : ''}`
                 : 'No transactions yet — add an entry or transaction below.'}
             </p>
+            <div className="gt-epf-kpis">
             <div className="gt-kpi-pair">
               <div className="gt-kpi">
                 <span>Total invested</span>
@@ -2426,6 +2427,7 @@ export default function HoldingsTab({
                 </div>
               </>
             )}
+            </div>
             {ppfInfo && (() => {
               const primaryPpf = allAssetItems[0]
               const updatePpfPrimary = (patch: Partial<Holding>) => {
@@ -2659,7 +2661,7 @@ export default function HoldingsTab({
                       </p>
                     </button>
                   )}
-                  <div className="gt-acct-panel">
+                  <div className="gt-acct-panel gt-epf-acct">
                     <div className="gt-row">
                       <span className="main">
                         <b>UAN</b>
@@ -2702,6 +2704,7 @@ export default function HoldingsTab({
                       </span>
                       <span className="amt"><b>{epfInfo.pensionMonthly != null ? `${inr(epfInfo.pensionMonthly)}/month` : '—'}</b></span>
                     </div>
+                    <div className="gt-epf-service">
                     <label className="gt-field-label" htmlFor="gtEpfServiceYears">Years of service</label>
                     <div className="gt-inline-field">
                       <input
@@ -2728,6 +2731,7 @@ export default function HoldingsTab({
                     <p className="gt-proj-note">
                       Pension is separate — the projection above is the EPF balance only. Estimate uses the ₹15,000 wage ceiling: monthly pension ≈ (₹15,000 × years of service) / 70.
                     </p>
+                    </div>
                     <button
                       type="button"
                       className="gt-btn ghost"
@@ -2741,7 +2745,7 @@ export default function HoldingsTab({
                     >
                       {epfInfo.uan ? 'Edit account details' : 'Add account details'}
                     </button>
-                    <button type="button" className="gt-row" onClick={() => { haptics.tap(); setEpfImportOpen(true) }}>
+                    <button type="button" className="gt-row gt-epf-passbook-row" onClick={() => { haptics.tap(); setEpfImportOpen(true) }}>
                       <span className="ic gt-ic-violet" aria-hidden>
                         <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="7" width="18" height="13" rx="3" /><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M3 13h18" /></svg>
                       </span>
@@ -2753,7 +2757,7 @@ export default function HoldingsTab({
                     </button>
                     <button
                       type="button"
-                      className="gt-btn"
+                      className="gt-btn gt-epf-reupload"
                       onClick={() => { haptics.tap(); setEpfImportOpen(true) }}
                     >
                       {primaryEpf?.epfPassbook ? 'Re-upload passbook PDF' : 'Import passbook PDF'}

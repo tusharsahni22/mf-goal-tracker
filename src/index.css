@@ -4448,11 +4448,76 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
 .gt-epf-panel-foot:empty{display:none}
 .gt-epf-panel-foot .gt-btn{width:100%;margin:0}
 .gt-epf-panel *{box-sizing:border-box;max-width:100%}
+/* EPF desktop web UI (≥1024px only — mobile untouched, theme vars only:
+   dark navy/gold, light red via --primary; no hard-coded gold). */
 @media(min-width:1024px){
-  .gt-epf-overlay{display:grid;place-items:center}
-  .gt-epf-panel{position:relative;inset:auto;width:min(640px,92vw);height:auto;max-height:90dvh;border:1px solid var(--border);border-radius:28px}
-  .gt-epf-panel-head{padding:22px 30px 14px}
-  .gt-epf-panel-body{padding:6px 30px 22px}
-  .gt-epf-panel-foot{flex-direction:row;flex-wrap:wrap;justify-content:flex-end;padding:14px 30px 20px}
-  .gt-epf-panel-foot .gt-btn{width:auto !important;flex:0 0 auto}
+  /* --- EPF detail: full remaining width beside sidebar --- */
+  .gt-epf-detail{width:100%;max-width:none;min-width:0}
+  .gt-epf-detail .gt-ppf-back{margin-bottom:4px}
+  .gt-epf-detail .gt-detail-head{gap:16px}
+  .gt-epf-detail .gt-detail-title{font-size:28px}
+  .gt-epf-detail .gt-hero-num{font-size:40px}
+  .gt-epf-detail>.gt-sub{max-width:920px}
+  /* KPI boxes: one wide compact row — Invested/Interest/Employee/
+     Employer/Pension. Pairs flatten (display:contents) into the grid. */
+  .gt-epf-detail .gt-epf-kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:14px;margin-top:18px}
+  .gt-epf-detail .gt-epf-kpis:has(>.gt-kpi-pair:only-child){grid-template-columns:repeat(2,minmax(0,320px))}
+  .gt-epf-detail .gt-epf-kpis .gt-kpi-pair{display:contents}
+  .gt-epf-detail .gt-epf-kpis .gt-kpi{grid-column:auto !important;padding:16px 18px;min-width:0}
+  .gt-epf-detail .gt-epf-kpis .gt-kpi b{font-size:20px;white-space:nowrap}
+  .gt-epf-detail .gt-epf-kpis .gt-kpi small{font-size:12.5px}
+  .gt-epf-detail .gt-sec-head{margin-top:34px}
+  .gt-epf-detail .gt-sec-head h3{font-size:18px}
+  /* Account details: wide two-column rows */
+  .gt-epf-acct{display:grid;grid-template-columns:1fr 1fr;column-gap:40px;padding:8px 24px 20px}
+  .gt-epf-acct>.gt-row{padding:14px 0;min-width:0}
+  .gt-epf-acct>.gt-proj-note{grid-column:1/-1}
+  .gt-epf-acct>.gt-epf-service{min-width:0;padding:6px 0 2px}
+  .gt-epf-service .gt-field-label{margin-top:8px}
+  .gt-epf-service .gt-inline-field{max-width:360px}
+  .gt-epf-service .gt-inline-field input{max-width:220px}
+  .gt-epf-acct>.gt-btn{justify-self:start;width:auto !important;min-width:220px;margin-top:16px}
+  .gt-epf-acct>.gt-epf-passbook-row{grid-column:1/-1;padding:16px 0}
+  .gt-epf-acct>.gt-epf-reupload{min-width:260px}
+  /* Entries + recent transactions: two wide columns, amounts right */
+  .gt-epf-detail .gt-rows{display:grid;grid-template-columns:1fr 1fr;column-gap:40px}
+  .gt-epf-detail .gt-rows>.gt-row{padding:14px 0;min-width:0}
+  .gt-epf-detail .gt-rows>.gt-show-hidden-row{grid-column:1/-1}
+  .gt-epf-detail .gt-row .amt{white-space:nowrap;text-align:right}
+  .gt-epf-detail>.gt-btn{width:auto !important;min-width:220px;margin-top:24px}
+  .gt-epf-detail .gt-asset-actions{justify-content:flex-start;margin-top:14px}
+  .gt-epf-detail .gt-asset-actions .gt-btn{flex:0 0 auto;width:auto !important;min-width:170px}
+  /* Other-assets EPF card entry point: same compact card as siblings */
+  .gt-asset-card-epf{min-width:0;overflow:hidden}
+  .gt-asset-card-epf .gt-asset-amt{white-space:nowrap}
+  .gt-asset-card-epf .gt-asset-meta{overflow-wrap:anywhere}
+
+  /* --- EPF import sheet: centred dialog, web-prototype polish --- */
+  .gt-epf-overlay{display:grid;place-items:center;padding:24px}
+  .gt-epf-panel{position:relative;inset:auto;width:min(760px,92vw);height:auto;max-height:90dvh;border:1px solid var(--border);border-radius:28px;box-shadow:var(--shadow)}
+  .gt-epf-panel-head{padding:24px 34px 16px}
+  .gt-epf-panel-body{padding:8px 34px 24px;scrollbar-width:none}
+  .gt-epf-panel-body::-webkit-scrollbar{display:none;width:0}
+  .gt-epf-panel-foot{flex-direction:row-reverse;flex-wrap:wrap;justify-content:flex-start;align-items:center;padding:16px 34px 22px}
+  .gt-epf-panel-foot .gt-btn{width:auto !important;flex:0 0 auto;min-width:190px;margin:0}
+  .gt-epf-head .main b{font-size:21px}
+  .gt-epf-steps{margin-top:20px}
+  .gt-epf-steps i{height:6px}
+  .gt-epf-panel .gt-chips{flex-wrap:wrap;overflow-x:visible}
+  .gt-epf-card{padding:22px 24px}
+  .gt-epf-guide-row{padding:15px 0}
+  .gt-epf-panel .gt-dropzone{padding:46px 36px;cursor:pointer}
+  .gt-epf-panel .gt-dropzone:hover{border-color:var(--primary)}
+  .gt-epf-file{padding:16px 20px}
+  .gt-epf-parse,.gt-epf-success{padding-top:34px}
+  .gt-epf-checks{max-width:540px;margin-left:auto;margin-right:auto}
+  .gt-epf-balance{padding:26px 28px}
+  .gt-epf-balance .gt-hero-num{font-size:38px}
+  .gt-epf-panel .gt-kpi-pair{grid-template-columns:repeat(4,minmax(0,1fr)) !important;gap:12px}
+  .gt-epf-panel .gt-kpi{padding:15px 16px;min-width:0}
+  .gt-epf-panel .gt-kpi b{font-size:18px;white-space:nowrap}
+  .gt-epf-panel .gt-rows>.gt-row{padding:14px 0;min-width:0}
+  .gt-epf-panel .gt-row .amt{white-space:nowrap;text-align:right}
+  .gt-epf-txn{padding:13px 0}
+  .gt-epf-goal{padding:18px 20px}
 }
