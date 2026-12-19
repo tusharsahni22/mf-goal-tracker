@@ -96,7 +96,7 @@ export default function EpfImportSheet({
         {step === 'guide' && (
           <>
             <p className="mt-1.5 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Download your passbook PDF, then upload it here. No UAN, password or OTP is asked. Have PDFs for two financial years? Upload them one by one — transactions merge, balance stays from the latest FY.
+              Download your passbook PDF, then upload it here. No UAN, password or OTP is asked. Have PDFs for two financial years or two employers (different Member IDs)? Upload them one by one — transactions merge and every account&apos;s balance is added.
             </p>
             <div className="gt-acct-panel">
               <div className="gt-row"><span className="main"><b>EPFO website</b><span>passbook.epfindia.gov.in → login → Member ID → Download PDF</span></span></div>
@@ -130,15 +130,20 @@ export default function EpfImportSheet({
 
         {step === 'preview' && meta && (
           <>
-            {result!.warnings.map((w) => <p key={w} className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>{w}</p>)}
+            {[...new Set([...result!.warnings, ...(meta.warnings ?? [])])].map((w) => <p key={w} className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>{w}</p>)}
             {existing?.epfPassbook && (
               <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Merging with existing FY {(existing.epfPassbook.importedFys ?? [existing.epfPassbook.fy]).filter(Boolean).join(', ') || 'passbook'} — {oldTxCount} old + {newTxCount} new transactions, balance from FY {meta.fy ?? 'latest'}.
+                Merging with existing FY {(existing.epfPassbook.importedFys ?? [existing.epfPassbook.fy]).filter(Boolean).join(', ') || 'passbook'} — {oldTxCount} old + {newTxCount} new transactions{(meta.accounts?.length ?? 0) > 1 ? ` · ${meta.accounts!.length} Member ID accounts, balances added together` : `, balance from FY ${meta.fy ?? 'latest'}`}.
               </p>
             )}
             <div className="gt-acct-panel">
-              {meta.employer && <div className="gt-row"><span className="main"><b>Employer</b><span>{meta.memberIdMasked ? `Member ID ${meta.memberIdMasked}` : ''}{meta.uanMasked ? ` · UAN ${meta.uanMasked}` : ''}</span></span><span className="amt"><b>{meta.employer}</b></span></div>}
-              <div className="gt-row"><span className="main"><b>Closing balance</b><span>{meta.fy ? `FY ${meta.fy} · ` : ''}{meta.importedFys && meta.importedFys.length > 1 ? `merged FY ${meta.importedFys.join(' + ')} · ` : ''}employee + employer share</span></span><span className="amt"><b>{inr(meta.closingBalance)}</b></span></div>
+              {(meta.accounts ?? []).map((a, i) => (
+                <div key={i} className="gt-row">
+                  <span className="main"><b>{a.employer ?? 'EPF account'}</b><span>{a.memberIdMasked ? `Member ID ${a.memberIdMasked}` : ''}{a.fy ? ` · FY ${a.fy}` : ''}{meta.uanMasked && i === 0 ? ` · UAN ${meta.uanMasked}` : ''}</span></span>
+                  <span className="amt"><b>{inr(a.closingBalance)}</b></span>
+                </div>
+              ))}
+              <div className="gt-row"><span className="main"><b>Total closing balance</b><span>{(meta.accounts?.length ?? 0) > 1 ? `sum of ${meta.accounts!.length} accounts · ` : meta.fy ? `FY ${meta.fy} · ` : ''}{meta.importedFys && meta.importedFys.length > 1 ? `merged FY ${meta.importedFys.join(' + ')} · ` : ''}employee + employer share</span></span><span className="amt"><b>{inr(meta.closingBalance)}</b></span></div>
               <div className="gt-row"><span className="main"><b>Employee share</b></span><span className="amt"><b>{inr(meta.employeeShare)}</b></span></div>
               <div className="gt-row"><span className="main"><b>Employer share</b></span><span className="amt"><b>{inr(meta.employerShare)}</b></span></div>
               <div className="gt-row"><span className="main"><b>Pension (EPS)</b><span>Separate — not added to balance</span></span><span className="amt"><b>{inr(meta.pension)}</b></span></div>
@@ -165,7 +170,7 @@ export default function EpfImportSheet({
 
         {step === 'done' && mergedMeta && (
           <>
-            <p className="mt-2 text-sm">EPF updated to <b>{inr(mergedMeta.closingBalance)}</b> · {mergedMeta.transactions.length} transactions{mergedMeta.importedFys?.length ? ` · FY ${mergedMeta.importedFys.join(' + ')}` : ''} · last updated {fmtDate(localDateString())}. Upload another FY passbook anytime — it merges.</p>
+            <p className="mt-2 text-sm">EPF updated to <b>{inr(mergedMeta.closingBalance)}</b>{(mergedMeta.accounts?.length ?? 0) > 1 ? ` (${mergedMeta.accounts!.length} accounts added)` : ''} · {mergedMeta.transactions.length} transactions{mergedMeta.importedFys?.length ? ` · FY ${mergedMeta.importedFys.join(' + ')}` : ''} · last updated {fmtDate(localDateString())}. Upload another FY or employer passbook anytime — it merges.</p>
             <div className="gt-sheet-actions">
               <button type="button" className="gt-btn" onClick={close}>Done</button>
             </div>

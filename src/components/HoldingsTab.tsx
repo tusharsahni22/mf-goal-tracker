@@ -2716,7 +2716,7 @@ export default function HoldingsTab({
                     {primaryEpf?.epfPassbook && (
                       <p className="gt-proj-note">
                         Passbook last updated {fmtDate(primaryEpf.epfPassbook.lastUpdated)}
-                        {primaryEpf.epfPassbook.fy ? ` · FY ${primaryEpf.epfPassbook.fy}` : ''} · pension (EPS) {inr(primaryEpf.epfPassbook.pension)} separate
+                        {primaryEpf.epfPassbook.fy ? ` · FY ${primaryEpf.epfPassbook.fy}` : ''}{(primaryEpf.epfPassbook.accounts?.length ?? 0) > 1 ? ` · ${primaryEpf.epfPassbook.accounts!.length} Member ID accounts added` : ''} · pension (EPS) {inr(primaryEpf.epfPassbook.pension)} separate
                       </p>
                     )}
                     {onOpenRates && (

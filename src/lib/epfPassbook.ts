@@ -4,7 +4,7 @@
  * separately and is NEVER added to the EPF closing balance.
  */
 import { extractPdfTextPages } from './cas'
-import type { EpfPassbookMeta, EpfPassbookTx } from './types'
+import type { EpfPassbookAccount, EpfPassbookMeta, EpfPassbookTx } from './types'
 
 export interface EpfParseResult {
   ok: boolean
@@ -26,7 +26,7 @@ function numbersIn(line: string): number[] {
 }
 
 function maskTail(v: string): string {
-  const clean = v.replace(/\s/g, '')
+  const clean = v.replace(/[^A-Za-z0-9]/g, '')
   return clean.length <= 4 ? clean : `••••${clean.slice(-4)}`
 }
 
@@ -49,7 +49,8 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
     }
 
     const uan = /\bUAN\s*[:\-]?\s*(\d{12})\b/i.exec(text)?.[1]
-    const memberId = /Member\s*ID\s*[:\-]?\s*([A-Z]{2,5}\s?\d[\d\s]{6,})/i.exec(text)?.[1]?.replace(/\s/g, '')
+    // Real EPFO format is slash-separated, e.g. BG/BNG/0012345/000/0000678.
+    const memberId = /Member\s*ID\s*[:\-]?\s*([A-Z0-9]+(?:\/[A-Z0-9]+)+|[A-Z]{2,5}\s?\d[\d\s]{6,})/i.exec(text)?.[1]?.replace(/\s/g, '')
     const employer =
       /Establishment\s*(?:Name)?\s*[:\-]\s*(.+)/i.exec(text)?.[1]?.split(/\s{2,}|Establishment ID/i)[0]?.trim() ||
       /Employer\s*[:\-]\s*(.+)/i.exec(text)?.[1]?.trim()
@@ -107,6 +108,7 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
         date: dateRe.exec(line) ? `${dateRe.exec(line)![3]}-${dateRe.exec(line)![2]}-${dateRe.exec(line)![1]}` : undefined,
         particulars,
         employeeShare, employerShare, pension,
+        memberIdMasked: memberId ? maskTail(memberId) : undefined,
       })
     }
 
@@ -141,6 +143,16 @@ export function parseEpfPassbookText(raw: string): EpfParseResult {
         transactions,
         interestByFy: fy && interestCredited ? { [fy]: Math.round(interestCredited) } : undefined,
         importedFys: fy ? [fy] : undefined,
+        accounts: [{
+          memberIdMasked: memberId ? maskTail(memberId) : undefined,
+          employer: employer || undefined,
+          fy,
+          employeeShare: Math.round(employeeShare),
+          employerShare: Math.round(employerShare),
+          pension: Math.round(pension ?? 0),
+          interestCredited: Math.round(interestCredited),
+          closingBalance: Math.round(employeeShare + employerShare),
+        }],
       },
     }
   } catch {
@@ -195,10 +207,6 @@ function txTime(t: EpfPassbookTx): number {
   return Number.isFinite(d) ? d : 0
 }
 
-function latestTxDate(meta: EpfPassbookMeta): string {
-  return meta.transactions.reduce((max, t) => (t.date && t.date > max ? t.date : max), '')
-}
-
 /** FY of a meta, inferred from its latest transaction when not labelled. */
 function effectiveFy(meta: EpfPassbookMeta): string | undefined {
   const labelled = normFy(meta.fy)
@@ -213,9 +221,9 @@ function effectiveFy(meta: EpfPassbookMeta): string | undefined {
   return `${startYear}-${String(startYear + 1).slice(-2)}`
 }
 
-function txKey(t: EpfPassbookTx): string {
-  return [t.wageMonth, t.date ?? '', t.employeeShare, t.employerShare, t.pension,
-    (t.particulars ?? '').trim()].join('|')
+function txKey(t: EpfPassbookTx, withMember = true): string {
+  return [withMember ? (t.memberIdMasked ?? '') : '', t.wageMonth, t.date ?? '',
+    t.employeeShare, t.employerShare, t.pension, (t.particulars ?? '').trim()].join('|')
 }
 
 /** Per-FY interest map, seeding from the single-FY fields of older saves. */
@@ -231,75 +239,166 @@ function interestMap(meta: EpfPassbookMeta): Record<string, number> {
   return map
 }
 
+/** Stable key for one Member ID account (fallback: employer + FY). */
+function accountKey(a: Pick<EpfPassbookAccount, 'memberIdMasked' | 'employer' | 'fy'>): string {
+  if (a.memberIdMasked) return `m:${a.memberIdMasked}`
+  return `e:${(a.employer ?? 'unknown').trim().toLowerCase()}|${normFy(a.fy) ?? ''}`
+}
+
+/** Accounts in a meta; older saves (no accounts[]) synthesise one from top level. */
+function accountsOf(meta: EpfPassbookMeta): EpfPassbookAccount[] {
+  if (meta.accounts?.length) return meta.accounts
+  const fy = effectiveFy(meta)
+  return [{
+    memberIdMasked: meta.memberIdMasked,
+    employer: meta.employer,
+    fy,
+    employeeShare: meta.employeeShare,
+    employerShare: meta.employerShare,
+    pension: meta.pension,
+    interestCredited: (fy && meta.interestByFy?.[fy]) || meta.interestCredited,
+    closingBalance: meta.closingBalance,
+    lastUpdated: meta.lastUpdated,
+  }]
+}
+
 /**
  * Merge an incoming passbook into the stored one. Pure; never throws.
- * - Transactions: union, exact-key dedupe, chronological.
- * - Balance/shares/pension/employer/member: from the later passbook
- *   (FY end year, then latest transaction date; ties -> incoming, so a
- *   same-FY re-upload refreshes). Older-after-newer cannot regress balance.
- * - Interest: per-FY map, same FY takes max (no double count on re-upload);
- *   interestCredited is the sum across FYs.
+ * - Accounts are keyed by Member ID: a DIFFERENT Member ID (previous vs
+ *   current employer) is KEPT alongside, and top-level shares / pension /
+ *   closingBalance are the SUM across accounts — uploading a second
+ *   employer's PDF never replaces the first employer's balance.
+ * - Same Member ID: the later FY wins for that account only (ties ->
+ *   incoming, so a same-FY re-upload refreshes); older-after-newer cannot
+ *   regress that account.
+ * - Transactions: union, dedupe including member key, chronological.
+ *   Legacy untagged rows collapse into a tagged twin instead of doubling.
+ * - Interest: tracked per account per FY, summed across accounts;
+ *   re-uploading the same member+FY takes max, never double-counts.
  */
 export function mergeEpfPassbookMeta(
   existing: EpfPassbookMeta | undefined,
   incoming: EpfPassbookMeta,
 ): EpfPassbookMeta {
+  // --- transactions -------------------------------------------------------
+  const tagged = (meta: EpfPassbookMeta | undefined): EpfPassbookTx[] =>
+    (meta?.transactions ?? []).map((t) =>
+      // Attribute untagged rows only for a single-account / single-FY meta;
+      // legacy multi-FY saves may mix Member IDs, so leave those untagged
+      // and let the twin-collapse below dedupe them on re-upload.
+      t.memberIdMasked || !meta?.memberIdMasked
+        || (meta.accounts?.length ?? 0) > 1
+        || (!meta.accounts?.length && (meta.importedFys?.length ?? 1) > 1)
+        ? t
+        : { ...t, memberIdMasked: meta.memberIdMasked })
   const byKey = new Map<string, EpfPassbookTx>()
-  for (const t of [...(existing?.transactions ?? []), ...incoming.transactions]) {
-    if (!byKey.has(txKey(t))) byKey.set(txKey(t), t)
+  const untaggedByKey = new Map<string, string>() // no-member key -> full key
+  for (const t of [...tagged(existing), ...tagged(incoming)]) {
+    const full = txKey(t)
+    if (byKey.has(full)) continue
+    if (t.memberIdMasked) {
+      // Collapse a legacy untagged twin (same row, member unknown) into this.
+      const legacyKey = untaggedByKey.get(txKey(t, false))
+      if (legacyKey && legacyKey !== full) {
+        byKey.delete(legacyKey)
+        untaggedByKey.delete(txKey(t, false))
+      }
+    } else if ([...byKey.values()].some((x) => x.memberIdMasked && txKey(x, false) === txKey(t, false))) {
+      continue // tagged twin already present
+    } else {
+      untaggedByKey.set(txKey(t, false), full)
+    }
+    byKey.set(full, t)
   }
   const transactions = [...byKey.values()].sort((a, b) =>
-    txTime(a) - txTime(b) || (a.date ?? '').localeCompare(b.date ?? ''))
+    txTime(a) - txTime(b) || (a.date ?? '').localeCompare(b.date ?? '')
+    || (a.memberIdMasked ?? '').localeCompare(b.memberIdMasked ?? ''))
 
-  const interestByFy: Record<string, number> = {}
+  // --- accounts -----------------------------------------------------------
+  const accountsByKey = new Map<string, EpfPassbookAccount>()
+  const putAccount = (a: EpfPassbookAccount, isIncoming: boolean) => {
+    const key = accountKey(a)
+    const prev = accountsByKey.get(key)
+    if (!prev) { accountsByKey.set(key, a); return }
+    const diff = fyEndYear(a.fy) - fyEndYear(prev.fy)
+    if (diff > 0 || (diff === 0 && isIncoming)) accountsByKey.set(key, a)
+  }
+  for (const a of existing ? accountsOf(existing) : []) putAccount(a, false)
+  for (const a of accountsOf(incoming)) {
+    putAccount({ ...a, lastUpdated: a.lastUpdated ?? incoming.lastUpdated }, true)
+  }
+  const accounts = [...accountsByKey.values()].sort((a, b) =>
+    fyEndYear(a.fy) - fyEndYear(b.fy)
+    || (a.memberIdMasked ?? '').localeCompare(b.memberIdMasked ?? ''))
+
+  // --- interest per account per FY ---------------------------------------
+  const interestByAccountFy: Record<string, Record<string, number>> = {}
+  const addInterest = (key: string, fy: string, v: number) => {
+    if (!v) return
+    const m = interestByAccountFy[key] ?? (interestByAccountFy[key] = {})
+    m[fy] = Math.max(m[fy] ?? 0, v)
+  }
   for (const meta of [existing, incoming]) {
     if (!meta) continue
-    for (const [fy, v] of Object.entries(interestMap(meta))) {
-      interestByFy[fy] = Math.max(interestByFy[fy] ?? 0, v)
+    if (meta.interestByAccountFy && Object.keys(meta.interestByAccountFy).length) {
+      for (const [key, byFy] of Object.entries(meta.interestByAccountFy)) {
+        for (const [fy, v] of Object.entries(byFy)) addInterest(key, normFy(fy) ?? fy, v)
+      }
+    } else {
+      // Seed: attribute this meta's per-FY interest to its (single) account.
+      // Legacy saves (no accounts[]) may hold interest merged from another
+      // Member ID under the later account; seed only its own latest FY so
+      // re-uploading the older employer's PDF cannot double-count it.
+      const key = accountKey(accountsOf(meta)[0])
+      const ownFy = meta.accounts?.length ? null : effectiveFy(meta)
+      for (const [fy, v] of Object.entries(interestMap(meta))) {
+        if (ownFy && fy !== 'unknown' && fy !== ownFy) continue
+        addInterest(key, fy, v)
+      }
     }
+  }
+  const interestByFy: Record<string, number> = {}
+  for (const byFy of Object.values(interestByAccountFy)) {
+    for (const [fy, v] of Object.entries(byFy)) interestByFy[fy] = (interestByFy[fy] ?? 0) + v
   }
 
   const importedFys = [...new Set([
     ...(existing?.importedFys ?? []).map(normFy),
-    effectiveFy(existing ?? incoming),
     ...(incoming.importedFys ?? []).map(normFy),
+    ...accounts.map((a) => normFy(a.fy)),
+    existing ? effectiveFy(existing) : undefined,
     effectiveFy(incoming),
   ].filter((f): f is string => !!f))].sort((a, b) => fyEndYear(a) - fyEndYear(b))
 
+  // Drop the stale pre-multi-account warning if it was stored earlier.
   const warnings = [...new Set([...(existing?.warnings ?? []), ...(incoming.warnings ?? [])])]
-
-  if (!existing) {
-    return {
-      ...incoming,
-      fy: effectiveFy(incoming),
-      transactions,
-      interestByFy: Object.keys(interestByFy).length ? interestByFy : undefined,
-      interestCredited: Object.values(interestByFy).reduce((s, v) => s + v, 0) || incoming.interestCredited,
-      importedFys: importedFys.length ? importedFys : undefined,
-      warnings: warnings.length ? warnings : undefined,
-    }
+    .filter((w) => !/balance shown is only the later employer/.test(w))
+  if (accounts.length > 1) {
+    warnings.push(
+      `Different Member IDs (${accounts.map((a) => a.memberIdMasked ?? a.employer ?? 'account').join(' and ')}) — `
+      + 'balances of all accounts are added together. If you already transferred '
+      + 'the old PF into the new account, do not upload the old passbook.',
+    )
   }
 
-  const fyDiff = fyEndYear(effectiveFy(incoming)) - fyEndYear(effectiveFy(existing))
-  const incomingIsLater = fyDiff > 0
-    || (fyDiff === 0 && latestTxDate(incoming) >= latestTxDate(existing))
-  const later = incomingIsLater ? incoming : existing
-  const earlier = incomingIsLater ? existing : incoming
-
+  const sum = (f: (a: EpfPassbookAccount) => number) => accounts.reduce((s, a) => s + f(a), 0)
+  const latest = accounts[accounts.length - 1]
   return {
-    memberIdMasked: later.memberIdMasked ?? earlier.memberIdMasked,
-    uanMasked: later.uanMasked ?? earlier.uanMasked,
-    employer: later.employer ?? earlier.employer,
-    employeeShare: later.employeeShare,
-    employerShare: later.employerShare,
-    pension: later.pension,
-    closingBalance: later.closingBalance,
-    fy: effectiveFy(later) ?? effectiveFy(earlier),
-    lastUpdated: [existing.lastUpdated, incoming.lastUpdated].sort().slice(-1)[0],
+    memberIdMasked: latest?.memberIdMasked ?? incoming.memberIdMasked ?? existing?.memberIdMasked,
+    uanMasked: incoming.uanMasked ?? existing?.uanMasked,
+    employer: latest?.employer ?? incoming.employer ?? existing?.employer,
+    employeeShare: sum((a) => a.employeeShare),
+    employerShare: sum((a) => a.employerShare),
+    pension: sum((a) => a.pension),
+    closingBalance: sum((a) => a.closingBalance),
+    fy: normFy(latest?.fy) ?? importedFys[importedFys.length - 1],
+    lastUpdated: [existing?.lastUpdated, incoming.lastUpdated].filter(Boolean).sort().slice(-1)[0] ?? incoming.lastUpdated,
     transactions,
     interestByFy: Object.keys(interestByFy).length ? interestByFy : undefined,
     interestCredited: Object.values(interestByFy).reduce((s, v) => s + v, 0),
     importedFys: importedFys.length ? importedFys : undefined,
     warnings: warnings.length ? warnings : undefined,
+    accounts,
+    interestByAccountFy: Object.keys(interestByAccountFy).length ? interestByAccountFy : undefined,
   }
 }

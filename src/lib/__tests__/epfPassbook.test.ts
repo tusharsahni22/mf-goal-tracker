@@ -121,6 +121,89 @@ describe('mergeEpfPassbookMeta (multi-FY)', () => {
     expect(m.importedFys).toEqual(['2024-25', '2025-26'])
   })
 
+  it('different Member IDs: both accounts kept, balances summed, warning shown', () => {
+    const otherEmployer = metaOf(
+      SAMPLE.replace('BG/BNG/12345/678', 'DL/CPM/99999/111'), '2026-12-19')
+    const m = mergeEpfPassbookMeta(older, otherEmployer)
+    expect(m.accounts?.length).toBe(2)
+    expect(m.closingBalance).toBe(older.closingBalance + otherEmployer.closingBalance)
+    expect(m.employeeShare).toBe(older.employeeShare + otherEmployer.employeeShare)
+    expect(m.employerShare).toBe(older.employerShare + otherEmployer.employerShare)
+    expect(m.pension).toBe(older.pension + otherEmployer.pension)
+    expect(m.warnings?.some((w) => /Different Member IDs/.test(w))).toBe(true)
+    // Same Member ID across FYs: one account, no such warning.
+    const same = mergeEpfPassbookMeta(older, newer)
+    expect(same.accounts?.length).toBe(1)
+    expect(same.warnings?.some((w) => /Different Member IDs/.test(w)) ?? false).toBe(false)
+  })
+
+  it('sums a ₹3,14,373 account with a second employer account instead of replacing', () => {
+    const first: EpfPassbookMeta = {
+      ...newer, memberIdMasked: '••••1422', employeeShare: 200000, employerShare: 114373,
+      closingBalance: 314373, accounts: undefined, transactions: newer.transactions,
+    }
+    const second: EpfPassbookMeta = {
+      ...older, memberIdMasked: '••••9876', employeeShare: 60000, employerShare: 40000,
+      closingBalance: 100000, accounts: undefined,
+    }
+    const m = mergeEpfPassbookMeta(first, second)
+    expect(m.closingBalance).toBe(414373)
+    expect(m.accounts?.map((a) => a.closingBalance).sort((x, y) => x - y)).toEqual([100000, 314373])
+  })
+
+  it('same Member ID newer FY replaces only that account, other employer untouched', () => {
+    const otherEmployer = metaOf(
+      SAMPLE.replace('BG/BNG/12345/678', 'DL/CPM/99999/111'), '2026-12-19')
+    const both = mergeEpfPassbookMeta(older, otherEmployer)
+    const refreshed = mergeEpfPassbookMeta(both, newer) // newer FY, older's Member ID
+    expect(refreshed.accounts?.length).toBe(2)
+    expect(refreshed.closingBalance).toBe(newer.closingBalance + otherEmployer.closingBalance)
+    // Older FY of that member uploaded again must not regress its account.
+    const regressed = mergeEpfPassbookMeta(refreshed, older)
+    expect(regressed.closingBalance).toBe(refreshed.closingBalance)
+  })
+
+  it('re-uploading the same PDFs does not double count balance, interest or transactions', () => {
+    const otherEmployer = metaOf(
+      SAMPLE.replace('BG/BNG/12345/678', 'DL/CPM/99999/111'), '2026-12-19')
+    const both = mergeEpfPassbookMeta(older, otherEmployer)
+    const again = mergeEpfPassbookMeta(mergeEpfPassbookMeta(both, older), otherEmployer)
+    expect(again.closingBalance).toBe(both.closingBalance)
+    expect(again.interestCredited).toBe(both.interestCredited)
+    expect(again.transactions.length).toBe(both.transactions.length)
+    expect(again.accounts?.length).toBe(2)
+  })
+
+  it('keeps transactions from both Member IDs, tagged per account', () => {
+    const otherEmployer = metaOf(
+      SAMPLE.replace('BG/BNG/12345/678', 'DL/CPM/99999/111'), '2026-12-19')
+    const m = mergeEpfPassbookMeta(older, otherEmployer)
+    expect(m.transactions.length).toBe(older.transactions.length + otherEmployer.transactions.length)
+    const members = new Set(m.transactions.map((t) => t.memberIdMasked))
+    expect(members.size).toBe(2)
+  })
+
+  it('legacy save (old replace-merge) + re-upload of older employer sums, no interest double count', () => {
+    const otherEmployer = metaOf(
+      SAMPLE.replace('BG/BNG/12345/678', 'DL/CPM/99999/111'), '2026-12-19')
+    // What the old code stored after uploading older then otherEmployer:
+    // top level = later account only, interest merged across both FYs.
+    const legacy: EpfPassbookMeta = {
+      ...otherEmployer, accounts: undefined,
+      transactions: [...older.transactions, ...otherEmployer.transactions]
+        .map((t) => ({ ...t, memberIdMasked: undefined })),
+      interestByFy: { '2024-25': 10000, '2025-26': 11500 },
+      interestCredited: 21500, importedFys: ['2024-25', '2025-26'],
+      warnings: ['Different Member IDs (••••0678 and ••••0111) — balance shown is only the later employer\'s account.'],
+    }
+    const m = mergeEpfPassbookMeta(legacy, older)
+    expect(m.accounts?.length).toBe(2)
+    expect(m.closingBalance).toBe(older.closingBalance + otherEmployer.closingBalance)
+    expect(m.interestCredited).toBe(21500)
+    expect(m.transactions.length).toBe(older.transactions.length + otherEmployer.transactions.length)
+    expect(m.warnings?.some((w) => /only the later employer/.test(w)) ?? false).toBe(false)
+  })
+
   it('no existing passbook returns incoming normalised', () => {
     const m = mergeEpfPassbookMeta(undefined, newer)
     expect(m.closingBalance).toBe(newer.closingBalance)

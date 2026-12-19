@@ -87,6 +87,21 @@ export interface EpfPassbookTx {
   employeeShare: number
   employerShare: number
   pension: number
+  /** Which Member ID account this row belongs to (masked). Additive. */
+  memberIdMasked?: string
+}
+
+/** One Member ID (one establishment) inside a merged EPF passbook. Additive. */
+export interface EpfPassbookAccount {
+  memberIdMasked?: string
+  employer?: string
+  fy?: string
+  employeeShare: number
+  employerShare: number
+  pension: number
+  interestCredited: number
+  closingBalance: number
+  lastUpdated?: string // YYYY-MM-DD
 }
 
 export interface EpfPassbookMeta {
@@ -107,6 +122,13 @@ export interface EpfPassbookMeta {
   importedFys?: string[]
   /** Parser/merge warnings carried with the merged passbook. Additive. */
   warnings?: string[]
+  /**
+   * Per-Member-ID accounts merged into this passbook. Top-level shares /
+   * pension / closingBalance are the SUM across accounts. Additive.
+   */
+  accounts?: EpfPassbookAccount[]
+  /** Interest per account key per FY — prevents double-count on re-upload. Additive. */
+  interestByAccountFy?: Record<string, Record<string, number>>
 }
 
 export interface Goal {
