@@ -42,6 +42,7 @@ import {
 import { fetchLiveMetalPrices, type LiveMetalPrices } from '../lib/metals'
 import HoldingChart from './HoldingChart'
 import ConfirmSheet from './ConfirmSheet'
+import EpfImportSheet from './EpfImportSheet'
 import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
 import { goalSelectLabel } from '../lib/pickerLabels'
@@ -473,6 +474,7 @@ export default function HoldingsTab({
   const [acctEditRate, setAcctEditRate] = useState('')
   const [ppfPlannedInput, setPpfPlannedInput] = useState('')
   const [epfServiceInput, setEpfServiceInput] = useState('')
+  const [epfImportOpen, setEpfImportOpen] = useState(false)
   const [localFdShowTds, setLocalFdShowTds] = useState(true)
   const [localFdTdsRate, setLocalFdTdsRate] = useState<10 | 20>(10)
   const fdShowTds = fdTdsPref?.show ?? localFdShowTds
@@ -2704,6 +2706,19 @@ export default function HoldingsTab({
                     >
                       {epfInfo.uan ? 'Edit account details' : 'Add account details'}
                     </button>
+                    <button
+                      type="button"
+                      className="gt-btn"
+                      onClick={() => { haptics.tap(); setEpfImportOpen(true) }}
+                    >
+                      {primaryEpf?.epfPassbook ? 'Re-upload passbook PDF' : 'Import passbook PDF'}
+                    </button>
+                    {primaryEpf?.epfPassbook && (
+                      <p className="gt-proj-note">
+                        Passbook last updated {fmtDate(primaryEpf.epfPassbook.lastUpdated)}
+                        {primaryEpf.epfPassbook.fy ? ` · FY ${primaryEpf.epfPassbook.fy}` : ''} · pension (EPS) {inr(primaryEpf.epfPassbook.pension)} separate
+                      </p>
+                    )}
                     {onOpenRates && (
                       <button type="button" className="gt-btn ghost" onClick={() => { haptics.tap(); onOpenRates() }}>
                         Edit interest rates
@@ -4404,6 +4419,13 @@ export default function HoldingsTab({
           </div>,
           document.body,
         )}
+      <EpfImportSheet
+        open={epfImportOpen}
+        holdings={holdings}
+        onUpdateHoldings={onUpdateHoldings}
+        onAddHolding={onAddHolding}
+        onClose={() => setEpfImportOpen(false)}
+      />
     </div>
   )
 }

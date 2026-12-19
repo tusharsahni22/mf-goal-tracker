@@ -76,6 +76,31 @@ export interface Holding {
   /** Hidden from totals and main list until "Show hidden" is toggled. */
   hidden?: boolean
   nominee?: string
+  /** EPF passbook import metadata (additive; pension is NOT part of balance). */
+  epfPassbook?: EpfPassbookMeta
+}
+
+export interface EpfPassbookTx {
+  wageMonth: string
+  date?: string
+  particulars?: string
+  employeeShare: number
+  employerShare: number
+  pension: number
+}
+
+export interface EpfPassbookMeta {
+  memberIdMasked?: string
+  uanMasked?: string
+  employer?: string
+  employeeShare: number
+  employerShare: number
+  pension: number
+  interestCredited: number
+  closingBalance: number
+  fy?: string
+  lastUpdated: string // YYYY-MM-DD
+  transactions: EpfPassbookTx[]
 }
 
 export interface Goal {
