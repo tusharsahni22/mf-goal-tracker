@@ -2949,6 +2949,7 @@ export default function HoldingsTab({
                   })}
               </>
             )}
+            {asset.id !== 'epf' && (
             <button
               type="button"
               className="gt-btn"
@@ -2982,6 +2983,7 @@ export default function HoldingsTab({
             >
               + Add transaction
             </button>
+            )}
             <div className="gt-asset-actions">
               <button
                 type="button"
