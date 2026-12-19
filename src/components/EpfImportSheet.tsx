@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import type { Bucket, EpfPassbookMeta, EpfPassbookTx, Goal, Holding } from '../lib/types'
 import { fmtDate, inr, localDateString, uid } from '../lib/format'
 import { mergeEpfPassbookMeta, parseEpfPassbookPdf, selectPrimaryEpfHolding, type EpfParseResult } from '../lib/epfPassbook'
@@ -112,6 +113,10 @@ export default function EpfImportSheet({
   const [result, setResult] = useState<EpfParseResult | null>(null)
   const [mergedMeta, setMergedMeta] = useState<EpfPassbookMeta | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  // Every step opens at the top of the sheet's own scroll area.
+  useEffect(() => { if (open) bodyRef.current?.scrollTo({ top: 0 }) }, [open, step])
 
   useEffect(() => {
     if (step !== 'parsing') return
@@ -202,13 +207,13 @@ export default function EpfImportSheet({
   const src = SOURCES[source]
   const warnings = meta ? [...new Set([...(result?.warnings ?? []), ...(meta.warnings ?? [])])] : []
 
-  return (
-    <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Import EPF passbook">
-      <button className="sheet-backdrop absolute inset-0 h-full w-full bg-black/60" aria-label="Close" onClick={close} />
-      <div
-        className="gt-sheet-panel absolute inset-x-4 bottom-6 mx-auto max-h-[86dvh] max-w-md overflow-y-auto rounded-3xl border p-5 shadow-xl"
-        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-strong)', color: 'var(--text)' }}
-      >
+  // Portal to body: inside the scrolling app body, fixed positioning is
+  // trapped by ancestor transforms and the sheet floated mid-page.
+  return createPortal(
+    <div className="gt-epf-overlay" role="dialog" aria-modal="true" aria-label="Import EPF passbook">
+      <button className="gt-epf-backdrop" aria-label="Close" onClick={close} />
+      <div className="gt-epf-panel">
+        <div className="gt-epf-panel-head">
         <div className="gt-epf-head">
           <span className="ic">{I.brief}</span>
           <span className="main">
@@ -220,6 +225,8 @@ export default function EpfImportSheet({
           {ORDER.map((s, i) => <i key={s} className={i <= idx ? 'on' : ''} />)}
         </div>
         <div className="gt-epf-step-label">{LABELS[step]}</div>
+        </div>
+        <div className="gt-epf-panel-body" ref={bodyRef}>
 
         <input ref={fileRef} type="file" accept="application/pdf,.pdf" className="hidden"
           onChange={(e) => { const f = e.target.files?.[0]; if (f) { setFile(f); setStep('upload') } e.target.value = '' }} />
@@ -244,8 +251,6 @@ export default function EpfImportSheet({
                 Same way INDmoney does it: you download the passbook, the app reads the PDF. To refresh later, just re-upload a newer passbook. Two financial years or two employers (different Member IDs)? Upload them one by one — transactions merge and every account&apos;s balance is added.
               </p>
             </div>
-            <button type="button" className="gt-btn" onClick={() => { haptics.tap(); setStep('upload') }}>I have the PDF — continue</button>
-            <button type="button" className="gt-btn ghost" onClick={close}>Cancel</button>
           </>
         )}
 
@@ -266,8 +271,6 @@ export default function EpfImportSheet({
                 <span className="gt-pill gt-pill-green">PDF</span>
               </div>
             )}
-            <button type="button" className="gt-btn" disabled={!file} onClick={() => void readPassbook()}>{I.file} Read passbook</button>
-            <button type="button" className="gt-btn ghost" onClick={() => setStep('guide')}>How to get the PDF</button>
           </>
         )}
 
@@ -292,8 +295,6 @@ export default function EpfImportSheet({
               <h3>Could not read this PDF</h3>
               <p className="gt-sub" style={{ marginTop: 6 }}>{result?.warnings.join(' ') || 'Could not parse this PDF. Make sure it is the EPFO passbook PDF for one Member ID and financial year.'}</p>
             </div>
-            <button type="button" className="gt-btn" onClick={() => setStep('upload')}>Upload a different PDF</button>
-            <button type="button" className="gt-btn ghost" onClick={close}>Close</button>
           </>
         )}
 
@@ -366,8 +367,6 @@ export default function EpfImportSheet({
                 {shownTxns.length > 24 && <p className="gt-proj-note">Showing latest 24 of {shownTxns.length} rows{activeFy ? ` in FY ${activeFy}` : ''}. All {meta.transactions.length} merged transactions are saved.</p>}
               </>
             )}
-            <button type="button" className="gt-btn" onClick={() => { haptics.tap(); setStep('confirm') }}>Looks right — continue</button>
-            <button type="button" className="gt-btn ghost" onClick={() => setStep('upload')}>Upload a different PDF</button>
           </>
         )}
 
@@ -392,8 +391,6 @@ export default function EpfImportSheet({
               </span>
             </div>
             <p className="gt-proj-note">Confirm updates your EPF holding to {inr(meta.closingBalance)} with {meta.transactions.length} merged transactions. Nothing else changes.</p>
-            <button type="button" className="gt-btn" onClick={confirm}>{I.check} Confirm — update EPF holding</button>
-            <button type="button" className="gt-btn ghost" onClick={() => setStep('preview')}>Back to preview</button>
           </>
         )}
 
@@ -422,12 +419,39 @@ export default function EpfImportSheet({
                 <div className="gt-row"><span className="main"><b>Transactions</b><span>{mergedMeta.importedFys?.length ? `Merged FY ${mergedMeta.importedFys.join(' + ')}` : 'Merged passbook rows'}</span></span><span className="amt"><b>{mergedMeta.transactions.length} rows</b></span></div>
               </div>
             </div>
+          </>
+        )}
+
+        </div>
+        <div className="gt-epf-panel-foot">
+          {step === 'guide' && (<>
+            <button type="button" className="gt-btn" onClick={() => { haptics.tap(); setStep('upload') }}>I have the PDF — continue</button>
+            <button type="button" className="gt-btn ghost" onClick={close}>Cancel</button>
+          </>)}
+          {step === 'upload' && (<>
+            <button type="button" className="gt-btn" disabled={!file} onClick={() => void readPassbook()}>{I.file} Read passbook</button>
+            <button type="button" className="gt-btn ghost" onClick={() => setStep('guide')}>How to get the PDF</button>
+          </>)}
+          {step === 'preview' && !meta && (<>
+            <button type="button" className="gt-btn" onClick={() => setStep('upload')}>Upload a different PDF</button>
+            <button type="button" className="gt-btn ghost" onClick={close}>Close</button>
+          </>)}
+          {step === 'preview' && meta && (<>
+            <button type="button" className="gt-btn" onClick={() => { haptics.tap(); setStep('confirm') }}>Looks right — continue</button>
+            <button type="button" className="gt-btn ghost" onClick={() => setStep('upload')}>Upload a different PDF</button>
+          </>)}
+          {step === 'confirm' && meta && (<>
+            <button type="button" className="gt-btn" onClick={confirm}>{I.check} Confirm — update EPF holding</button>
+            <button type="button" className="gt-btn ghost" onClick={() => setStep('preview')}>Back to preview</button>
+          </>)}
+          {step === 'success' && mergedMeta && (<>
             <button type="button" className="gt-btn" onClick={close}>View EPF holding</button>
             <button type="button" className="gt-btn ghost" onClick={reupload}>{I.refresh} Re-upload to refresh</button>
             <button type="button" className="gt-btn ghost" onClick={close}>Done — back to Holdings</button>
-          </>
-        )}
+          </>)}
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }

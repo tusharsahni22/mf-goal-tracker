@@ -4434,3 +4434,25 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
 /* Button icons must never stretch: unsized svg in .gt-btn filled the
    pill (giant oval confirm button with huge check). */
 .gt-btn svg{width:18px;height:18px;flex:0 0 auto}
+
+/* EPF import sheet layout: full-viewport on mobile (header fixed, body
+   scrolls inside, footer sticky), centred dialog on desktop. Dedicated
+   classes — .gt-sheet-panel caps height at 64dvh and floated mid-page. */
+.gt-epf-overlay{position:fixed;inset:0;z-index:100;height:100dvh}
+.gt-epf-backdrop{position:absolute;inset:0;width:100%;height:100%;background:rgba(4,8,18,.6);border:0;padding:0}
+.gt-epf-panel{position:absolute;inset:0;height:100dvh;display:flex;flex-direction:column;background:var(--surface);color:var(--text);overflow:hidden}
+.gt-epf-panel-head{flex:0 0 auto;padding:calc(16px + env(safe-area-inset-top,0px)) 20px 12px;border-bottom:1px solid var(--border);background:var(--surface)}
+.gt-epf-panel-body{flex:1 1 auto;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:4px 20px 20px;scrollbar-width:none}
+.gt-epf-panel-body::-webkit-scrollbar{display:none;width:0}
+.gt-epf-panel-foot{flex:0 0 auto;display:flex;flex-direction:column;gap:10px;padding:12px 20px calc(12px + env(safe-area-inset-bottom,0px));border-top:1px solid var(--border);background:var(--surface)}
+.gt-epf-panel-foot:empty{display:none}
+.gt-epf-panel-foot .gt-btn{width:100%;margin:0}
+.gt-epf-panel *{box-sizing:border-box;max-width:100%}
+@media(min-width:1024px){
+  .gt-epf-overlay{display:grid;place-items:center}
+  .gt-epf-panel{position:relative;inset:auto;width:min(640px,92vw);height:auto;max-height:90dvh;border:1px solid var(--border);border-radius:28px}
+  .gt-epf-panel-head{padding:22px 30px 14px}
+  .gt-epf-panel-body{padding:6px 30px 22px}
+  .gt-epf-panel-foot{flex-direction:row;flex-wrap:wrap;justify-content:flex-end;padding:14px 30px 20px}
+  .gt-epf-panel-foot .gt-btn{width:auto !important;flex:0 0 auto}
+}
