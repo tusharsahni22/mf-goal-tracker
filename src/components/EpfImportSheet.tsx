@@ -67,6 +67,7 @@ const I = {
   upload: (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M12 16V4m0 0 4 4m-4-4L8 8" /><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" /></svg>),
   file: (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" /><path d="M14 3v5h5" /></svg>),
   refresh: (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M20 12a8 8 0 1 1-2.3-5.6M20 3v4h-4" /></svg>),
+  close: (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden><path d="M6 6l12 12M18 6L6 18" /></svg>),
   check: (<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m5 13 4 4L19 7" /></svg>),
 }
 
@@ -237,6 +238,7 @@ export default function EpfImportSheet({
             <b>Import EPF passbook</b>
             <span>Upload the PDF you download from EPFO — no UAN, password or OTP needed here.</span>
           </span>
+          <button type="button" className="gt-epf-close" aria-label="Close import" onClick={close}>{I.close}</button>
         </div>
         <div className="gt-epf-steps" aria-hidden>
           {ORDER.map((s, i) => <i key={s} className={i <= idx ? 'on' : ''} />)}

@@ -4616,3 +4616,18 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
   .gt-epf-steps{margin-top:12px}
   .gt-epf-detail .gt-asset-actions .gt-btn{min-width:0}
 }
+
+/* EPF live-crawl glitches (1024x569): visible close, panel gap, hero fill */
+.gt-epf-close{flex:0 0 auto;margin-left:auto;width:40px;height:40px;border-radius:999px;border:1px solid var(--border);background:var(--highlight);color:var(--text);display:grid;place-items:center;cursor:pointer;padding:0}
+.gt-epf-close svg{width:20px;height:20px;display:block}
+.gt-epf-close:hover{color:var(--primary);border-color:var(--primary)}
+@media(min-width:1024px){
+  .gt-epf-acct{grid-auto-flow:dense;align-items:start}
+  .gt-epf-acct>.gt-row,.gt-epf-acct>.gt-epf-pension,.gt-epf-acct>.gt-epf-actions{align-self:start;min-height:0}
+  .gt-epf-acct>.gt-epf-pension{grid-row:span 2}
+  .gt-epf-acct>.gt-epf-actions{align-items:flex-start;padding-top:14px}
+  .gt-epf-detail .gt-epf-kpis:has(>.gt-kpi-pair:only-child){grid-template-columns:repeat(2,minmax(0,1fr));width:100%}
+  .gt-epf-detail>.gt-sub{max-width:none}
+  .gt-epf-detail .gt-asset-actions{display:flex;width:100%;gap:12px;justify-content:flex-start;align-items:center}
+  .gt-epf-detail .gt-asset-actions .gt-btn{flex:0 0 auto;width:auto !important;min-width:190px;margin:0}
+}
