@@ -357,3 +357,30 @@ describe('fault 9 — deletes cascade and deleted buckets stay deleted', () => {
     expect(legacy?.bucketsInitialized).toBe(true)
   })
 })
+
+import { syncDiffLines } from '../dataSafety'
+describe('syncDiffLines', () => {
+  it('shows added holding and SIP diff', () => {
+    const local: any = { holdings: [{ id: 'a', name: 'EPF Account', currentValue: 314373 }], goals: [{ id: 'g', name: 'Sister Marriage', monthlySip: 53998, targetDate: '2027-02-28' }] }
+    const cloud: any = { holdings: [], goals: [{ id: 'g', name: 'Sister Marriage', monthlySip: 50000, targetDate: '2027-02-28' }] }
+    const lines = syncDiffLines(local, cloud)
+    expect(lines[0]).toEqual({ label: 'EPF Account', device: '₹3,14,373', cloud: 'not present' })
+    expect(lines.some(l => l.label.includes('SIP'))).toBe(true)
+  })
+})
+
+describe('syncDiffLines goal-only diffs', () => {
+  it('shows added goal and both SIP + target changes', () => {
+    const local: any = { holdings: [], goals: [
+      { id: 'g', name: 'Marriage', monthlySip: 53998, targetDate: '2027-02-28' },
+      { id: 'h', name: 'Car', monthlySip: 5000, targetDate: '2028-01-31' },
+    ] }
+    const cloud: any = { holdings: [], goals: [
+      { id: 'g', name: 'Marriage', monthlySip: 50000, targetDate: '2027-03-31' },
+    ] }
+    const lines = syncDiffLines(local, cloud)
+    expect(lines.some(l => l.label === 'Marriage SIP')).toBe(true)
+    expect(lines.some(l => l.label === 'Marriage target')).toBe(true)
+    expect(lines.some(l => l.label === 'Car goal' && l.cloud === 'not present')).toBe(true)
+  })
+})

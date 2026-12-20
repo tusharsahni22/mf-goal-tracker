@@ -437,3 +437,41 @@ export function removeHoldingsCascade(input: {
     allocations: allocationsFromBuckets(buckets, holdings, input.goals),
   }
 }
+
+export interface SyncDiffLine { label: string; device: string; cloud: string }
+const inr = (n: number) => '₹' + Math.round(n).toLocaleString('en-IN')
+/** Human diff for sync-conflict banner: what actually differs, max 4 lines. */
+export function syncDiffLines(local: AppState, cloud: AppState): SyncDiffLine[] {
+  const lines: SyncDiffLine[] = []
+  const lIds = new Set((local.holdings ?? []).map(h => h.id))
+  const cIds = new Set((cloud.holdings ?? []).map(h => h.id))
+  const added = (local.holdings ?? []).filter(h => !cIds.has(h.id))
+  const removed = (cloud.holdings ?? []).filter(h => !lIds.has(h.id))
+  for (const h of added.slice(0, 2)) lines.push({ label: h.name, device: inr(h.currentValue ?? 0), cloud: 'not present' })
+  for (const h of removed.slice(0, 1)) lines.push({ label: h.name, device: 'not present', cloud: inr(h.currentValue ?? 0) })
+  const cById = new Map((cloud.holdings ?? []).map(h => [h.id, h]))
+  for (const h of local.holdings ?? []) {
+    const c = cById.get(h.id)
+    if (c && Math.abs((h.currentValue ?? 0) - (c.currentValue ?? 0)) >= 1 && lines.length < 4)
+      lines.push({ label: h.name, device: inr(h.currentValue ?? 0), cloud: inr(c.currentValue ?? 0) })
+  }
+  const cGoals = new Map((cloud.goals ?? []).map(g => [g.id, g]))
+  const lGoalIds = new Set((local.goals ?? []).map(g => g.id))
+  for (const g of local.goals ?? []) {
+    const c = cGoals.get(g.id)
+    if (!c) {
+      if (lines.length < 4) lines.push({ label: g.name + ' goal', device: 'present', cloud: 'not present' })
+      continue
+    }
+    if ((g.monthlySip ?? 0) !== (c.monthlySip ?? 0) && lines.length < 4)
+      lines.push({ label: g.name + ' SIP', device: inr(g.monthlySip ?? 0) + '/mo', cloud: inr(c.monthlySip ?? 0) + '/mo' })
+    if (g.targetDate !== c.targetDate && lines.length < 4)
+      lines.push({ label: g.name + ' target', device: g.targetDate, cloud: c.targetDate })
+  }
+  for (const g of cloud.goals ?? []) {
+    if (!lGoalIds.has(g.id) && lines.length < 4)
+      lines.push({ label: g.name + ' goal', device: 'not present', cloud: 'present' })
+  }
+  if (!lines.length) lines.push({ label: 'Holdings / goals', device: `${local.holdings?.length ?? 0} / ${local.goals?.length ?? 0}`, cloud: `${cloud.holdings?.length ?? 0} / ${cloud.goals?.length ?? 0}` })
+  return lines.slice(0, 4)
+}

@@ -41,11 +41,10 @@ const bucket = (over: Partial<Bucket> = {}): Bucket => ({
 describe('owner request A — sync conflict wording', () => {
   it('Keep-this-device button names the cloud sync and explains both choices', () => {
     const app = src('App.tsx')
-    expect(app).toContain('Keep this device &amp; sync to cloud')
-    expect(app).toContain(
-      "Uploads this device's data, replacing the cloud copy. Sync then continues automatically.",
-    )
-    expect(app).toContain("Downloads the cloud data, discarding this device's changes.")
+    expect(app).toContain('Keep device')
+    expect(app).toContain('syncDiffLines')
+    expect(app).toContain('Synced ✓')
+    expect(app).toContain('Nothing overwritten')
   })
 })
 

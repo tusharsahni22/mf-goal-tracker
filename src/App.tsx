@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { AppState, Bucket, Goal, Holding, ParsedCas, PlannerSettings } from './lib/types'
 import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateResult, type LoadStateResult } from './lib/store'
@@ -27,6 +27,7 @@ import {
   replaceCasHoldings,
   routeCasMerge,
   stateFingerprint,
+  syncDiffLines,
   type NavUpdate,
 } from './lib/dataSafety'
 import type { MonteCarloAssumptions } from './lib/montecarlo'
@@ -175,7 +176,16 @@ export default function App() {
     cloud: AppState
     updatedAt: string | null
     source: 'signin' | 'foreground'
+    localModifiedAt: string | null
   } | null>(null)
+  const [syncResolving, setSyncResolving] = useState<'cloud' | 'device' | null>(null)
+  const [syncResolvedMsg, setSyncResolvedMsg] = useState('')
+  const [syncResolveError, setSyncResolveError] = useState('')
+  useEffect(() => {
+    if (!syncResolvedMsg) return
+    const t = setTimeout(() => setSyncResolvedMsg(''), 8000)
+    return () => clearTimeout(t)
+  }, [syncResolvedMsg])
   const [cloudPullFailed, setCloudPullFailed] = useState(false)
   const [signOutConfirm, setSignOutConfirm] = useState(false)
   const [tab, setTab] = useState<Tab>(() => {
@@ -406,7 +416,7 @@ export default function App() {
   const syncConflictRef = useRef<typeof syncConflict>(null)
   const preDemoStateRef = useRef<AppState | null>(null)
   const dirtyRef = useRef(false)
-  const localModifiedAtRef = useRef<string | null>(null)
+  const localModifiedAtRef = useRef<string | null>(typeof localStorage !== 'undefined' ? localStorage.getItem('mf-local-modified-at') : null)
   const lastSyncedFingerprintRef = useRef<string | null>(null)
   const lastCloudUpdatedAtRef = useRef<string | null>(null)
   const refreshNavRef = useRef<((holdings: Holding[], quiet?: boolean) => Promise<void>) | null>(null)
@@ -460,7 +470,7 @@ export default function App() {
       if (fp === stateFingerprint(stateRef.current)) {
         lastSyncedFingerprintRef.current = fp
         dirtyRef.current = false
-        localModifiedAtRef.current = null
+        localModifiedAtRef.current = null; try { localStorage.removeItem('mf-local-modified-at') } catch {}
         setSyncStatus('synced')
       } else {
         dirtyRef.current = true
@@ -492,7 +502,7 @@ export default function App() {
     lastSyncedFingerprintRef.current = mergedDiffers ? cloudFingerprint : stateFingerprint(applied)
     lastCloudUpdatedAtRef.current = updatedAt
     dirtyRef.current = mergedDiffers
-    localModifiedAtRef.current = null
+    localModifiedAtRef.current = null; try { localStorage.removeItem('mf-local-modified-at') } catch {}
     cloudHydratedRef.current = true
     syncConflictRef.current = null
     setSyncConflict(null)
@@ -544,7 +554,7 @@ export default function App() {
         // Divergence: keep this device visible, block every cloud write, and
         // let the user choose. Neither copy is silently destroyed.
         cloudHydratedRef.current = false
-        const conflict = { cloud: normalizedCloud, updatedAt: updatedAt ?? null, source }
+        const conflict = { cloud: normalizedCloud, updatedAt: updatedAt ?? null, source, localModifiedAt: localModifiedAtRef.current }
         syncConflictRef.current = conflict
         setSyncConflict(conflict)
         setSyncStatus('error')
@@ -591,10 +601,10 @@ export default function App() {
     const fp = stateFingerprint(state)
     if (lastSyncedFingerprintRef.current && fp === lastSyncedFingerprintRef.current) {
       dirtyRef.current = false
-      localModifiedAtRef.current = null
+      localModifiedAtRef.current = null; try { localStorage.removeItem('mf-local-modified-at') } catch {}
     } else if (user) {
       dirtyRef.current = true
-      localModifiedAtRef.current = new Date().toISOString()
+      localModifiedAtRef.current = new Date().toISOString(); try { localStorage.setItem('mf-local-modified-at', localModifiedAtRef.current) } catch {}
     }
     if (!user || !dirtyRef.current || !cloudPushAllowed()) return
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
@@ -731,12 +741,6 @@ export default function App() {
   // yesterday in IST evenings, so never use toISOString().slice(0, 10) for dates
   // the user reads (30 Nov 2026 bug: empty app showed "Last NAV refresh: 29 Nov").
   const localToday = () => localDateString()
-  // Format an ISO timestamp as a date in the DEVICE's timezone, not UTC.
-  const fmtLocalDate = (iso: string) => {
-    const d = new Date(iso)
-    const p = (n: number) => String(n).padStart(2, '0')
-    return fmtDate(`${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`)
-  }
 
   const refreshNav = async (holdings: Holding[], quiet = false) => {
     const mfHoldings = holdings.filter((h) => (h.assetType ?? 'mf') === 'mf')
@@ -1734,26 +1738,68 @@ export default function App() {
             </div>
           </div>
         )}
-        {syncConflict && (
-          <div className="mb-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--highlight)', color: 'var(--text)' }} role="alert">
-            <p><b>This device and your cloud account have different data.</b> Nothing has been overwritten. This device: {state.holdings.length} holdings, {state.goals.length} goals. Cloud: {syncConflict.cloud.holdings.length} holdings, {syncConflict.cloud.goals.length} goals{syncConflict.updatedAt ? `, saved ${fmtLocalDate(syncConflict.updatedAt)}` : ''}.</p>
-            <div className="mt-3 flex flex-col gap-2.5">
-              <button type="button" className="w-full rounded-3xl px-5 py-4 text-left" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }} onClick={() => applyCloudState(syncConflict.cloud, syncConflict.updatedAt)}>
-                <span className="block text-[15px] font-bold">Use cloud copy</span>
-                <span className="mt-1 block text-[13px] font-normal leading-relaxed">Downloads the cloud data, discarding this device's changes.</span>
-              </button>
-              <button type="button" className="w-full rounded-3xl border px-5 py-4 text-left" style={{ borderColor: 'var(--accent-border)', color: 'var(--text)' }} onClick={() => {
+        {syncConflict && (() => {
+          const diffs = syncDiffLines(state, syncConflict.cloud)
+          const lt = syncConflict.localModifiedAt ? new Date(syncConflict.localModifiedAt).getTime() : 0
+          const ct = syncConflict.updatedAt ? new Date(syncConflict.updatedAt).getTime() : 0
+          const timesKnown = lt > 0 && ct > 0 && lt !== ct
+          const deviceNewer = timesKnown && lt > ct
+          const cloudNewer = timesKnown && ct > lt
+          const fmtT = (iso: string | null) => iso ? new Date(iso).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : 'time unknown'
+          const resolving = syncResolving !== null
+          return (
+          <div className="mb-3 rounded-2xl border px-3.5 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--highlight)', color: 'var(--text)' }} role="alert">
+            <div className="flex flex-wrap items-center gap-2">
+              <b>Sync conflict</b>
+              <span className="rounded-full px-2 py-0.5 text-[11px] font-bold" style={{ background: 'var(--accent-soft)', color: 'var(--muted)' }}>Nothing overwritten</span>
+              <span className="text-xs" style={{ color: 'var(--muted)' }}>Both sides changed since last sync. Choose which copy to keep.</span>
+            </div>
+            <div className="mt-2 grid grid-cols-[1fr_auto_auto] gap-x-3 gap-y-1 text-xs">
+              <span style={{ color: 'var(--muted)' }}></span>
+              <span className="font-bold">This device {deviceNewer && <span className="rounded-full px-1.5 py-0.5 text-[10px]" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}>Newer</span>}<br /><span className="font-normal" style={{ color: 'var(--muted)' }}>{fmtT(syncConflict.localModifiedAt)}</span></span>
+              <span className="font-bold">Cloud {cloudNewer && <span className="rounded-full px-1.5 py-0.5 text-[10px]" style={{ background: 'var(--gradient-brand)', color: 'var(--on-primary)' }}>Newer</span>}<br /><span className="font-normal" style={{ color: 'var(--muted)' }}>{fmtT(syncConflict.updatedAt)}</span></span>
+              {diffs.map((d, i) => (
+                <Fragment key={i}><span className="truncate" style={{ color: 'var(--muted)' }}>{d.label}</span><span className="font-semibold">{d.device}</span><span>{d.cloud}</span></Fragment>
+              ))}
+            </div>
+            {timesKnown ? (
+              <p className="mt-2 text-xs" style={{ color: 'var(--muted)' }}>Recommended: <b style={{ color: 'var(--text)' }}>{deviceNewer ? 'Keep device' : 'Use cloud'}</b> — it was changed later.</p>
+            ) : (
+              <p className="mt-2 text-xs" style={{ color: 'var(--muted)' }}>Change times are not both known, so compare the differences above before choosing.</p>
+            )}
+            <details className="mt-1.5 text-xs" style={{ color: 'var(--muted)' }}>
+              <summary className="cursor-pointer font-bold">How &amp; when this appears</summary>
+              <p className="mt-1 leading-relaxed">Checked on sign-in and when the app comes back to the foreground. If only one side changed since last sync, it syncs silently. This banner appears only when both sides changed and differ; sync pauses and nothing is overwritten until you choose. Keep device uploads this device over the cloud; Use cloud downloads the cloud copy and discards this device&apos;s changes. After either, auto-sync continues.</p>
+            </details>
+            {syncResolveError && <p className="mt-2 text-xs font-bold" role="alert">{syncResolveError}</p>}
+            {resolving ? (
+              <p className="mt-2 text-xs font-bold">Syncing… {syncResolving === 'device' ? 'uploading this device to the cloud' : 'downloading cloud copy'}</p>
+            ) : (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 38, background: deviceNewer ? 'var(--gradient-brand)' : 'transparent', color: deviceNewer ? 'var(--on-primary)' : 'var(--text)', border: deviceNewer ? 'none' : '1px solid var(--accent-border)' }} onClick={async () => {
                 const local = stateRef.current
+                setSyncResolving('device')
                 syncConflictRef.current = null
-                setSyncConflict(null)
                 cloudHydratedRef.current = true
                 dirtyRef.current = true
-                void pushCloudState(local)
-              }}>
-                <span className="block text-[15px] font-bold">Keep this device &amp; sync to cloud</span>
-                <span className="mt-1 block text-[13px] font-normal leading-relaxed" style={{ color: 'var(--muted)' }}>Uploads this device's data, replacing the cloud copy. Sync then continues automatically.</span>
-              </button>
-              <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 44 }} onClick={() => {
+                setSyncResolveError('')
+                const ok = await pushCloudState(local)
+                setSyncResolving(null)
+                if (ok) {
+                  setSyncConflict(null)
+                  setSyncResolvedMsg('Synced ✓ · this device is now the cloud copy · auto-sync on')
+                } else {
+                  syncConflictRef.current = syncConflict
+                  setSyncResolveError('Sync failed — nothing was overwritten. Check connection and tap Keep device to retry.')
+                }
+              }}>Keep device</button>
+              <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 38, background: cloudNewer ? 'var(--gradient-brand)' : 'transparent', color: cloudNewer ? 'var(--on-primary)' : 'var(--text)', border: cloudNewer ? 'none' : '1px solid var(--accent-border)' }} onClick={() => {
+                setSyncResolving('cloud')
+                applyCloudState(syncConflict.cloud, syncConflict.updatedAt)
+                setSyncResolving(null)
+                setSyncResolvedMsg('Synced ✓ · cloud copy now on this device · auto-sync on')
+              }}>Use cloud</button>
+              <button type="button" className="px-2 py-2 text-xs font-bold underline" style={{ color: 'var(--muted)' }} onClick={() => {
                 const blob = new Blob([exportJson(stateRef.current)], { type: 'application/json' })
                 const url = URL.createObjectURL(blob)
                 const a = document.createElement('a')
@@ -1761,11 +1807,13 @@ export default function App() {
                 a.download = `mf-goal-tracker-backup-${localDateString()}.json`
                 a.click()
                 URL.revokeObjectURL(url)
-              }}>
-                Download this device backup
-              </button>
-            </div>
+              }}>Download backup</button>
+            </div>)}
           </div>
+          )
+        })()}
+        {syncResolvedMsg && !syncConflict && (
+          <div className="mb-3 flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-2.5 text-xs font-bold" style={{ borderColor: 'var(--accent-border)', background: 'var(--accent-soft)', color: 'var(--text)' }} role="status"><span>{syncResolvedMsg}</span><button type="button" aria-label="Dismiss" className="rounded-full px-2 py-1" onClick={() => setSyncResolvedMsg('')}>×</button></div>
         )}
         {cloudPullFailed && user && !syncConflict && (
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm" style={{ borderColor: 'rgba(245,158,11,.45)', background: 'var(--amber-soft)', color: 'var(--text)' }} role="alert">
