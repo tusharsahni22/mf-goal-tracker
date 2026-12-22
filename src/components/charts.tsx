@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { SeriesPoint } from '../lib/charts'
 import { placeChartTooltipWithOverflow } from '../lib/chartTooltip'
 
@@ -126,8 +126,8 @@ export function LineChart({
   showDiff?: boolean
   /** Draw a clear zero line and keep zero inside the y-domain both ways. */
   zeroBaseline?: boolean
-  /** Extra plain-words line under the tooltip values, for the touched x. */
-  tooltipNote?: (x: number) => string | null
+  /** Extra plain-words line(s) under the tooltip values, for the touched x. */
+  tooltipNote?: (x: number) => ReactNode
 }) {
   const { ref, w } = useWidth()
   const gid = useId()

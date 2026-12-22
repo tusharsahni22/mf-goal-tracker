@@ -81,6 +81,19 @@ export function sliceProfitRange(all: ProfitPoint[], range: ProfitRange): Profit
   return { points, sinceFirstInvestment, maxGapDays }
 }
 
+/**
+ * Day-over-day profit difference for the tooltip (owner request, 22 Dec
+ * 2026: "also add difference"): profit on `date` minus profit on the
+ * previous available day in the series. Null when there is no previous
+ * day (first point, or date not in series) — the UI omits the line
+ * honestly instead of inventing a comparison.
+ */
+export function profitDayDifference(points: ProfitPoint[], date: string): number | null {
+  const idx = points.findIndex((p) => p.date === date)
+  if (idx <= 0) return null
+  return points[idx].profit - points[idx - 1].profit
+}
+
 export interface ProfitRangeSummary {
   /** Change in total profit across the drawn range, in ₹. */
   change: number

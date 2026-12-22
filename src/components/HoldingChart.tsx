@@ -5,6 +5,7 @@ import { useNavHistories } from '../lib/useNavHistory'
 import { portfolioValueSeries, toMs } from '../lib/charts'
 import {
   PROFIT_RANGES,
+  profitDayDifference,
   profitRangeSummary,
   profitSeries,
   sliceProfitRange,
@@ -48,16 +49,17 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     return pts.filter((p) => p.date >= firstTxnDate)
   }, [holding, hist])
 
+  const fullProfit = useMemo(() => profitSeries(growthSeries), [growthSeries])
   const profitSlice = useMemo(
-    () => sliceProfitRange(profitSeries(growthSeries), range),
-    [growthSeries, range],
+    () => sliceProfitRange(fullProfit, range),
+    [fullProfit, range],
   )
   const profitSummary = useMemo(
     () => profitRangeSummary(profitSlice.points),
     [profitSlice],
   )
   const profitByMs = useMemo(() => {
-    const m = new Map<number, { profit: number; pct: number | null }>()
+    const m = new Map<number, { date: string; profit: number; pct: number | null }>()
     for (const p of profitSlice.points) m.set(toMs(p.date), p)
     return m
   }, [profitSlice])
@@ -216,8 +218,28 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
             zeroBaseline
             tooltipNote={(x) => {
               const p = profitByMs.get(x)
-              if (!p || p.pct == null) return null
-              return `${p.pct >= 0 ? '+' : ''}${p.pct.toFixed(1)}% of invested on this day`
+              if (!p) return null
+              const diff = profitDayDifference(fullProfit, p.date)
+              if (p.pct == null && diff == null) return null
+              const rounded = diff == null ? null : Math.round(diff)
+              return (
+                <>
+                  {p.pct != null && (
+                    <div>{`${p.pct >= 0 ? '+' : ''}${p.pct.toFixed(1)}% of invested on this day`}</div>
+                  )}
+                  {rounded != null &&
+                    (rounded === 0 ? (
+                      <div>No change vs previous day</div>
+                    ) : (
+                      <div
+                        className="font-semibold tabular-nums"
+                        style={{ color: rounded > 0 ? 'var(--success)' : 'var(--error)' }}
+                      >
+                        {rounded > 0 ? '▲' : '▼'} {signedInr(rounded)} vs previous day
+                      </div>
+                    ))}
+                </>
+              )
             }}
             series={[
               {

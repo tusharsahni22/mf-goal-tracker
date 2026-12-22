@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { profitRangeSummary, profitSeries, sliceProfitRange } from '../profitChart'
+import {
+  profitDayDifference,
+  profitRangeSummary,
+  profitSeries,
+  sliceProfitRange,
+} from '../profitChart'
 import type { ValuePoint } from '../charts'
 
 const vp = (date: string, value: number, invested: number | null): ValuePoint => ({
@@ -98,5 +103,29 @@ describe('profitRangeSummary', () => {
 
   it('null for empty', () => {
     expect(profitRangeSummary([])).toBeNull()
+  })
+})
+
+describe('profitDayDifference', () => {
+  const pts = profitSeries([
+    vp('2026-12-05', 106_500, 100_000), // profit +6,500
+    vp('2026-12-07', 106_805, 100_000), // profit +6,805 (weekend gap)
+    vp('2026-12-08', 106_805, 100_000), // flat
+    vp('2026-12-09', 105_000, 100_000), // profit +5,000
+  ])
+
+  it('difference is vs previous available day, across gaps', () => {
+    expect(profitDayDifference(pts, '2026-12-07')).toBe(305)
+    expect(profitDayDifference(pts, '2026-12-09')).toBe(-1_805)
+  })
+
+  it('flat day is zero', () => {
+    expect(profitDayDifference(pts, '2026-12-08')).toBe(0)
+  })
+
+  it('null for first day and unknown date — line omitted honestly', () => {
+    expect(profitDayDifference(pts, '2026-12-05')).toBeNull()
+    expect(profitDayDifference(pts, '2026-12-06')).toBeNull()
+    expect(profitDayDifference([], '2026-12-07')).toBeNull()
   })
 })
