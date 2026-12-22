@@ -79,6 +79,12 @@ export interface ChartSeries {
   points: SeriesPoint[]
   dashed?: boolean
   area?: boolean
+  /**
+   * Profit/loss style: line and area are green above zero, red below zero,
+   * split exactly at zero crossings; area fills to the zero line, not the
+   * chart floor. `color` is then only the legend/tooltip dot fallback.
+   */
+  signSplit?: boolean
 }
 
 function pointAtX(points: { x: number; y: number }[], targetX: number): { x: number; y: number } | null {
@@ -106,6 +112,8 @@ export function LineChart({
   targetLabel,
   yZero = false,
   showDiff = false,
+  zeroBaseline = false,
+  tooltipNote,
 }: {
   series: ChartSeries[]
   height?: number
@@ -116,6 +124,10 @@ export function LineChart({
   targetLabel?: string
   yZero?: boolean
   showDiff?: boolean
+  /** Draw a clear zero line and keep zero inside the y-domain both ways. */
+  zeroBaseline?: boolean
+  /** Extra plain-words line under the tooltip values, for the touched x. */
+  tooltipNote?: (x: number) => string | null
 }) {
   const { ref, w } = useWidth()
   const gid = useId()
@@ -137,6 +149,10 @@ export function LineChart({
     yMax = Math.max(yMax, target)
   }
   if (yZero) yMin = Math.min(0, yMin)
+  if (zeroBaseline) {
+    yMin = Math.min(0, yMin)
+    yMax = Math.max(0, yMax)
+  }
   if (yMin === yMax) {
     yMin -= 1
     yMax += 1
@@ -240,7 +256,7 @@ export function LineChart({
               <stop offset="100%" stopColor={series[0]?.color ?? 'var(--chart-value)'} stopOpacity="0" />
             </linearGradient>
           </defs>
-          {ticks.map((t) => (
+          {ticks.filter((t) => !(zeroBaseline && t === 0)).map((t) => (
             <g key={t}>
               <line x1={padL} x2={w - padR} y1={Y(t)} y2={Y(t)} stroke="var(--card-border)" strokeWidth="1" />
               <text x={padL - 6} y={Y(t) + 4} textAnchor="end" fontSize="10" fill="var(--text-muted)">
@@ -248,6 +264,14 @@ export function LineChart({
               </text>
             </g>
           ))}
+          {zeroBaseline && yMin < 0 && yMax > 0 && (
+            <g>
+              <line x1={padL} x2={w - padR} y1={Y(0)} y2={Y(0)} stroke="var(--text-muted)" strokeWidth="1.5" />
+              <text x={padL - 6} y={Y(0) + 4} textAnchor="end" fontSize="10" fontWeight="700" fill="var(--text-muted)">
+                {yFmt(0)}
+              </text>
+            </g>
+          )}
           {xTicks.map((t, i) => (
             <text
               key={i}
@@ -272,6 +296,59 @@ export function LineChart({
           )}
           {series.map((s) => {
             if (s.points.length === 0) return null
+            if (s.signSplit) {
+              // Split the polyline at zero crossings: green above zero, red
+              // below, area filled to the zero line in the matching soft tint.
+              const pos = 'var(--success)'
+              const neg = 'var(--error)'
+              type Seg = { sign: 1 | -1; pts: { x: number; y: number }[] }
+              const segs: Seg[] = []
+              const push = (sign: 1 | -1, p: { x: number; y: number }) => {
+                const last = segs[segs.length - 1]
+                if (last && last.sign === sign) last.pts.push(p)
+                else segs.push({ sign, pts: [p] })
+              }
+              for (let i = 0; i < s.points.length; i++) {
+                const p = s.points[i]
+                if (i > 0) {
+                  const q = s.points[i - 1]
+                  if ((q.y < 0 && p.y > 0) || (q.y > 0 && p.y < 0)) {
+                    const t = Math.abs(q.y) / (Math.abs(q.y) + Math.abs(p.y))
+                    const cross = { x: q.x + (p.x - q.x) * t, y: 0 }
+                    push(q.y >= 0 ? 1 : -1, cross)
+                    push(p.y >= 0 ? 1 : -1, cross)
+                  }
+                }
+                push(p.y >= 0 ? 1 : -1, p)
+              }
+              return (
+                <g key={s.label}>
+                  {segs.map((seg, i) => {
+                    if (seg.pts.length < 2) return null
+                    const line = seg.pts
+                      .map((p, j) => `${j === 0 ? 'M' : 'L'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`)
+                      .join(' ')
+                    const area = `${line} L${X(seg.pts[seg.pts.length - 1].x).toFixed(1)},${Y(0)} L${X(seg.pts[0].x).toFixed(1)},${Y(0)} Z`
+                    const col = seg.sign >= 0 ? pos : neg
+                    return (
+                      <g key={i}>
+                        {s.area && (
+                          <path d={area} fill={seg.sign >= 0 ? 'var(--green-soft)' : 'var(--rose-soft)'} />
+                        )}
+                        <path
+                          d={line}
+                          fill="none"
+                          stroke={col}
+                          strokeWidth="2.5"
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                        />
+                      </g>
+                    )
+                  })}
+                </g>
+              )
+            }
             const line = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${X(p.x).toFixed(1)},${Y(p.y).toFixed(1)}`).join(' ')
             const area = `${line} L${X(s.points[s.points.length - 1].x).toFixed(1)},${Y(yMin)} L${X(s.points[0].x).toFixed(1)},${Y(yMin)} Z`
             return (
@@ -295,10 +372,11 @@ export function LineChart({
               {series.map((s, idx) => {
                 const p = selPoints[idx]
                 if (!p) return null
+                const col = s.signSplit ? (p.y >= 0 ? 'var(--success)' : 'var(--error)') : s.color
                 return (
                   <g key={s.label}>
-                    <circle cx={X(p.x)} cy={Y(p.y)} r="8.5" fill="none" stroke={s.color} strokeWidth="1.8" />
-                    <circle cx={X(p.x)} cy={Y(p.y)} r="4.5" fill={s.color} stroke="var(--bg-base)" strokeWidth="2" />
+                    <circle cx={X(p.x)} cy={Y(p.y)} r="8.5" fill="none" stroke={col} strokeWidth="1.8" />
+                    <circle cx={X(p.x)} cy={Y(p.y)} r="4.5" fill={col} stroke="var(--bg-base)" strokeWidth="2" />
                   </g>
                 )
               })}
@@ -338,18 +416,27 @@ export function LineChart({
             {series.map((s, idx) => {
               const pt = selPoints[idx]
               if (!pt) return null
+              const col = s.signSplit ? (pt.y >= 0 ? 'var(--success)' : 'var(--error)') : s.color
               return (
                 <div key={s.label} className="flex items-center justify-between gap-3">
                   <span className="flex min-w-0 items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
-                    <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: s.color }} />
-                    <span className="truncate">{s.label}</span>
+                    <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: col }} />
+                    <span className="truncate">{s.signSplit ? (pt.y >= 0 ? 'Profit' : 'Loss') : s.label}</span>
                   </span>
-                  <span className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                  <span
+                    className="font-semibold tabular-nums"
+                    style={{ color: s.signSplit ? col : 'var(--text-primary)' }}
+                  >
                     {valFmt(pt.y)}
                   </span>
                 </div>
               )
             })}
+            {tooltipNote && tooltipNote(selX) && (
+              <div className="mt-1 border-t pt-1" style={{ borderColor: 'var(--border)', color: 'var(--text-secondary)' }}>
+                {tooltipNote(selX)}
+              </div>
+            )}
             {showDiff && series.length >= 2 && selPoints[0] && selPoints[1] && (() => {
               const v = selPoints[0].y
               const inv = selPoints[1].y
@@ -368,12 +455,25 @@ export function LineChart({
         )}
       </div>
       <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
-        {series.map((s) => (
-          <span key={s.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
-            {s.label}
-          </span>
-        ))}
+        {series.flatMap((s) =>
+          s.signSplit
+            ? [
+                <span key={`${s.label}-pos`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--success)' }} />
+                  Profit (above ₹0)
+                </span>,
+                <span key={`${s.label}-neg`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--error)' }} />
+                  Loss (below ₹0)
+                </span>,
+              ]
+            : [
+                <span key={s.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
+                  {s.label}
+                </span>,
+              ],
+        )}
       </div>
     </div>
   )

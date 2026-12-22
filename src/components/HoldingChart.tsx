@@ -1,14 +1,27 @@
 import { useMemo, useState } from 'react'
 import type { Holding } from '../lib/types'
-import { inr, inrShort } from '../lib/format'
+import { inr, inrShort, signedInr } from '../lib/format'
 import { useNavHistories } from '../lib/useNavHistory'
 import { portfolioValueSeries, toMs } from '../lib/charts'
+import {
+  PROFIT_RANGES,
+  profitRangeSummary,
+  profitSeries,
+  sliceProfitRange,
+  type ProfitRange,
+} from '../lib/profitChart'
 import { LineChart } from './charts'
 import { shortHoldingName } from '../lib/activity'
 
-/** Per-holding Growth / P&L (Value vs Invested) and 12M NAV chart. */
+type ChartMode = 'growth' | 'nav' | 'profit'
+
+const fmtDate = (ms: number) =>
+  new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })
+
+/** Per-holding Growth / P&L (Value vs Invested), Profit-only, and 12M NAV chart. */
 export default function HoldingChart({ holding }: { holding: Holding }) {
-  const [mode, setMode] = useState<'growth' | 'nav'>('growth')
+  const [mode, setMode] = useState<ChartMode>('growth')
+  const [range, setRange] = useState<ProfitRange>('1Y')
   const { data, loading } = useNavHistories(holding.schemeCode != null ? [holding.schemeCode] : [])
   const hist = holding.schemeCode != null ? data[holding.schemeCode] ?? [] : []
 
@@ -35,6 +48,19 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     return pts.filter((p) => p.date >= firstTxnDate)
   }, [holding, hist])
 
+  const profitSlice = useMemo(
+    () => sliceProfitRange(profitSeries(growthSeries), range),
+    [growthSeries, range],
+  )
+  const profitSummary = useMemo(
+    () => profitRangeSummary(profitSlice.points),
+    [profitSlice],
+  )
+  const profitByMs = useMemo(() => {
+    const m = new Map<number, { profit: number; pct: number | null }>()
+    for (const p of profitSlice.points) m.set(toMs(p.date), p)
+    return m
+  }, [profitSlice])
 
   if (holding.schemeCode == null) {
     return (
@@ -52,13 +78,36 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     )
   }
 
+  const toggle = (id: ChartMode, label: string) => (
+    <button
+      type="button"
+      key={id}
+      onClick={() => setMode(id)}
+      aria-pressed={mode === id}
+      className={`rounded-full px-3 text-xs font-semibold ${
+        mode === id ? '' : 'border border-[var(--border-strong)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
+      }`}
+      style={
+        mode === id
+          ? { minHeight: 44, background: 'var(--primary)', color: 'var(--on-primary)' }
+          : { minHeight: 44 }
+      }
+    >
+      {label}
+    </button>
+  )
+
+  const rangeLabel = PROFIT_RANGES.find((r) => r.id === range)?.label ?? range
+  const summaryWord = profitSummary && profitSummary.change < 0 ? 'Loss grew by' : 'Profit'
+  const currentWord = profitSummary && profitSummary.current < 0 ? 'Loss' : 'Profit'
+
   return (
     <div className="gt-chart">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-          {mode === 'growth' ? (
-            <>Growth &amp; Profit/Loss</>
-          ) : (
+          {mode === 'growth' && <>Growth &amp; Profit/Loss</>}
+          {mode === 'profit' && <>Profit only — value minus invested, no principal</>}
+          {mode === 'nav' && (
             <>
               NAV, last 12 months
               {change1y != null && (
@@ -72,44 +121,69 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
             </>
           )}
         </div>
-        <div className="flex gap-1.5">
-          <button
-            type="button"
-            onClick={() => setMode('growth')}
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              mode === 'growth' ? '' : 'border border-[var(--border-strong)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
-            }`}
-            style={
-              mode === 'growth'
-                ? { minHeight: 0, background: 'var(--primary)', color: 'var(--on-primary)' }
-                : { minHeight: 0 }
-            }
-          >
-            Growth &amp; P/L
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('nav')}
-            className={`rounded-full px-3 py-1 text-xs font-semibold ${
-              mode === 'nav' ? '' : 'border border-[var(--border-strong)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
-            }`}
-            style={
-              mode === 'nav'
-                ? { minHeight: 0, background: 'var(--primary)', color: 'var(--on-primary)' }
-                : { minHeight: 0 }
-            }
-          >
-            NAV (12M)
-          </button>
+        <div className="flex flex-wrap gap-1.5">
+          {toggle('growth', 'Growth & P/L')}
+          {toggle('profit', 'Profit')}
+          {toggle('nav', 'NAV (12M)')}
         </div>
       </div>
+
+      {mode === 'profit' && (
+        <>
+          <div className="mb-2 flex flex-wrap items-center gap-1.5" role="group" aria-label="Profit chart range">
+            {PROFIT_RANGES.map((r) => (
+              <button
+                type="button"
+                key={r.id}
+                onClick={() => setRange(r.id)}
+                aria-pressed={range === r.id}
+                className={`rounded-full px-3.5 text-xs font-semibold ${
+                  range === r.id
+                    ? ''
+                    : 'border border-[var(--border-strong)] bg-[var(--card-bg)] text-[var(--text-secondary)]'
+                }`}
+                style={
+                  range === r.id
+                    ? { minHeight: 44, background: 'var(--highlight)', color: 'var(--text-primary)', border: '1.5px solid var(--primary)' }
+                    : { minHeight: 44 }
+                }
+              >
+                {r.label}
+              </button>
+            ))}
+          </div>
+          {profitSummary && profitSlice.points.length >= 2 ? (
+            <p className="mb-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
+              {summaryWord}{' '}
+              <strong style={{ color: profitSummary.change >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                {signedInr(profitSummary.change)}
+              </strong>{' '}
+              {profitSlice.sinceFirstInvestment
+                ? `since first investment (${fmtDate(toMs(profitSlice.points[0].date))})`
+                : `in last ${rangeLabel}`}
+              {' · '}
+              {currentWord} now{' '}
+              <strong style={{ color: profitSummary.current >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                {signedInr(profitSummary.current)}
+                {profitSummary.currentPct != null &&
+                  ` (${profitSummary.currentPct >= 0 ? '+' : ''}${profitSummary.currentPct.toFixed(1)}% of invested)`}
+              </strong>
+            </p>
+          ) : null}
+          {profitSlice.points.length >= 2 && profitSlice.maxGapDays > 10 && (
+            <p className="mb-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+              NAV history has gaps in this range — showing the available days only, nothing filled in.
+            </p>
+          )}
+        </>
+      )}
 
       {mode === 'growth' && growthSeries.length >= 2 ? (
         <LineChart
           height={200}
           yFmt={(n) => inrShort(n)}
           tooltipYFmt={(n) => inr(n)}
-          xFmt={(ms) => new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })}
+          xFmt={fmtDate}
           showDiff={growthSeries.some((p) => p.invested != null)}
           series={[
             {
@@ -132,6 +206,35 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
               : []),
           ]}
         />
+      ) : mode === 'profit' ? (
+        profitSlice.points.length >= 2 ? (
+          <LineChart
+            height={200}
+            yFmt={(n) => inrShort(n)}
+            tooltipYFmt={(n) => signedInr(n)}
+            xFmt={fmtDate}
+            zeroBaseline
+            tooltipNote={(x) => {
+              const p = profitByMs.get(x)
+              if (!p || p.pct == null) return null
+              return `${p.pct >= 0 ? '+' : ''}${p.pct.toFixed(1)}% of invested on this day`
+            }}
+            series={[
+              {
+                label: 'Profit',
+                color: 'var(--success)',
+                area: true,
+                signSplit: true,
+                points: profitSlice.points.map((p) => ({ x: toMs(p.date), y: p.profit })),
+              },
+            ]}
+          />
+        ) : (
+          <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
+            Not enough daily profit history in this range yet — profit needs at least two NAV
+            days after your first investment. Try a longer range.
+          </p>
+        )
       ) : (
         <LineChart
           height={180}
