@@ -5,10 +5,9 @@ import { useNavHistories } from '../lib/useNavHistory'
 import { portfolioValueSeries, toMs } from '../lib/charts'
 import {
   PROFIT_RANGES,
-  profitDayDifference,
-  profitRangeSummary,
-  profitSeries,
-  sliceProfitRange,
+  dailyProfitSeries,
+  dailyProfitSummary,
+  sliceDailyProfitRange,
   type ProfitRange,
 } from '../lib/profitChart'
 import { LineChart } from './charts'
@@ -49,17 +48,17 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     return pts.filter((p) => p.date >= firstTxnDate)
   }, [holding, hist])
 
-  const fullProfit = useMemo(() => profitSeries(growthSeries), [growthSeries])
+  const fullProfit = useMemo(() => dailyProfitSeries(holding, hist), [holding, hist])
   const profitSlice = useMemo(
-    () => sliceProfitRange(fullProfit, range),
+    () => sliceDailyProfitRange(fullProfit, range),
     [fullProfit, range],
   )
   const profitSummary = useMemo(
-    () => profitRangeSummary(profitSlice.points),
+    () => dailyProfitSummary(profitSlice.points),
     [profitSlice],
   )
   const profitByMs = useMemo(() => {
-    const m = new Map<number, { date: string; profit: number; pct: number | null }>()
+    const m = new Map<number, { date: string; profit: number; navPct: number | null }>()
     for (const p of profitSlice.points) m.set(toMs(p.date), p)
     return m
   }, [profitSlice])
@@ -100,15 +99,14 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
   )
 
   const rangeLabel = PROFIT_RANGES.find((r) => r.id === range)?.label ?? range
-  const summaryWord = profitSummary && profitSummary.change < 0 ? 'Loss grew by' : 'Profit'
-  const currentWord = profitSummary && profitSummary.current < 0 ? 'Loss' : 'Profit'
+  const latestWord = profitSummary && profitSummary.latest < 0 ? 'Latest day loss' : 'Latest day'
 
   return (
     <div className="gt-chart">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <div className="text-sm" style={{ color: 'var(--text-secondary)' }}>
           {mode === 'growth' && <>Growth &amp; Profit/Loss</>}
-          {mode === 'profit' && <>Profit only — value minus invested, no principal</>}
+          {mode === 'profit' && <>Daily profit — each day&rsquo;s gain or loss, no principal</>}
           {mode === 'nav' && (
             <>
               NAV, last 12 months
@@ -154,25 +152,59 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
               </button>
             ))}
           </div>
-          {profitSummary && profitSlice.points.length >= 2 ? (
-            <p className="mb-2 text-sm" style={{ color: 'var(--text-secondary)' }}>
-              {summaryWord}{' '}
-              <strong style={{ color: profitSummary.change >= 0 ? 'var(--success)' : 'var(--error)' }}>
-                {signedInr(profitSummary.change)}
-              </strong>{' '}
-              {profitSlice.sinceFirstInvestment
-                ? `since first investment (${fmtDate(toMs(profitSlice.points[0].date))})`
-                : `in last ${rangeLabel}`}
-              {' · '}
-              {currentWord} now{' '}
-              <strong style={{ color: profitSummary.current >= 0 ? 'var(--success)' : 'var(--error)' }}>
-                {signedInr(profitSummary.current)}
-                {profitSummary.currentPct != null &&
-                  ` (${profitSummary.currentPct >= 0 ? '+' : ''}${profitSummary.currentPct.toFixed(1)}% of invested)`}
-              </strong>
-            </p>
+          {profitSummary && profitSlice.points.length >= 1 ? (
+            <div className="mb-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              <p>
+                {profitSummary.total >= 0 ? 'Total profit' : 'Total loss'}{' '}
+                {profitSlice.sinceFirstInvestment
+                  ? `since first investment (${fmtDate(toMs(profitSlice.points[0].date))})`
+                  : `in last ${rangeLabel}`}
+                {': '}
+                <strong style={{ color: profitSummary.total >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                  {signedInr(profitSummary.total)}
+                </strong>
+                {profitSummary.growthPct != null && (
+                  <>
+                    {' '}
+                    (
+                    <strong style={{ color: profitSummary.growthPct >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                      {profitSummary.growthPct >= 0 ? '+' : ''}
+                      {profitSummary.growthPct.toFixed(1)}%
+                    </strong>{' '}
+                    of holding value at period start)
+                  </>
+                )}
+                {' · '}
+                {latestWord}{' '}
+                <strong style={{ color: profitSummary.latest >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                  {signedInr(profitSummary.latest)}
+                </strong>
+              </p>
+              <p>
+                Best day {fmtDate(toMs(profitSummary.best.date))}{' '}
+                <strong style={{ color: profitSummary.best.profit >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                  {signedInr(profitSummary.best.profit)}
+                </strong>
+                {' · '}
+                Worst day {fmtDate(toMs(profitSummary.worst.date))}{' '}
+                <strong style={{ color: profitSummary.worst.profit >= 0 ? 'var(--success)' : 'var(--error)' }}>
+                  {signedInr(profitSummary.worst.profit)}
+                </strong>
+              </p>
+              <p>
+                {profitSummary.profitDays} profit {profitSummary.profitDays === 1 ? 'day' : 'days'}
+                {' · '}
+                {profitSummary.lossDays} loss {profitSummary.lossDays === 1 ? 'day' : 'days'}
+                {profitSummary.flatDays > 0 && (
+                  <>
+                    {' · '}
+                    {profitSummary.flatDays} flat {profitSummary.flatDays === 1 ? 'day' : 'days'}
+                  </>
+                )}
+              </p>
+            </div>
           ) : null}
-          {profitSlice.points.length >= 2 && profitSlice.maxGapDays > 10 && (
+          {profitSlice.points.length >= 1 && profitSlice.maxGapDays > 10 && (
             <p className="mb-2 text-xs" style={{ color: 'var(--text-muted)' }}>
               NAV history has gaps in this range — showing the available days only, nothing filled in.
             </p>
@@ -209,7 +241,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
           ]}
         />
       ) : mode === 'profit' ? (
-        profitSlice.points.length >= 2 ? (
+        profitSlice.points.length >= 1 ? (
           <LineChart
             height={200}
             yFmt={(n) => inrShort(n)}
@@ -218,43 +250,27 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
             zeroBaseline
             tooltipNote={(x) => {
               const p = profitByMs.get(x)
-              if (!p) return null
-              const diff = profitDayDifference(fullProfit, p.date)
-              if (p.pct == null && diff == null) return null
-              const rounded = diff == null ? null : Math.round(diff)
+              if (!p || p.navPct == null) return null
               return (
-                <>
-                  {p.pct != null && (
-                    <div>{`${p.pct >= 0 ? '+' : ''}${p.pct.toFixed(1)}% of invested on this day`}</div>
-                  )}
-                  {rounded != null &&
-                    (rounded === 0 ? (
-                      <div>No change vs previous day</div>
-                    ) : (
-                      <div
-                        className="font-semibold tabular-nums"
-                        style={{ color: rounded > 0 ? 'var(--success)' : 'var(--error)' }}
-                      >
-                        {rounded > 0 ? '▲' : '▼'} {signedInr(rounded)} vs previous day
-                      </div>
-                    ))}
-                </>
+                <div>{`NAV ${p.navPct >= 0 ? '+' : ''}${p.navPct.toFixed(2)}% that day`}</div>
               )
             }}
             series={[
               {
-                label: 'Profit',
+                label: 'Day profit',
                 color: 'var(--success)',
-                area: true,
+                bars: true,
                 signSplit: true,
+                positiveLabel: 'Day profit',
+                negativeLabel: 'Day loss',
                 points: profitSlice.points.map((p) => ({ x: toMs(p.date), y: p.profit })),
               },
             ]}
           />
         ) : (
           <p className="mt-2 text-sm leading-relaxed text-[var(--muted)]">
-            Not enough daily profit history in this range yet — profit needs at least two NAV
-            days after your first investment. Try a longer range.
+            Not enough daily profit history in this range yet — daily profit needs at least
+            two NAV days after your first investment. Try a longer range.
           </p>
         )
       ) : (

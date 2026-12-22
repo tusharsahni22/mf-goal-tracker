@@ -1,87 +1,159 @@
 import { describe, expect, it } from 'vitest'
 import {
-  profitDayDifference,
-  profitRangeSummary,
-  profitSeries,
-  sliceProfitRange,
+  dailyProfitSeries,
+  dailyProfitSummary,
+  sliceDailyProfitRange,
+  type DailyProfitPoint,
 } from '../profitChart'
-import type { ValuePoint } from '../charts'
+import type { Holding } from '../types'
+import type { NavPoint } from '../nav'
 
-const vp = (date: string, value: number, invested: number | null): ValuePoint => ({
-  date,
-  value,
-  invested,
+const holding = (over: Partial<Holding>): Holding => ({
+  id: 'h1',
+  name: 'Test Fund',
+  units: 1000,
+  invested: 100_000,
+  currentValue: 100_000,
+  snapshotDate: '2026-01-01',
+  source: 'cas',
+  transactions: [{ date: '2025-12-31', amount: 100_000, units: 1000, nav: 100 }],
+  ...over,
 })
 
-describe('profitSeries', () => {
-  it('profit is value minus invested, with % of invested', () => {
-    const pts = profitSeries([vp('2026-01-01', 110_000, 100_000), vp('2026-01-02', 95_000, 100_000)])
-    expect(pts[0].profit).toBe(10_000)
-    expect(pts[0].pct).toBeCloseTo(10)
-    expect(pts[1].profit).toBe(-5_000)
-    expect(pts[1].pct).toBeCloseTo(-5)
+const nav = (date: string, n: number): NavPoint => ({ date, nav: n })
+
+describe('dailyProfitSeries', () => {
+  it('each point is only that day\'s profit: units × NAV change, not cumulative', () => {
+    const pts = dailyProfitSeries(holding({}), [
+      nav('2026-01-01', 100),
+      nav('2026-01-02', 101), // +₹1 × 1000 units
+      nav('2026-01-03', 103), // +₹2 × 1000 units
+      nav('2026-01-04', 103), // flat day
+    ])
+    expect(pts.map((p) => p.profit)).toEqual([1000, 2000, 0])
+    expect(pts[0].navPct).toBeCloseTo(1)
+    expect(pts[1].navPct).toBeCloseTo(1.98, 2)
   })
 
-  it('a SIP addition does not fake a profit jump', () => {
-    // Day 2: ₹50,000 SIP lands at NAV — value and invested both rise ₹50k.
-    const pts = profitSeries([
-      vp('2026-01-01', 110_000, 100_000),
-      vp('2026-01-02', 160_000, 150_000),
-      vp('2026-01-03', 161_600, 150_000), // market +1% on the whole holding
+  it('a loss day is negative', () => {
+    const pts = dailyProfitSeries(holding({}), [nav('2026-01-01', 100), nav('2026-01-02', 98)])
+    expect(pts).toHaveLength(1)
+    expect(pts[0].profit).toBe(-2000)
+    expect(pts[0].navPct).toBeCloseTo(-2)
+  })
+
+  it('SIP purchase day earns nothing; new units earn from the next NAV move', () => {
+    // 1000 units held, SIP buys 500 more on 2 Jan (NAV 110 that day).
+    const h = holding({
+      units: 1500,
+      transactions: [
+        { date: '2025-12-31', amount: 100_000, units: 1000, nav: 100 },
+        { date: '2026-01-02', amount: 55_000, units: 500, nav: 110 },
+      ],
+    })
+    const pts = dailyProfitSeries(h, [
+      nav('2026-01-01', 100),
+      nav('2026-01-02', 110), // move earned by the original 1000 units only
+      nav('2026-01-03', 111), // now all 1500 units earn
+    ])
+    expect(pts[0].profit).toBe(10_000) // not 15,000 — SIP units excluded
+    expect(pts[1].profit).toBe(1500)
+  })
+
+  it('first purchase day has no profit point — nothing was held before it', () => {
+    const h = holding({
+      units: 500,
+      transactions: [{ date: '2026-01-02', amount: 50_000, units: 500, nav: 100 }],
+    })
+    const pts = dailyProfitSeries(h, [
+      nav('2026-01-01', 99),
+      nav('2026-01-02', 100), // bought this day: no day profit
+      nav('2026-01-03', 102), // first earning day
+    ])
+    expect(pts).toHaveLength(1)
+    expect(pts[0].date).toBe('2026-01-03')
+    expect(pts[0].profit).toBe(1000)
+  })
+
+  it('redemption day still earns the move; later days use reduced units', () => {
+    const h = holding({
+      units: 600,
+      transactions: [
+        { date: '2025-12-31', amount: 100_000, units: 1000, nav: 100 },
+        { date: '2026-01-02', amount: -44_000, units: -400, nav: 110 },
+      ],
+    })
+    const pts = dailyProfitSeries(h, [
+      nav('2026-01-01', 100),
+      nav('2026-01-02', 110), // all 1000 units earn up to redemption NAV
+      nav('2026-01-03', 111), // only remaining 600 earn
     ])
     expect(pts[0].profit).toBe(10_000)
-    expect(pts[1].profit).toBe(10_000) // unchanged by the SIP itself
-    expect(pts[2].profit).toBe(11_600)
+    expect(pts[1].profit).toBe(600)
   })
 
-  it('drops points with no invested basis and nulls % at zero invested', () => {
-    const pts = profitSeries([vp('2026-01-01', 100, null), vp('2026-01-02', 0, 0)])
-    expect(pts).toHaveLength(1)
-    expect(pts[0].pct).toBeNull()
+  it('a NAV glitch beyond ±50% counts as zero that day, next day is clean', () => {
+    const pts = dailyProfitSeries(holding({}), [
+      nav('2026-01-01', 100),
+      nav('2026-01-02', 10_000), // 100x restatement, not a market move
+      nav('2026-01-03', 10_100),
+    ])
+    expect(pts[0].profit).toBe(0)
+    expect(pts[0].navPct).toBe(0)
+    expect(pts[1].profit).toBe(100_000) // 1000 units × ₹100 on the new scale
+  })
+
+  it('no transactions: current units earn each day (manual holding)', () => {
+    const h = holding({ units: 200, transactions: [] })
+    const pts = dailyProfitSeries(h, [nav('2026-01-01', 50), nav('2026-01-02', 51)])
+    expect(pts[0].profit).toBe(200)
+  })
+
+  it('empty history gives empty series', () => {
+    expect(dailyProfitSeries(holding({}), [])).toEqual([])
+    expect(dailyProfitSeries(holding({}), [nav('2026-01-01', 100)])).toEqual([])
   })
 })
 
-describe('sliceProfitRange', () => {
-  const daily = (start: string, n: number) => {
-    const out: ValuePoint[] = []
+describe('sliceDailyProfitRange', () => {
+  const daily = (start: string, n: number): DailyProfitPoint[] => {
+    const out: DailyProfitPoint[] = []
     const t0 = Date.parse(start)
     for (let i = 0; i < n; i++) {
       const d = new Date(t0 + i * 24 * 3600 * 1000).toISOString().slice(0, 10)
-      out.push(vp(d, 100_000 + i * 100, 100_000))
+      out.push({ date: d, profit: 100, navPct: 0.1, valueAtPrevDay: 100_000 })
     }
-    return profitSeries(out)
+    return out
   }
 
-  it('1W keeps the last 7 days plus the boundary anchor point', () => {
+  it('1W keeps only the last 7 days of daily bars, no boundary anchor', () => {
     const all = daily('2026-12-01', 21) // ends 2026-12-21
-    const slice = sliceProfitRange(all, '1W')
+    const slice = sliceDailyProfitRange(all, '1W')
     expect(slice.sinceFirstInvestment).toBe(false)
-    // Anchor = last point on/before 14 Dec, then 15..21 Dec.
-    expect(slice.points[0].date).toBe('2026-12-14')
+    expect(slice.points[0].date).toBe('2026-12-15')
     expect(slice.points[slice.points.length - 1].date).toBe('2026-12-21')
-    expect(slice.points).toHaveLength(8)
+    expect(slice.points).toHaveLength(7)
   })
 
   it('range longer than history is labelled since first investment', () => {
     const all = daily('2026-06-01', 30)
-    const slice = sliceProfitRange(all, '5Y')
+    const slice = sliceDailyProfitRange(all, '5Y')
     expect(slice.sinceFirstInvestment).toBe(true)
     expect(slice.points).toHaveLength(30)
     expect(slice.points[0].date).toBe('2026-06-01')
   })
 
   it('reports the largest NAV gap so missing history can be labelled', () => {
-    const all = profitSeries([
-      vp('2026-01-01', 100_000, 100_000),
-      vp('2026-01-02', 100_100, 100_000),
-      vp('2026-03-01', 101_000, 100_000),
-    ])
-    const slice = sliceProfitRange(all, '1Y')
+    const pts: DailyProfitPoint[] = [
+      { date: '2026-01-02', profit: 10, navPct: 0.1, valueAtPrevDay: 10_000 },
+      { date: '2026-03-01', profit: 20, navPct: 0.2, valueAtPrevDay: 10_010 },
+    ]
+    const slice = sliceDailyProfitRange(pts, '1Y')
     expect(slice.maxGapDays).toBeGreaterThan(50)
   })
 
   it('empty series slices to empty', () => {
-    expect(sliceProfitRange([], '1Y')).toEqual({
+    expect(sliceDailyProfitRange([], '1Y')).toEqual({
       points: [],
       sinceFirstInvestment: false,
       maxGapDays: 0,
@@ -89,43 +161,64 @@ describe('sliceProfitRange', () => {
   })
 })
 
-describe('profitRangeSummary', () => {
-  it('change is last minus first profit; current carries latest %', () => {
-    const pts = profitSeries([
-      vp('2025-12-22', 105_000, 100_000),
-      vp('2026-12-22', 130_000, 110_000),
-    ])
-    const s = profitRangeSummary(pts)
-    expect(s?.change).toBe(15_000)
-    expect(s?.current).toBe(20_000)
-    expect(s?.currentPct).toBeCloseTo((20_000 / 110_000) * 100)
+describe('dailyProfitSummary', () => {
+  it('total is the sum of daily profits in range; latest is the last day', () => {
+    const pts: DailyProfitPoint[] = [
+      { date: '2026-12-15', profit: 500, navPct: 0.5, valueAtPrevDay: 100_000 },
+      { date: '2026-12-16', profit: -200, navPct: -0.2, valueAtPrevDay: 100_500 },
+      { date: '2026-12-17', profit: 457, navPct: 0.4, valueAtPrevDay: 100_300 },
+    ]
+    const s = dailyProfitSummary(pts)
+    expect(s?.total).toBe(757)
+    expect(s?.latest).toBe(457)
+    expect(s?.latestDate).toBe('2026-12-17')
+  })
+
+  it('period aggregates: growth % vs value at period start, best/worst day, day counts', () => {
+    const pts: DailyProfitPoint[] = [
+      { date: '2026-12-15', profit: 500, navPct: 0.5, valueAtPrevDay: 100_000 },
+      { date: '2026-12-16', profit: -200, navPct: -0.2, valueAtPrevDay: 100_500 },
+      { date: '2026-12-17', profit: 0, navPct: 0, valueAtPrevDay: 100_300 },
+      { date: '2026-12-18', profit: 457, navPct: 0.4, valueAtPrevDay: 100_300 },
+    ]
+    const s = dailyProfitSummary(pts)
+    expect(s?.total).toBe(757)
+    // 757 ÷ ₹1,00,000 value at period start
+    expect(s?.growthPct).toBeCloseTo(0.757, 3)
+    expect(s?.best).toEqual({ date: '2026-12-15', profit: 500 })
+    expect(s?.worst).toEqual({ date: '2026-12-16', profit: -200 })
+    expect(s?.profitDays).toBe(2)
+    expect(s?.lossDays).toBe(1)
+    expect(s?.flatDays).toBe(1)
+  })
+
+  it('loss period: negative total and growth %, worst day is the biggest loss', () => {
+    const pts: DailyProfitPoint[] = [
+      { date: '2026-12-15', profit: -800, navPct: -0.8, valueAtPrevDay: 100_000 },
+      { date: '2026-12-16', profit: -224, navPct: -0.2, valueAtPrevDay: 99_200 },
+    ]
+    const s = dailyProfitSummary(pts)
+    expect(s?.total).toBe(-1024)
+    expect(s?.growthPct).toBeCloseTo(-1.024, 3)
+    expect(s?.worst).toEqual({ date: '2026-12-15', profit: -800 })
+    expect(s?.best).toEqual({ date: '2026-12-16', profit: -224 })
+    expect(s?.profitDays).toBe(0)
+    expect(s?.lossDays).toBe(2)
+  })
+
+  it('growth % is null when the period-start value is unknown', () => {
+    const pts: DailyProfitPoint[] = [
+      { date: '2026-12-15', profit: 100, navPct: 0.1, valueAtPrevDay: 0 },
+    ]
+    expect(dailyProfitSummary(pts)?.growthPct).toBeNull()
+  })
+
+  it('series carries valueAtPrevDay for the growth basis', () => {
+    const pts = dailyProfitSeries(holding({}), [nav('2026-01-01', 100), nav('2026-01-02', 101)])
+    expect(pts[0].valueAtPrevDay).toBe(100_000) // 1000 units × ₹100
   })
 
   it('null for empty', () => {
-    expect(profitRangeSummary([])).toBeNull()
-  })
-})
-
-describe('profitDayDifference', () => {
-  const pts = profitSeries([
-    vp('2026-12-05', 106_500, 100_000), // profit +6,500
-    vp('2026-12-07', 106_805, 100_000), // profit +6,805 (weekend gap)
-    vp('2026-12-08', 106_805, 100_000), // flat
-    vp('2026-12-09', 105_000, 100_000), // profit +5,000
-  ])
-
-  it('difference is vs previous available day, across gaps', () => {
-    expect(profitDayDifference(pts, '2026-12-07')).toBe(305)
-    expect(profitDayDifference(pts, '2026-12-09')).toBe(-1_805)
-  })
-
-  it('flat day is zero', () => {
-    expect(profitDayDifference(pts, '2026-12-08')).toBe(0)
-  })
-
-  it('null for first day and unknown date — line omitted honestly', () => {
-    expect(profitDayDifference(pts, '2026-12-05')).toBeNull()
-    expect(profitDayDifference(pts, '2026-12-06')).toBeNull()
-    expect(profitDayDifference([], '2026-12-07')).toBeNull()
+    expect(dailyProfitSummary([])).toBeNull()
   })
 })

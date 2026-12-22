@@ -85,6 +85,16 @@ export interface ChartSeries {
    * chart floor. `color` is then only the legend/tooltip dot fallback.
    */
   signSplit?: boolean
+  /**
+   * Daily bars from the zero line instead of a line — one bar per point,
+   * green above zero / red below with signSplit. For per-day values
+   * (daily profit) where connecting days with a line would imply a
+   * running total that does not exist.
+   */
+  bars?: boolean
+  /** Tooltip/legend words for signSplit series (defaults Profit/Loss). */
+  positiveLabel?: string
+  negativeLabel?: string
 }
 
 function pointAtX(points: { x: number; y: number }[], targetX: number): { x: number; y: number } | null {
@@ -296,6 +306,41 @@ export function LineChart({
           )}
           {series.map((s) => {
             if (s.points.length === 0) return null
+            if (s.bars) {
+              // One bar per day from the zero line. Width follows point
+              // spacing: wide readable bars for 1W/1M, thin daily spikes
+              // for 1Y+ — same chart, honest density.
+              let spacing = w - padL - padR
+              for (let i = 1; i < s.points.length; i++) {
+                spacing = Math.min(spacing, X(s.points[i].x) - X(s.points[i - 1].x))
+              }
+              const barW = Math.max(1, Math.min(18, spacing * 0.7))
+              return (
+                <g key={s.label}>
+                  {s.points.map((p) => {
+                    const col = s.signSplit
+                      ? p.y >= 0
+                        ? 'var(--success)'
+                        : 'var(--error)'
+                      : s.color
+                    const top = Math.min(Y(p.y), Y(0))
+                    const hgt = Math.max(1, Math.abs(Y(p.y) - Y(0)))
+                    return (
+                      <rect
+                        key={p.x}
+                        x={X(p.x) - barW / 2}
+                        y={top}
+                        width={barW}
+                        height={hgt}
+                        rx={Math.min(3, barW / 2)}
+                        fill={col}
+                        opacity={selX == null || selX === p.x ? 1 : 0.55}
+                      />
+                    )
+                  })}
+                </g>
+              )
+            }
             if (s.signSplit) {
               // Split the polyline at zero crossings: green above zero, red
               // below, area filled to the zero line in the matching soft tint.
@@ -421,7 +466,13 @@ export function LineChart({
                 <div key={s.label} className="flex items-center justify-between gap-3">
                   <span className="flex min-w-0 items-center gap-1.5" style={{ color: 'var(--text-secondary)' }}>
                     <span className="inline-block h-2 w-2 shrink-0 rounded-full" style={{ background: col }} />
-                    <span className="truncate">{s.signSplit ? (pt.y >= 0 ? 'Profit' : 'Loss') : s.label}</span>
+                    <span className="truncate">
+                      {s.signSplit
+                        ? pt.y >= 0
+                          ? s.positiveLabel ?? 'Profit'
+                          : s.negativeLabel ?? 'Loss'
+                        : s.label}
+                    </span>
                   </span>
                   <span
                     className="font-semibold tabular-nums"
@@ -460,11 +511,11 @@ export function LineChart({
             ? [
                 <span key={`${s.label}-pos`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                   <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--success)' }} />
-                  Profit (above ₹0)
+                  {s.positiveLabel ?? 'Profit'} (above ₹0)
                 </span>,
                 <span key={`${s.label}-neg`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                   <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--error)' }} />
-                  Loss (below ₹0)
+                  {s.negativeLabel ?? 'Loss'} (below ₹0)
                 </span>,
               ]
             : [

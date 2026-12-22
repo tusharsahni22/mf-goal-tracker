@@ -1,12 +1,18 @@
-import type { ValuePoint } from './charts'
-import { toMs } from './charts'
+import type { Holding } from './types'
+import type { NavPoint } from './nav'
+import { toMs, unitsOnDate } from './charts'
 
 /**
- * Profit-only chart series (owner request, 22 Dec 2026): daily profit =
- * value − cumulative invested cost basis, with NO principal line. Because
- * invested is the FIFO cost basis of units still held, a SIP addition moves
- * value and invested by the same amount on the day it lands, so it cannot
- * fake a profit jump — only market movement changes the profit line.
+ * Daily-profit chart series (owner request, 22 Dec 2026): each point is
+ * ONLY that day's profit — units held × (NAV that day − NAV previous
+ * available day) — never the entire cumulative profit, and no principal.
+ *
+ * Convention: the units that earn a day's NAV move are the units held at
+ * the PREVIOUS NAV day. Units bought on/after that day (SIP day included)
+ * earn only from the next NAV move, so a purchase can never fake a profit
+ * day; units redeemed after the previous NAV day still earn the move up
+ * to their redemption NAV, then stop. A NAV move beyond ±50% is a data
+ * glitch/restatement (fault 29), counted as 0 for that day.
  */
 
 export type ProfitRange = '1W' | '1M' | '1Y' | '3Y' | '5Y'
@@ -19,35 +25,47 @@ export const PROFIT_RANGES: { id: ProfitRange; label: string; days: number }[] =
   { id: '5Y', label: '5Y', days: 365 * 5 },
 ]
 
-export interface ProfitPoint {
+export interface DailyProfitPoint {
   date: string // YYYY-MM-DD
-  /** value − invested cost basis, in ₹. Negative means loss. */
+  /** That day's profit in ₹: units held at previous NAV day × NAV change.
+   *  Negative means a loss day. */
   profit: number
-  /** Profit as % of invested cost basis; null when nothing invested. */
-  pct: number | null
+  /** NAV move that day in %; null when the previous NAV is unusable. */
+  navPct: number | null
+  /** Holding value (₹) at the previous NAV day — units held then × that
+   *  day's NAV. The first point's value is the period-start value the
+   *  growth % is measured against. */
+  valueAtPrevDay: number
 }
 
-/** Daily profit points from value/invested points. Points with no invested
- *  basis (no transactions) are dropped — profit is unknowable there. */
-export function profitSeries(points: ValuePoint[]): ProfitPoint[] {
-  const out: ProfitPoint[] = []
-  for (const p of points) {
-    if (p.invested == null) continue
-    const profit = p.value - p.invested
+/** Daily profit points from a holding and its NAV history (oldest first).
+ *  Days with no units held at the previous NAV day are skipped — there was
+ *  nothing invested to gain or lose that day. */
+export function dailyProfitSeries(holding: Holding, history: NavPoint[]): DailyProfitPoint[] {
+  const rows = history.filter((p) => p && p.date && Number.isFinite(p.nav) && p.nav > 0)
+  const deduped = rows.filter((p, i) => i === rows.length - 1 || rows[i + 1].date !== p.date)
+  const out: DailyProfitPoint[] = []
+  for (let i = 1; i < deduped.length; i++) {
+    const prev = deduped[i - 1]
+    const curr = deduped[i]
+    const units = unitsOnDate(holding, prev.date)
+    if (units <= 0) continue
+    const rawPct = (curr.nav / prev.nav - 1) * 100
+    const glitch = Math.abs(rawPct) > 50
     out.push({
-      date: p.date,
-      profit,
-      pct: p.invested > 0 ? (profit / p.invested) * 100 : null,
+      date: curr.date,
+      profit: glitch ? 0 : units * (curr.nav - prev.nav),
+      navPct: glitch ? 0 : rawPct,
+      valueAtPrevDay: units * prev.nav,
     })
   }
   return out
 }
 
-export interface ProfitRangeSlice {
-  /** Points to draw, oldest first. Includes the last point on/before the
-   *  range start as an anchor when one exists, so the line and the range
-   *  change start from the true profit at the range boundary. */
-  points: ProfitPoint[]
+export interface DailyProfitRangeSlice {
+  /** Daily points inside the range, oldest first. No boundary anchor —
+   *  each bar is one day's profit, so days outside the range stay out. */
+  points: DailyProfitPoint[]
   /** True when the holding's history is shorter than the range, so the
    *  chart actually starts at the first investment, not the range start. */
   sinceFirstInvestment: boolean
@@ -57,21 +75,18 @@ export interface ProfitRangeSlice {
   maxGapDays: number
 }
 
-/** Slice the profit series to a range ending at the latest point. */
-export function sliceProfitRange(all: ProfitPoint[], range: ProfitRange): ProfitRangeSlice {
+/** Slice the daily profit series to a range ending at the latest point. */
+export function sliceDailyProfitRange(
+  all: DailyProfitPoint[],
+  range: ProfitRange,
+): DailyProfitRangeSlice {
   if (all.length === 0) return { points: [], sinceFirstInvestment: false, maxGapDays: 0 }
   const days = PROFIT_RANGES.find((r) => r.id === range)?.days ?? 365
   const lastMs = toMs(all[all.length - 1].date)
   const cutoffMs = lastMs - days * 24 * 3600 * 1000
 
-  let anchorIdx = -1
-  for (let i = 0; i < all.length; i++) {
-    if (toMs(all[i].date) <= cutoffMs) anchorIdx = i
-    else break
-  }
-  const startIdx = anchorIdx >= 0 ? anchorIdx : 0
-  const points = all.slice(startIdx)
-  const sinceFirstInvestment = anchorIdx < 0
+  const points = all.filter((p) => toMs(p.date) > cutoffMs)
+  const sinceFirstInvestment = !all.some((p) => toMs(p.date) <= cutoffMs)
 
   let maxGapDays = 0
   for (let i = 1; i < points.length; i++) {
@@ -81,35 +96,54 @@ export function sliceProfitRange(all: ProfitPoint[], range: ProfitRange): Profit
   return { points, sinceFirstInvestment, maxGapDays }
 }
 
-/**
- * Day-over-day profit difference for the tooltip (owner request, 22 Dec
- * 2026: "also add difference"): profit on `date` minus profit on the
- * previous available day in the series. Null when there is no previous
- * day (first point, or date not in series) — the UI omits the line
- * honestly instead of inventing a comparison.
- */
-export function profitDayDifference(points: ProfitPoint[], date: string): number | null {
-  const idx = points.findIndex((p) => p.date === date)
-  if (idx <= 0) return null
-  return points[idx].profit - points[idx - 1].profit
+export interface DailyProfitSummary {
+  /** Sum of the daily profits inside the drawn range, in ₹. Negative
+   *  means the period lost money overall. */
+  total: number
+  /** Latest day's profit in the range, in ₹. */
+  latest: number
+  /** Date of that latest day (YYYY-MM-DD). */
+  latestDate: string
+  /** Total as % of the holding value at the period start (first point's
+   *  valueAtPrevDay). Null when that start value is unknown/zero. */
+  growthPct: number | null
+  /** Best (largest profit) day in the period. */
+  best: { date: string; profit: number }
+  /** Worst (largest loss) day in the period. */
+  worst: { date: string; profit: number }
+  /** Days in the period that made money / lost money / were flat. */
+  profitDays: number
+  lossDays: number
+  flatDays: number
 }
 
-export interface ProfitRangeSummary {
-  /** Change in total profit across the drawn range, in ₹. */
-  change: number
-  /** Latest total profit, in ₹. */
-  current: number
-  /** Latest profit as % of invested; null when nothing invested. */
-  currentPct: number | null
-}
-
-export function profitRangeSummary(points: ProfitPoint[]): ProfitRangeSummary | null {
+export function dailyProfitSummary(points: DailyProfitPoint[]): DailyProfitSummary | null {
   if (points.length === 0) return null
-  const first = points[0]
   const last = points[points.length - 1]
+  const total = points.reduce((s, p) => s + p.profit, 0)
+  const startValue = points[0].valueAtPrevDay
+  let best = points[0]
+  let worst = points[0]
+  let profitDays = 0
+  let lossDays = 0
+  let flatDays = 0
+  for (const p of points) {
+    if (p.profit > best.profit) best = p
+    if (p.profit < worst.profit) worst = p
+    if (p.profit > 0) profitDays++
+    else if (p.profit < 0) lossDays++
+    else flatDays++
+  }
   return {
-    change: last.profit - first.profit,
-    current: last.profit,
-    currentPct: last.pct,
+    total,
+    latest: last.profit,
+    latestDate: last.date,
+    growthPct:
+      Number.isFinite(startValue) && startValue > 0 ? (total / startValue) * 100 : null,
+    best: { date: best.date, profit: best.profit },
+    worst: { date: worst.date, profit: worst.profit },
+    profitDays,
+    lossDays,
+    flatDays,
   }
 }

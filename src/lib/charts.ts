@@ -31,7 +31,7 @@ function txUnits(t: NonNullable<Holding['transactions']>[number]): number {
 }
 
 /** Units held for a holding on a given date (YYYY-MM-DD), accounting for CAS transactions. */
-function unitsOnDate(h: Holding, date: string): number {
+export function unitsOnDate(h: Holding, date: string): number {
   const currentUnits = h.units ?? 0
   const txns = h.transactions ?? []
   if (txns.length === 0) return currentUnits
