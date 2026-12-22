@@ -4,6 +4,7 @@ import {
   PROFIT_RANGES,
   dailyProfitSeries,
   dailyProfitSummary,
+  profitLegendParts,
   sliceDailyProfitRange,
   type DailyProfitPoint,
 } from '../profitChart'
@@ -298,5 +299,83 @@ describe('round 3 — ranges, honest labels, stale-selection guard', () => {
     // LineChart itself resets its selected index when the series changes.
     expect(charts).toContain('seriesSig')
     expect(charts).toContain('setSel(null)')
+  })
+})
+
+describe('legend totals (owner, 22 Dec 2026 — legend must not read as stuck ₹0)', () => {
+  const pt = (date: string, profit: number): DailyProfitPoint => ({
+    date,
+    profit,
+    navPct: 0,
+    valueAtPrevDay: 100_000,
+  })
+
+  it('profitTotal/lossTotal split the period total by sign and add back to it', () => {
+    const s = dailyProfitSummary([
+      pt('2026-12-15', -1124),
+      pt('2026-12-16', 951),
+      pt('2026-12-17', 154),
+      pt('2026-12-18', -199),
+      pt('2026-12-19', 0),
+    ])
+    expect(s?.profitTotal).toBe(1105)
+    expect(s?.lossTotal).toBe(-1323)
+    expect((s?.profitTotal ?? 0) + (s?.lossTotal ?? 0)).toBe(s?.total)
+  })
+
+  it('legend strip shows day counts + totals for the selected period', () => {
+    const s = dailyProfitSummary([pt('2026-12-16', 951), pt('2026-12-17', -1124)])
+    expect(s && profitLegendParts(s)).toEqual({
+      positive: { words: 'Profit days', count: 1, amount: '+₹951' },
+      negative: { words: 'Loss days', count: 1, amount: '−₹1,124' },
+    })
+  })
+
+  it('all-profit period (liquid fund): symmetric "Loss days 0 · ₹0"', () => {
+    const s = dailyProfitSummary([pt('2026-12-20', 199), pt('2026-12-21', 93)])
+    expect(s?.lossTotal).toBe(0)
+    expect(s && profitLegendParts(s)).toEqual({
+      positive: { words: 'Profit days', count: 2, amount: '+₹292' },
+      negative: { words: 'Loss days', count: 0, amount: '₹0' },
+    })
+  })
+
+  it('all-loss period: symmetric "Profit days 0 · ₹0"', () => {
+    const s = dailyProfitSummary([pt('2026-12-20', -500), pt('2026-12-21', -93)])
+    expect(s?.profitTotal).toBe(0)
+    expect(s && profitLegendParts(s)).toEqual({
+      positive: { words: 'Profit days', count: 0, amount: '₹0' },
+      negative: { words: 'Loss days', count: 2, amount: '−₹593' },
+    })
+  })
+
+  it('legend totals recompute per range', () => {
+    const all: DailyProfitPoint[] = []
+    const t0 = Date.parse('2026-11-22')
+    for (let i = 0; i < 30; i++) {
+      all.push(pt(new Date(t0 + i * 24 * 3600 * 1000).toISOString().slice(0, 10), i < 23 ? -100 : 50))
+    }
+    const w = dailyProfitSummary(sliceDailyProfitRange(all, '1W').points)
+    const m = dailyProfitSummary(sliceDailyProfitRange(all, '1M').points)
+    expect(w && profitLegendParts(w).negative).toEqual({ words: 'Loss days', count: 0, amount: '₹0' })
+    expect(m && profitLegendParts(m).negative).toEqual({ words: 'Loss days', count: 23, amount: '−₹2,300' })
+    expect(m && profitLegendParts(m).positive).toEqual({ words: 'Profit days', count: 7, amount: '+₹350' })
+  })
+})
+
+describe('legend strip fit at phone width', () => {
+  const pt = (date: string, profit: number): DailyProfitPoint => ({
+    date,
+    profit,
+    navPct: 0,
+    valueAtPrevDay: 100_000,
+  })
+
+  it('5-digit totals go compact so both halves fit one row', () => {
+    const s = dailyProfitSummary([pt('2026-12-16', 12_345), pt('2026-12-17', -10_500)])
+    expect(s && profitLegendParts(s)).toEqual({
+      positive: { words: 'Profit days', count: 1, amount: '+₹12.3k' },
+      negative: { words: 'Loss days', count: 1, amount: '−₹10.5k' },
+    })
   })
 })

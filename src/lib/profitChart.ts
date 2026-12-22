@@ -1,6 +1,7 @@
 import type { Holding } from './types'
 import type { NavPoint } from './nav'
 import { toMs, unitsOnDate } from './charts'
+import { inrShort, signedInr } from './format'
 
 /**
  * Daily-profit chart series (owner request, 22 Dec 2026): each point is
@@ -118,6 +119,12 @@ export interface DailyProfitSummary {
   profitDays: number
   lossDays: number
   flatDays: number
+  /** Sum of the profit days only, in ₹ (≥ 0). Shown in the chart legend
+   *  so it carries a real period total, never a bare "₹0". */
+  profitTotal: number
+  /** Sum of the loss days only, in ₹ (≤ 0). 0 only when there were no
+   *  loss days — the legend then says "No loss days" instead. */
+  lossTotal: number
 }
 
 export function dailyProfitSummary(points: DailyProfitPoint[]): DailyProfitSummary | null {
@@ -130,12 +137,18 @@ export function dailyProfitSummary(points: DailyProfitPoint[]): DailyProfitSumma
   let profitDays = 0
   let lossDays = 0
   let flatDays = 0
+  let profitTotal = 0
+  let lossTotal = 0
   for (const p of points) {
     if (p.profit > best.profit) best = p
     if (p.profit < worst.profit) worst = p
-    if (p.profit > 0) profitDays++
-    else if (p.profit < 0) lossDays++
-    else flatDays++
+    if (p.profit > 0) {
+      profitDays++
+      profitTotal += p.profit
+    } else if (p.profit < 0) {
+      lossDays++
+      lossTotal += p.profit
+    } else flatDays++
   }
   return {
     total,
@@ -150,5 +163,47 @@ export function dailyProfitSummary(points: DailyProfitPoint[]): DailyProfitSumma
     profitDays,
     lossDays,
     flatDays,
+    profitTotal,
+    lossTotal,
+  }
+}
+
+/**
+ * Legend strip under the Profit chart (owner, 22 Dec 2026): the old
+ * "Day profit (> ₹0) · Day loss (< ₹0)" read as values stuck at zero.
+ * The strip is now the chart key with real numbers — two balanced
+ * halves, day count + total for each side of the selected period:
+ * "● Profit days 2 · +₹1,050   ● Loss days 3 · −₹2,080".
+ * Symmetric even when a side is empty ("Loss days 0 · ₹0" beside a
+ * 0 count reads as a true total, not a stuck value).
+ */
+export interface ProfitLegendSide {
+  words: string
+  count: number
+  /** Signed total for that side, formatted (₹0 when count is 0). */
+  amount: string
+}
+
+/** Exact ₹ up to ₹9,999; compact (₹12.3k) above that so both halves
+ *  always fit one row at phone width. The summary above the chart
+ *  keeps the exact period total. */
+const legendAmount = (n: number): string =>
+  Math.abs(n) >= 10_000 ? `${n > 0 ? '+' : ''}${inrShort(n)}` : signedInr(n)
+
+export function profitLegendParts(summary: DailyProfitSummary): {
+  positive: ProfitLegendSide
+  negative: ProfitLegendSide
+} {
+  return {
+    positive: {
+      words: 'Profit days',
+      count: summary.profitDays,
+      amount: legendAmount(summary.profitTotal),
+    },
+    negative: {
+      words: 'Loss days',
+      count: summary.lossDays,
+      amount: legendAmount(summary.lossTotal),
+    },
   }
 }

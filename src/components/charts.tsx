@@ -96,6 +96,21 @@ export interface ChartSeries {
   /** Tooltip/legend words for signSplit series (defaults Profit/Loss). */
   positiveLabel?: string
   negativeLabel?: string
+  /**
+   * Legend strip content for each signSplit side, overriding the
+   * default "Profit (> ₹0)" / "Loss (< ₹0)". The Profit chart passes
+   * the selected period's day count + total per side, rendered as two
+   * balanced halves with the numbers bold.
+   */
+  positiveLegend?: ChartLegendSide
+  negativeLegend?: ChartLegendSide
+}
+
+export interface ChartLegendSide {
+  words: string
+  count: number
+  /** Pre-formatted signed amount, e.g. "+₹1,050" / "−₹2,080" / "₹0". */
+  amount: string
 }
 
 function pointAtX(points: { x: number; y: number }[], targetX: number): { x: number; y: number } | null {
@@ -581,21 +596,39 @@ export function LineChart({
           </div>
         )}
       </div>
-      <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1">
+      <div className="mt-2 flex items-center gap-x-2">
         {series.flatMap((s) =>
           s.signSplit
             ? [
-                <span key={`${s.label}-pos`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--success)' }} />
-                  {s.positiveLabel ?? 'Profit'} (&gt; ₹0)
+                <span key={`${s.label}-pos`} className="flex min-w-0 flex-1 items-center justify-center gap-1 text-[11px] whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: 'var(--success)' }} />
+                  {s.positiveLegend ? (
+                    <>
+                      {s.positiveLegend.words}{' '}
+                      <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>{s.positiveLegend.count}</strong>
+                      <span aria-hidden="true">·</span>
+                      <strong className="tabular-nums" style={{ color: 'var(--success)' }}>{s.positiveLegend.amount}</strong>
+                    </>
+                  ) : (
+                    `${s.positiveLabel ?? 'Profit'} (> ₹0)`
+                  )}
                 </span>,
-                <span key={`${s.label}-neg`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--error)' }} />
-                  {s.negativeLabel ?? 'Loss'} (&lt; ₹0)
+                <span key={`${s.label}-neg`} className="flex min-w-0 flex-1 items-center justify-center gap-1 text-[11px] whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-block h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: 'var(--error)' }} />
+                  {s.negativeLegend ? (
+                    <>
+                      {s.negativeLegend.words}{' '}
+                      <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>{s.negativeLegend.count}</strong>
+                      <span aria-hidden="true">·</span>
+                      <strong className="tabular-nums" style={{ color: 'var(--error)' }}>{s.negativeLegend.amount}</strong>
+                    </>
+                  ) : (
+                    `${s.negativeLabel ?? 'Loss'} (< ₹0)`
+                  )}
                 </span>,
               ]
             : [
-                <span key={s.label} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                <span key={s.label} className="flex flex-1 items-center justify-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                   <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: s.color }} />
                   {s.label}
                 </span>,

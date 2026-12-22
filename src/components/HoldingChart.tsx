@@ -7,6 +7,7 @@ import {
   PROFIT_RANGES,
   dailyProfitSeries,
   dailyProfitSummary,
+  profitLegendParts,
   sliceDailyProfitRange,
   type ProfitRange,
 } from '../lib/profitChart'
@@ -229,17 +230,14 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
                   {signedInr(profitSummary.worst.profit)}
                 </strong>
               </p>
-              <p>
-                {profitSummary.profitDays} profit {profitSummary.profitDays === 1 ? 'day' : 'days'}
-                {' · '}
-                {profitSummary.lossDays} loss {profitSummary.lossDays === 1 ? 'day' : 'days'}
-                {profitSummary.flatDays > 0 && (
-                  <>
-                    {' · '}
-                    {profitSummary.flatDays} flat {profitSummary.flatDays === 1 ? 'day' : 'days'}
-                  </>
-                )}
-              </p>
+              {/* Profit/loss day counts live in the legend strip under
+                  the chart (with totals) — not repeated here. Flat days
+                  have no legend side, so they stay as a note. */}
+              {profitSummary.flatDays > 0 && (
+                <p>
+                  {profitSummary.flatDays} flat {profitSummary.flatDays === 1 ? 'day' : 'days'} in this period
+                </p>
+              )}
             </div>
           ) : null}
           {profitSlice.points.length >= 1 && profitSlice.maxGapDays > 10 && (
@@ -308,6 +306,14 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
                 signSplit: true,
                 positiveLabel: 'Day profit',
                 negativeLabel: 'Day loss',
+                // Legend strip = chart key with real numbers: day
+                // count + total per side, recomputed per range.
+                ...(profitSummary
+                  ? {
+                      positiveLegend: profitLegendParts(profitSummary).positive,
+                      negativeLegend: profitLegendParts(profitSummary).negative,
+                    }
+                  : {}),
                 points: profitSlice.points.map((p) => ({ x: toMs(p.date), y: p.profit })),
               },
             ]}
