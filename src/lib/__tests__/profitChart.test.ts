@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
 import {
+  PROFIT_RANGES,
   dailyProfitSeries,
   dailyProfitSummary,
   sliceDailyProfitRange,
@@ -137,7 +139,7 @@ describe('sliceDailyProfitRange', () => {
 
   it('range longer than history is labelled since first investment', () => {
     const all = daily('2026-06-01', 30)
-    const slice = sliceDailyProfitRange(all, '5Y')
+    const slice = sliceDailyProfitRange(all, '3M')
     expect(slice.sinceFirstInvestment).toBe(true)
     expect(slice.points).toHaveLength(30)
     expect(slice.points[0].date).toBe('2026-06-01')
@@ -148,12 +150,12 @@ describe('sliceDailyProfitRange', () => {
       { date: '2026-01-02', profit: 10, navPct: 0.1, valueAtPrevDay: 10_000 },
       { date: '2026-03-01', profit: 20, navPct: 0.2, valueAtPrevDay: 10_010 },
     ]
-    const slice = sliceDailyProfitRange(pts, '1Y')
+    const slice = sliceDailyProfitRange(pts, '3M')
     expect(slice.maxGapDays).toBeGreaterThan(50)
   })
 
   it('empty series slices to empty', () => {
-    expect(sliceDailyProfitRange([], '1Y')).toEqual({
+    expect(sliceDailyProfitRange([], '1W')).toEqual({
       points: [],
       sinceFirstInvestment: false,
       maxGapDays: 0,
@@ -220,5 +222,81 @@ describe('dailyProfitSummary', () => {
 
   it('null for empty', () => {
     expect(dailyProfitSummary([])).toBeNull()
+  })
+})
+
+describe('round 3 — ranges, honest labels, stale-selection guard', () => {
+  it('ranges are only 1W / 1M / 3M (owner, 22 Dec 2026)', () => {
+    expect(PROFIT_RANGES.map((r) => r.id)).toEqual(['1W', '1M', '3M'])
+    expect(PROFIT_RANGES.map((r) => r.days)).toEqual([7, 30, 90])
+  })
+
+  it('3M keeps the last 90 days', () => {
+    const all: DailyProfitPoint[] = []
+    const t0 = Date.parse('2026-09-01')
+    for (let i = 0; i < 120; i++) {
+      all.push({
+        date: new Date(t0 + i * 24 * 3600 * 1000).toISOString().slice(0, 10),
+        profit: 10,
+        navPct: 0.1,
+        valueAtPrevDay: 100_000,
+      })
+    }
+    const slice = sliceDailyProfitRange(all, '3M')
+    expect(slice.points).toHaveLength(90)
+    expect(slice.sinceFirstInvestment).toBe(false)
+  })
+
+  it('all-profit period: "Lowest day", never "Worst day" for a +₹93 day', () => {
+    const s = dailyProfitSummary([
+      { date: '2026-12-20', profit: 199, navPct: 0.04, valueAtPrevDay: 500_000 },
+      { date: '2026-12-21', profit: 93, navPct: 0.02, valueAtPrevDay: 500_199 },
+    ])
+    expect(s?.bestLabel).toBe('Best day')
+    expect(s?.worstLabel).toBe('Lowest day')
+    expect(s?.worst.profit).toBe(93)
+  })
+
+  it('all-loss period: "Highest day", never "Best day" for a loss', () => {
+    const s = dailyProfitSummary([
+      { date: '2026-12-20', profit: -500, navPct: -0.1, valueAtPrevDay: 500_000 },
+      { date: '2026-12-21', profit: -93, navPct: -0.02, valueAtPrevDay: 499_500 },
+    ])
+    expect(s?.bestLabel).toBe('Highest day')
+    expect(s?.worstLabel).toBe('Worst day')
+  })
+
+  it('summary recomputes per range — values update on chip switch', () => {
+    const all: DailyProfitPoint[] = []
+    const t0 = Date.parse('2026-11-22')
+    for (let i = 0; i < 30; i++) {
+      all.push({
+        date: new Date(t0 + i * 24 * 3600 * 1000).toISOString().slice(0, 10),
+        profit: i < 23 ? -100 : 50,
+        navPct: 0.1,
+        valueAtPrevDay: 100_000,
+      })
+    }
+    const w = dailyProfitSummary(sliceDailyProfitRange(all, '1W').points)
+    const m = dailyProfitSummary(sliceDailyProfitRange(all, '1M').points)
+    expect(w?.total).toBe(350)
+    expect(w?.profitDays).toBe(7)
+    expect(m?.total).toBe(-1950)
+    expect(m?.lossDays).toBe(23)
+    expect(w?.latest).toBe(m?.latest)
+  })
+
+  it('stale tooltip cannot survive range/style/fund switch (source guard)', () => {
+    const holding = readFileSync(
+      new URL('../../components/HoldingChart.tsx', import.meta.url),
+      'utf8',
+    )
+    const charts = readFileSync(new URL('../../components/charts.tsx', import.meta.url), 'utf8')
+    // Profit chart remounts (selection cleared) on fund/range/style change.
+    expect(holding).toContain('key={`${holding.id}-${range}-${chartStyle}`}')
+    expect(holding).toContain("useState<ProfitRange>('1W')")
+    // LineChart itself resets its selected index when the series changes.
+    expect(charts).toContain('seriesSig')
+    expect(charts).toContain('setSel(null)')
   })
 })

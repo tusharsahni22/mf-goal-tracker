@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import type { SeriesPoint } from '../lib/charts'
 import { placeChartTooltipWithOverflow } from '../lib/chartTooltip'
+import { pickAxisTickIndices } from '../lib/chartAxis'
 
 /**
  * Hand-rolled SVG charts (no chart library — keeps the bundle small and fast on
@@ -124,6 +125,9 @@ export function LineChart({
   showDiff = false,
   zeroBaseline = false,
   tooltipNote,
+  xTickFmt,
+  xTickCount,
+  cleanDateAxis = false,
 }: {
   series: ChartSeries[]
   height?: number
@@ -138,16 +142,40 @@ export function LineChart({
   zeroBaseline?: boolean
   /** Extra plain-words line(s) under the tooltip values, for the touched x. */
   tooltipNote?: (x: number) => ReactNode
+  /** Shorter axis-tick format (tooltip keeps xFmt). Keeps date labels from
+   *  overlapping at phone width, e.g. "15 Dec" on the axis. */
+  xTickFmt?: (x: number) => string
+  /** Exact number of x-axis ticks, picked evenly from the first series'
+   *  actual data points (start … end). Profit chart: 3 for 1W, 4 spaced
+   *  dates for 1M/3M. Omit for the default interpolated ticks. */
+  xTickCount?: number
+  /** Clean horizontal date axis (Profit chart): short readable labels,
+   *  ends anchored inside the card so nothing clips or overlaps. */
+  cleanDateAxis?: boolean
 }) {
   const { ref, w } = useWidth()
   const gid = useId()
   const [sel, setSel] = useState<number | null>(null)
+  // The selected INDEX must not survive a data change (range switch, fund
+  // switch): index 4 of 1W is a different day in 1M, so a kept selection
+  // showed stale day profit/loss values. Reset when the series signature
+  // (label + length + first/last x) changes.
+  const seriesSig = series
+    .map((s) => `${s.label}:${s.points.length}:${s.points[0]?.x ?? ''}:${s.points[s.points.length - 1]?.x ?? ''}`)
+    .join('|')
+  const prevSig = useRef(seriesSig)
+  useEffect(() => {
+    if (prevSig.current !== seriesSig) {
+      prevSig.current = seriesSig
+      setSel(null)
+    }
+  }, [seriesSig])
   const tip = useTipSize({ w: 190, h: 96 })
   useOutsideClear(ref, sel != null, () => setSel(null))
-  const padL = 46
+  const padL = 52
   const padR = 12
   const padT = 12
-  const padB = 26
+  const padB = cleanDateAxis ? 28 : 26
   const all = series.flatMap((s) => s.points)
   if (all.length === 0) return null
   const xs = all.map((p) => p.x)
@@ -168,26 +196,42 @@ export function LineChart({
     yMax += 1
   }
   const pad = (yMax - yMin) * 0.06
-  yMin -= pad
-  yMax += pad
+  // With a zero baseline, never pad past zero on the empty side: all-profit
+  // bars must sit exactly on the ₹0 axis, not float above it.
+  if (!(zeroBaseline && yMin === 0)) yMin -= pad
+  if (!(zeroBaseline && yMax === 0)) yMax += pad
   const xMin = Math.min(...xs)
   const xMax = Math.max(...xs)
-  const X = (x: number) => padL + ((x - xMin) / Math.max(1, xMax - xMin)) * (w - padL - padR)
+  // Bars are centred on their day, so inset the plot by half a bar slot —
+  // otherwise the first/last bar spills into the y-axis labels (₹0 sat
+  // under the first bar on the owner's phone).
+  const barCount = Math.max(0, ...series.filter((s) => s.bars).map((s) => s.points.length))
+  const xInset = barCount > 0 ? Math.min(26, (w - padL - padR) / (barCount * 2) + 4) : 0
+  const X = (x: number) =>
+    padL + xInset + ((x - xMin) / Math.max(1, xMax - xMin)) * (w - padL - padR - xInset * 2)
   const Y = (y: number) => padT + (1 - (y - yMin) / (yMax - yMin)) * (height - padT - padB)
   const ticks = niceTicks(yMin, yMax)
   // X-axis ticks: round to whole numbers when the domain is integer-valued
   // (months, years, timestamps) so labels never read "+34.666666666666664m".
   // nz() normalises -0 to 0 for float domains.
-  const tickSteps = Math.min(3, Math.max(1, Number.isInteger(xMin) && Number.isInteger(xMax) ? xMax - xMin : 3))
-  const xTicks = Array.from(
-    new Set(
-      Array.from({ length: tickSteps + 1 }, (_, i) => {
-        const v = xMin + ((xMax - xMin) * i) / tickSteps
-        if (Number.isInteger(xMin) && Number.isInteger(xMax)) return Math.round(v)
-        return v === 0 ? 0 : v
-      }),
-    ),
-  )
+  const maxTickSteps = w < 420 ? 2 : 3
+  const tickSteps = Math.min(maxTickSteps, Math.max(1, Number.isInteger(xMin) && Number.isInteger(xMax) ? xMax - xMin : maxTickSteps))
+  // With xTickCount, ticks sit on actual data points (real NAV dates,
+  // never interpolated weekend dates), evenly spaced first→last.
+  const xTicks =
+    xTickCount != null && series[0].points.length > 0
+      ? pickAxisTickIndices(series[0].points.length, xTickCount).map(
+          (i) => series[0].points[i].x,
+        )
+      : Array.from(
+          new Set(
+            Array.from({ length: tickSteps + 1 }, (_, i) => {
+              const v = xMin + ((xMax - xMin) * i) / tickSteps
+              if (Number.isInteger(xMin) && Number.isInteger(xMax)) return Math.round(v)
+              return v === 0 ? 0 : v
+            }),
+          ),
+        )
 
   const selectAtClientX = (svg: SVGSVGElement, clientX: number) => {
     const rect = svg.getBoundingClientRect()
@@ -269,7 +313,7 @@ export function LineChart({
           {ticks.filter((t) => !(zeroBaseline && t === 0)).map((t) => (
             <g key={t}>
               <line x1={padL} x2={w - padR} y1={Y(t)} y2={Y(t)} stroke="var(--card-border)" strokeWidth="1" />
-              <text x={padL - 6} y={Y(t) + 4} textAnchor="end" fontSize="10" fill="var(--text-muted)">
+              <text x={padL - 7} y={Y(t)} textAnchor="end" dominantBaseline="middle" fontSize="10.5" fill="var(--text-muted)">
                 {yFmt(t)}
               </text>
             </g>
@@ -277,23 +321,39 @@ export function LineChart({
           {zeroBaseline && yMin < 0 && yMax > 0 && (
             <g>
               <line x1={padL} x2={w - padR} y1={Y(0)} y2={Y(0)} stroke="var(--text-muted)" strokeWidth="1.5" />
-              <text x={padL - 6} y={Y(0) + 4} textAnchor="end" fontSize="10" fontWeight="700" fill="var(--text-muted)">
+              <text x={padL - 7} y={Y(0)} textAnchor="end" dominantBaseline="middle" fontSize="10.5" fontWeight="700" fill="var(--text-muted)">
                 {yFmt(0)}
               </text>
             </g>
           )}
-          {xTicks.map((t, i) => (
-            <text
-              key={i}
-              x={X(t)}
-              y={height - 8}
-              textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}
-              fontSize="10"
-              fill="var(--text-muted)"
-            >
-              {xFmt(t)}
-            </text>
-          ))}
+          {xTicks.map((t, i) => {
+            // The highlighted touched date replaces the nearest axis tick
+            // instead of drawing over it (they overlapped at phone width).
+            if (selX != null && Math.abs(X(t) - X(selX)) < 44) return null
+            if (cleanDateAxis) {
+              // Clean horizontal: short labels, readable size, ends
+              // anchored inside the card so nothing clips.
+              const anchor = i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'
+              const cx = anchor === 'start' ? padL : anchor === 'end' ? w - padR : Math.min(Math.max(X(t), padL + 24), w - padR - 24)
+              return (
+                <text key={i} x={cx} y={height - 9} textAnchor={anchor} fontSize="11.5" fill="var(--text-muted)">
+                  {(xTickFmt ?? xFmt)(t)}
+                </text>
+              )
+            }
+            return (
+              <text
+                key={i}
+                x={Math.min(Math.max(X(t), padL), w - padR)}
+                y={height - 8}
+                textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}
+                fontSize="10.5"
+                fill="var(--text-muted)"
+              >
+                {(xTickFmt ?? xFmt)(t)}
+              </text>
+            )
+          })}
           {target != null && (
             <g>
               <line x1={padL} x2={w - padR} y1={Y(target)} y2={Y(target)} stroke="var(--chart-benchmark)" strokeWidth="1.5" strokeDasharray="6 4" />
@@ -314,7 +374,7 @@ export function LineChart({
               for (let i = 1; i < s.points.length; i++) {
                 spacing = Math.min(spacing, X(s.points[i].x) - X(s.points[i - 1].x))
               }
-              const barW = Math.max(1, Math.min(18, spacing * 0.7))
+              const barW = Math.max(1, Math.min(30, spacing * 0.62))
               return (
                 <g key={s.label}>
                   {s.points.map((p) => {
@@ -334,7 +394,7 @@ export function LineChart({
                         height={hgt}
                         rx={Math.min(3, barW / 2)}
                         fill={col}
-                        opacity={selX == null || selX === p.x ? 1 : 0.55}
+                        opacity={selX == null || selX === p.x ? 1 : 0.72}
                       />
                     )
                   })}
@@ -425,19 +485,35 @@ export function LineChart({
                   </g>
                 )
               })}
-              <text
-                x={Math.min(Math.max(X(selX), padL + 34), w - padR - 34)}
-                y={height - 8}
-                textAnchor="middle"
-                fontSize="10.5"
-                fontWeight="800"
-                fill="var(--primary)"
-                stroke="var(--bg-base)"
-                strokeWidth="3.5"
-                paintOrder="stroke"
-              >
-                {xFmt(selX)}
-              </text>
+              {cleanDateAxis ? (
+                <text
+                  x={Math.min(Math.max(X(selX), padL + 26), w - padR - 26)}
+                  y={height - 9}
+                  textAnchor="middle"
+                  fontSize="11.5"
+                  fontWeight="800"
+                  fill="var(--primary)"
+                  stroke="var(--bg-base)"
+                  strokeWidth="3.5"
+                  paintOrder="stroke"
+                >
+                  {(xTickFmt ?? xFmt)(selX)}
+                </text>
+              ) : (
+                <text
+                  x={Math.min(Math.max(X(selX), padL + 28), w - padR - 28)}
+                  y={height - 8}
+                  textAnchor="middle"
+                  fontSize="10.5"
+                  fontWeight="800"
+                  fill="var(--primary)"
+                  stroke="var(--bg-base)"
+                  strokeWidth="3.5"
+                  paintOrder="stroke"
+                >
+                  {(xTickFmt ?? xFmt)(selX)}
+                </text>
+              )}
             </g>
           )}
         </svg>
@@ -505,17 +581,17 @@ export function LineChart({
           </div>
         )}
       </div>
-      <div className="mt-2 flex flex-wrap justify-center gap-x-4 gap-y-1">
+      <div className="mt-2 flex flex-wrap justify-center gap-x-3 gap-y-1">
         {series.flatMap((s) =>
           s.signSplit
             ? [
                 <span key={`${s.label}-pos`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                   <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--success)' }} />
-                  {s.positiveLabel ?? 'Profit'} (above ₹0)
+                  {s.positiveLabel ?? 'Profit'} (&gt; ₹0)
                 </span>,
                 <span key={`${s.label}-neg`} className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                   <span className="inline-block h-2.5 w-2.5 rounded-full" style={{ background: 'var(--error)' }} />
-                  {s.negativeLabel ?? 'Loss'} (below ₹0)
+                  {s.negativeLabel ?? 'Loss'} (&lt; ₹0)
                 </span>,
               ]
             : [

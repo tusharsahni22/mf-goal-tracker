@@ -11,6 +11,7 @@ import {
   type ProfitRange,
 } from '../lib/profitChart'
 import { LineChart } from './charts'
+import { profitAxisTickCount } from '../lib/chartAxis'
 import { shortHoldingName } from '../lib/activity'
 
 type ChartMode = 'growth' | 'nav' | 'profit'
@@ -18,10 +19,36 @@ type ChartMode = 'growth' | 'nav' | 'profit'
 const fmtDate = (ms: number) =>
   new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: '2-digit' })
 
+/** Axis ticks stay short ("15 Dec") so dates never overlap at phone width;
+ *  the tooltip keeps the full date. */
+const fmtTickDate = (ms: number) =>
+  new Date(ms).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+
+type ProfitChartStyle = 'bars' | 'line'
+const STYLE_KEY = 'mf-profit-chart-style'
+const savedStyle = (): ProfitChartStyle => {
+  try {
+    return sessionStorage.getItem(STYLE_KEY) === 'line' ? 'line' : 'bars'
+  } catch {
+    return 'bars'
+  }
+}
+
 /** Per-holding Growth / P&L (Value vs Invested), Profit-only, and 12M NAV chart. */
 export default function HoldingChart({ holding }: { holding: Holding }) {
   const [mode, setMode] = useState<ChartMode>('growth')
-  const [range, setRange] = useState<ProfitRange>('1Y')
+  const [range, setRange] = useState<ProfitRange>('1W')
+  const [chartStyle, setChartStyle] = useState<ProfitChartStyle>(savedStyle)
+  const flipStyle = () =>
+    setChartStyle((cur) => {
+      const next = cur === 'bars' ? 'line' : 'bars'
+      try {
+        sessionStorage.setItem(STYLE_KEY, next)
+      } catch {
+        /* session memory is a nicety, never a blocker */
+      }
+      return next
+    })
   const { data, loading } = useNavHistories(holding.schemeCode != null ? [holding.schemeCode] : [])
   const hist = holding.schemeCode != null ? data[holding.schemeCode] ?? [] : []
 
@@ -151,6 +178,17 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
                 {r.label}
               </button>
             ))}
+            <button
+              type="button"
+              onClick={flipStyle}
+              aria-pressed={chartStyle === 'line'}
+              aria-label={chartStyle === 'bars' ? 'Convert bar graph to line graph' : 'Convert line graph to bar graph'}
+              className="ml-auto flex items-center gap-1.5 rounded-full border border-[var(--border-strong)] bg-[var(--card-bg)] px-3.5 text-xs font-semibold text-[var(--text-secondary)]"
+              style={{ minHeight: 44 }}
+            >
+              <span aria-hidden="true">{chartStyle === 'bars' ? '╱╲' : '▮▮▮'}</span>
+              {chartStyle === 'bars' ? 'Line graph' : 'Bar graph'}
+            </button>
           </div>
           {profitSummary && profitSlice.points.length >= 1 ? (
             <div className="mb-2 text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
@@ -181,12 +219,12 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
                 </strong>
               </p>
               <p>
-                Best day {fmtDate(toMs(profitSummary.best.date))}{' '}
+                {profitSummary.bestLabel} {fmtDate(toMs(profitSummary.best.date))}{' '}
                 <strong style={{ color: profitSummary.best.profit >= 0 ? 'var(--success)' : 'var(--error)' }}>
                   {signedInr(profitSummary.best.profit)}
                 </strong>
                 {' · '}
-                Worst day {fmtDate(toMs(profitSummary.worst.date))}{' '}
+                {profitSummary.worstLabel} {fmtDate(toMs(profitSummary.worst.date))}{' '}
                 <strong style={{ color: profitSummary.worst.profit >= 0 ? 'var(--success)' : 'var(--error)' }}>
                   {signedInr(profitSummary.worst.profit)}
                 </strong>
@@ -214,10 +252,12 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
 
       {mode === 'growth' && growthSeries.length >= 2 ? (
         <LineChart
+          key={`${holding.id}-growth`}
           height={200}
           yFmt={(n) => inrShort(n)}
           tooltipYFmt={(n) => inr(n)}
           xFmt={fmtDate}
+          xTickFmt={fmtTickDate}
           showDiff={growthSeries.some((p) => p.invested != null)}
           series={[
             {
@@ -243,10 +283,14 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
       ) : mode === 'profit' ? (
         profitSlice.points.length >= 1 ? (
           <LineChart
+            key={`${holding.id}-${range}-${chartStyle}`}
             height={200}
             yFmt={(n) => inrShort(n)}
             tooltipYFmt={(n) => signedInr(n)}
             xFmt={fmtDate}
+            xTickFmt={fmtTickDate}
+            xTickCount={profitAxisTickCount(range)}
+            cleanDateAxis
             zeroBaseline
             tooltipNote={(x) => {
               const p = profitByMs.get(x)
@@ -259,7 +303,8 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
               {
                 label: 'Day profit',
                 color: 'var(--success)',
-                bars: true,
+                bars: chartStyle === 'bars',
+                area: chartStyle === 'line',
                 signSplit: true,
                 positiveLabel: 'Day profit',
                 negativeLabel: 'Day loss',
@@ -275,6 +320,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
         )
       ) : (
         <LineChart
+          key={`${holding.id}-nav`}
           height={180}
           yFmt={(n) => `₹${n.toFixed(2)}`}
           tooltipYFmt={(n) => `₹${n.toFixed(2)}`}

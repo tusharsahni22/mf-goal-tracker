@@ -15,14 +15,12 @@ import { toMs, unitsOnDate } from './charts'
  * glitch/restatement (fault 29), counted as 0 for that day.
  */
 
-export type ProfitRange = '1W' | '1M' | '1Y' | '3Y' | '5Y'
+export type ProfitRange = '1W' | '1M' | '3M'
 
 export const PROFIT_RANGES: { id: ProfitRange; label: string; days: number }[] = [
   { id: '1W', label: '1W', days: 7 },
   { id: '1M', label: '1M', days: 30 },
-  { id: '1Y', label: '1Y', days: 365 },
-  { id: '3Y', label: '3Y', days: 365 * 3 },
-  { id: '5Y', label: '5Y', days: 365 * 5 },
+  { id: '3M', label: '3M', days: 90 },
 ]
 
 export interface DailyProfitPoint {
@@ -81,7 +79,7 @@ export function sliceDailyProfitRange(
   range: ProfitRange,
 ): DailyProfitRangeSlice {
   if (all.length === 0) return { points: [], sinceFirstInvestment: false, maxGapDays: 0 }
-  const days = PROFIT_RANGES.find((r) => r.id === range)?.days ?? 365
+  const days = PROFIT_RANGES.find((r) => r.id === range)?.days ?? 7
   const lastMs = toMs(all[all.length - 1].date)
   const cutoffMs = lastMs - days * 24 * 3600 * 1000
 
@@ -111,6 +109,11 @@ export interface DailyProfitSummary {
   best: { date: string; profit: number }
   /** Worst (largest loss) day in the period. */
   worst: { date: string; profit: number }
+  /** Honest words for the extremes: "Worst day" only when it lost money,
+   *  otherwise "Lowest day" (a +₹93 day is not a worst day). Likewise
+   *  "Best day" only when it made money, else "Highest day". */
+  bestLabel: 'Best day' | 'Highest day'
+  worstLabel: 'Worst day' | 'Lowest day'
   /** Days in the period that made money / lost money / were flat. */
   profitDays: number
   lossDays: number
@@ -142,6 +145,8 @@ export function dailyProfitSummary(points: DailyProfitPoint[]): DailyProfitSumma
       Number.isFinite(startValue) && startValue > 0 ? (total / startValue) * 100 : null,
     best: { date: best.date, profit: best.profit },
     worst: { date: worst.date, profit: worst.profit },
+    bestLabel: best.profit > 0 ? 'Best day' : 'Highest day',
+    worstLabel: worst.profit < 0 ? 'Worst day' : 'Lowest day',
     profitDays,
     lossDays,
     flatDays,
