@@ -254,8 +254,11 @@ export interface PlannerSettings {
   planToAge?: number
   inflationPct?: number
   mcAssumptions?: McAssumptions
-  /** Term insurance cover ₹. Absent/null = not added. */
+  /** Term insurance cover ₹. Absent/null = not added. Legacy field —
+   *  policies in AppState are the source of truth once added. */
   termCover?: number | null
+  /** Term cover aim as × annual take-home (Protection). Absent = 15×. */
+  termCoverAimMultiple?: number
   /** Retirement planner monthly SIP override ₹. Absent/null = detected/planned. */
   retirementSipOverride?: number | null
   /** Tax slab assumption as a rate (0.3 = 30%), shared by every tax screen. */
@@ -267,6 +270,34 @@ export interface WindfallSplitSetting {
   label: string
   note: string
   percent: number
+}
+
+export type PolicyType = 'term' | 'health' | 'vehicle' | 'home' | 'other'
+
+export type PolicyFrequency = 'monthly' | 'quarterly' | 'half-yearly' | 'yearly' | 'one-time'
+
+/**
+ * One insurance policy (Protection). Deliberately NOT a Holding: cover is
+ * protection, never wealth, so it can never enter portfolio totals, XIRR
+ * or goal progress. Policy number shows on the detail screen only.
+ */
+export interface InsurancePolicy {
+  id: string
+  type: PolicyType
+  insurer: string
+  /** Sum assured / cover amount ₹. */
+  cover: number
+  premium?: number
+  frequency?: PolicyFrequency
+  /** YYYY-MM-DD */
+  startDate?: string
+  /** YYYY-MM-DD next renewal / premium due date. */
+  renewalDate?: string
+  nominee?: string
+  policyNumber?: string
+  claimContact?: string
+  /** Where documents live, in the user's words (no file upload). */
+  documentNote?: string
 }
 
 export interface AppState {
@@ -312,6 +343,8 @@ export interface AppState {
   buyListDone?: Record<string, Record<string, boolean>>
   /** Cash-out step ticks by goal id (fault 46). */
   cashOutDone?: Record<string, Record<string, boolean>>
+  /** Insurance policies (Protection) — synced + backed up, never in totals. */
+  policies?: InsurancePolicy[]
 }
 
 export interface InterestRateEntry {

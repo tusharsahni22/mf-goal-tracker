@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { brokerDisplayName } from '../lib/broker'
 import { haptics } from '../lib/haptics'
-import type { Allocations, Goal, Holding } from '../lib/types'
+import type { Allocations, Goal, Holding, InsurancePolicy } from '../lib/types'
+import { coverShort, policyTypeLabel, urgentPolicies } from '../lib/protection'
 import { fmtDate, inr, inrShort, localDateString, pct } from '../lib/format'
 import { computeGoalStats, goalOnTrack, goalXirrDetail } from '../lib/goals'
 import { analyzeRefreshReminder, extractSipsFromHoldings, sipFrequencyLabel, totalMonthlySip, upcomingSipsNext30Days } from '../lib/sips'
@@ -59,6 +60,8 @@ export default function Dashboard({
   onUpdateBuyListDone,
   onOpenHolding,
   onOpenGoal,
+  policies = [],
+  onOpenPolicy,
 }: {
   isActive?: boolean
   holdings: Holding[]
@@ -97,6 +100,9 @@ export default function Dashboard({
   onOpenHolding?: (holdingId: string) => void
   /** Open the tapped goal's detail (fault 48). */
   onOpenGoal?: (goalId: string) => void
+  /** Protection policies — Home shows a line only when renewal is due. */
+  policies?: InsurancePolicy[]
+  onOpenPolicy?: (policyId: string) => void
 }) {
   // Keep-alive tabs (fault 47): portaled sheets hide while their tab is
   // inactive instead of floating over the tab the user moved to; the
@@ -649,7 +655,8 @@ export default function Dashboard({
               yearReviewPending = false
             }
             const harvest = monthNum >= 1 && monthNum <= 3 ? harvestOpportunity(holdings) : null
-            if (!dueSoonGoal && !harvest?.hasWorthwhileHarvest && !yearReviewPending && !refreshReminderBanner) return null
+            const urgentPolicy = urgentPolicies(policies)[0]
+            if (!dueSoonGoal && !harvest?.hasWorthwhileHarvest && !yearReviewPending && !refreshReminderBanner && !urgentPolicy) return null
             return (
               <div>
                 <div className="gt-sec-head">
@@ -657,6 +664,26 @@ export default function Dashboard({
                   <span className="gt-sub">Newest first</span>
                 </div>
                 <div className="space-y-2">
+                  {urgentPolicy && (
+                    <button
+                      type="button"
+                      className={`gt-feed-card ${urgentPolicy.status === 'expired' ? 'red' : 'gold'}`}
+                      onClick={() => onOpenPolicy?.(urgentPolicy.policy.id)}
+                    >
+                      <b>
+                        {policyTypeLabel(urgentPolicy.policy.type)}{' '}
+                        {urgentPolicy.status === 'expired'
+                          ? `expired ${Math.abs(urgentPolicy.days)} days ago`
+                          : urgentPolicy.days === 0
+                            ? 'renews today'
+                            : `renews in ${urgentPolicy.days} days`}
+                      </b>
+                      <p>
+                        {urgentPolicy.policy.insurer} · cover {hideHome ? MASKED_AMOUNT : coverShort(urgentPolicy.policy.cover)}
+                        {urgentPolicy.policy.renewalDate ? ` · ${fmtDate(urgentPolicy.policy.renewalDate)}` : ''} — open policy →
+                      </p>
+                    </button>
+                  )}
                   {dueSoonGoal && (
                     <button
                       type="button"

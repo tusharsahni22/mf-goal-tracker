@@ -153,7 +153,7 @@ export default function CashOutPlanSection({
         </p>
       </div>
 
-      <div className="gt-rows" style={{ marginTop: 10 }}>
+      <div className="gt-rows gt-steps" style={{ marginTop: 10 }}>
         {plan.steps.map((st, i) => {
           const isDone = Boolean(doneSteps[st.holdingId])
           return (
@@ -191,7 +191,7 @@ export default function CashOutPlanSection({
           )
         })}
         <div className="gt-row">
-          <span className="ic gt-ic-green" aria-hidden>✓</span>
+          <span className="ic gt-step-check" aria-hidden>✓</span>
           <span className="main">
             <b>Net kept after tax</b>
             <span>Total tax ≈ {inr(plan.totalTax)}</span>

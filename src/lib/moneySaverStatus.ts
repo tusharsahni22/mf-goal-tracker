@@ -38,6 +38,9 @@ export function moneySaverStatuses(
   result: MoneySaverResult,
   termCover: number | null,
   termCoverMultiple: number | null,
+  /** Protection assessment status (policies) — safety takes the worse of
+   *  emergency cover and protection. Absent = legacy term-cover behaviour. */
+  protectionStatus?: MoneySaverStatus,
 ): MoneySaverStatuses {
   const t = MONEY_SAVER_STATUS_THRESHOLDS
 
@@ -85,7 +88,7 @@ export function moneySaverStatuses(
       : 'all-good'
 
   const monthsCover = result.emergency.monthsCover
-  const safety: MoneySaverStatus =
+  const legacySafety: MoneySaverStatus =
     termCover == null || (monthsCover != null && monthsCover < t.safetyActNowMonthsCover)
       ? 'act-now'
       : monthsCover == null ||
@@ -93,6 +96,19 @@ export function moneySaverStatuses(
           (termCoverMultiple != null && termCoverMultiple < t.termCoverCheckSoonMultiple)
         ? 'check-soon'
         : 'all-good'
+  const emergencySafety: MoneySaverStatus =
+    monthsCover != null && monthsCover < t.safetyActNowMonthsCover
+      ? 'act-now'
+      : monthsCover == null || monthsCover < t.safetyTargetMonthsCover
+        ? 'check-soon'
+        : 'all-good'
+  const rank: Record<MoneySaverStatus, number> = { 'act-now': 2, 'check-soon': 1, 'all-good': 0 }
+  const safety: MoneySaverStatus =
+    protectionStatus == null
+      ? legacySafety
+      : rank[protectionStatus] >= rank[emergencySafety]
+        ? protectionStatus
+        : emergencySafety
 
   const behindGoals: MoneySaverStatus = result.rescue.length > 0 ? 'act-now' : 'all-good'
 

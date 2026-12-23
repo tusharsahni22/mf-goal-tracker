@@ -85,6 +85,8 @@ import InterestRatesTab from './components/InterestRatesTab'
 import MoneySaverTab from './components/MoneySaverTab'
 import ConfirmSheet from './components/ConfirmSheet'
 import { extractSipsFromHoldings } from './lib/sips'
+import { coverByType } from './lib/protection'
+import type { InsurancePolicy } from './lib/types'
 
 type Tab =
   | 'dashboard'
@@ -223,6 +225,12 @@ export default function App() {
   const [installPrompt, setInstallPrompt] = useState<(Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }> }) | null>(null)
   const [theme, setTheme] = useState<Theme>(loadTheme)
   const [holdingsForceAdd, setHoldingsForceAdd] = useState(false)
+  // Protection is managed in Money Saver; Holdings/Home deep-link here.
+  const [protectionFocus, setProtectionFocus] = useState<{
+    nonce: number
+    policyId?: string
+    add?: boolean
+  } | null>(null)
   const [focusHoldingId, setFocusHoldingId] = useState<string | null>(() => {
     try {
       return new URLSearchParams(window.location.search).get('holding')
@@ -715,6 +723,19 @@ export default function App() {
   const effectiveGoalId = resolveHomeFilter(selectedGoalId, state.goals)
 
   const update = (patch: Partial<AppState>) => setState((s) => ({ ...s, ...patch }))
+
+  // Protection policies are the source of truth; the legacy planner
+  // term-cover field mirrors total term cover so older screens agree.
+  const updatePolicies = (policies: InsurancePolicy[]) =>
+    setState((cur) => ({
+      ...cur,
+      policies,
+      planner: {
+        ...(cur.planner ?? {}),
+        termCover: coverByType(policies, 'term') > 0 ? coverByType(policies, 'term') : null,
+      },
+    }))
+
 
   /** Plain-words success message, with an Undo where the change matters. */
   const showNotice = (text: string, withUndo = false) => {
@@ -1283,6 +1304,24 @@ export default function App() {
     navigate(entry, { replace })
     const bodyEl = document.getElementById('gt-app-body')
     if (bodyEl) bodyEl.scrollTop = 0
+  }
+
+  const openAddPolicy = () => {
+    setProtectionFocus((cur) => ({ nonce: (cur?.nonce ?? 0) + 1, add: true }))
+    goTab('saver', 'primary')
+  }
+  const openPolicy = (policyId: string) => {
+    setProtectionFocus((cur) => ({ nonce: (cur?.nonce ?? 0) + 1, policyId }))
+    goTab('saver', 'primary')
+  }
+  /** Holdings read-only Protection tap → Money Saver Safety net. */
+  const manageProtectionInMoneySaver = (policyId?: string, add = false) => {
+    if (policyId) openPolicy(policyId)
+    else if (add) openAddPolicy()
+    else {
+      setProtectionFocus((cur) => ({ nonce: (cur?.nonce ?? 0) + 1 }))
+      goTab('saver', 'primary')
+    }
   }
 
   /**
@@ -1906,6 +1945,8 @@ export default function App() {
             }}
             onOpenYearReview={() => goTab('year')}
             onOpenKpiSheet={(kind) => setKpiSheet(kind)}
+            policies={state.policies ?? []}
+            onOpenPolicy={openPolicy}
           />
         </div>)}
         {visitedTabs.has('goals') && (<div hidden={tab !== 'goals'}>
@@ -2000,6 +2041,8 @@ export default function App() {
             onOpenRates={() => goTab('rates', 'primary')}
             fdTdsPref={state.fdTdsPref}
             onUpdateFdTdsPref={(pref) => update({ fdTdsPref: pref })}
+            policies={state.policies ?? []}
+            onManageProtection={manageProtectionInMoneySaver}
           />
         </div>)}
         {visitedTabs.has('cas') && (<div hidden={tab !== 'cas'}>
@@ -2287,6 +2330,10 @@ export default function App() {
             }}
             onOpenGoals={() => goTab('goals')}
             onOpenAnalysis={() => goTab('analysis')}
+            policies={state.policies ?? []}
+            onUpdatePolicies={updatePolicies}
+            protectionFocus={protectionFocus}
+            onProtectionFocusConsumed={() => setProtectionFocus(null)}
           />
         </div>)}
         {visitedTabs.has('more') && (<div hidden={tab !== 'more'}>

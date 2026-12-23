@@ -112,7 +112,7 @@ export default function EmergencyPlan({
             </div>
           )}
 
-          <div className="gt-rows">
+          <div className="gt-rows gt-steps">
             {plan.steps.map((st, i) => {
               const isDone = Boolean(doneSteps[st.holdingId])
               return (
@@ -152,7 +152,7 @@ export default function EmergencyPlan({
             })}
             {plan.equityUntouched && (
               <div className="gt-row">
-                <span className="ic gt-ic-green" aria-hidden>✓</span>
+                <span className="ic gt-step-check" aria-hidden>✓</span>
                 <span className="main">
                   <b>Equity funds untouched</b>
                   <span>Marriage and Retirement stay invested</span>

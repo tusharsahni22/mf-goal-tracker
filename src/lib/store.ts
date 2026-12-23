@@ -3,6 +3,7 @@ import { emptyState } from './seed'
 import { allocationsFromBuckets, bucketsFromAllocations, migrateBucketShapes } from './buckets'
 import { withSafeGoalDefaults } from './goals'
 import { normalizePlanner } from './plannerSettings'
+import { normalizePolicies } from './protection'
 
 // v2 storage key — v1 stored the 29 Nov 2026 seed as the default, which v2
 // removes. A fresh v2 install starts EMPTY; old v1 data is not carried over.
@@ -104,6 +105,8 @@ export function normalizeAppState(input: unknown): AppState | null {
     const v = state[key]
     if (!v || typeof v !== 'object' || Array.isArray(v)) delete state[key]
   }
+  // Protection policies: sanitize; absent (old saves) becomes empty list.
+  state.policies = normalizePolicies(state.policies)
   // exportedAt belongs to the backup file, never to live state.
   delete (state as unknown as Record<string, unknown>).exportedAt
   return state
@@ -231,6 +234,10 @@ export function importJson(text: string): AppState {
   const dupeGoals = duplicateIds(raw.goals)
   if (dupeGoals.length > 0) {
     problems.push(`${dupeGoals.length} goal id${dupeGoals.length === 1 ? ' appears' : 's appear'} more than once`)
+  }
+  const dupePolicies = duplicateIds(raw.policies)
+  if (dupePolicies.length > 0) {
+    problems.push(`${dupePolicies.length} policy id${dupePolicies.length === 1 ? ' appears' : 's appear'} more than once`)
   }
   const dupeBuckets = duplicateIds(raw.buckets)
   if (dupeBuckets.length > 0) {

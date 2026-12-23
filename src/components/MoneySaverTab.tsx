@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { fmtDate, fmtTimeLeft, inr, pct, signedInr } from '../lib/format'
 import {
   computeMoneySaver,
@@ -10,8 +10,15 @@ import {
   type MoneySaverSectionId,
   type MoneySaverStatus,
 } from '../lib/moneySaverStatus'
-import type { Allocations, Bucket, Goal, Holding, PlannerSettings } from '../lib/types'
+import type { Allocations, Bucket, Goal, Holding, InsurancePolicy, PlannerSettings } from '../lib/types'
 import type { EffectivePlanner } from '../lib/plannerSettings'
+import {
+  coverShort,
+  policyTypeLabel,
+  premiumSuffix,
+  protectionAssessment,
+} from '../lib/protection'
+import ProtectionSection, { ProtectionInfoSheet } from './ProtectionSection'
 import GoalIcon from './GoalIcon'
 import { TaxBasisNote } from './SlabSelector'
 
@@ -31,6 +38,12 @@ interface MoneySaverTabProps {
   onOpenHolding: (holdingId: string) => void
   onOpenGoals: () => void
   onOpenAnalysis: () => void
+  /** Protection policies — managed here in Safety net, read-only in Holdings. */
+  policies?: InsurancePolicy[]
+  onUpdatePolicies?: (next: InsurancePolicy[]) => void
+  /** Deep-link from Holdings/Home: expand Safety net, optionally open a policy or Add. */
+  protectionFocus?: { nonce: number; policyId?: string; add?: boolean } | null
+  onProtectionFocusConsumed?: () => void
 }
 
 type SaverIconName =
@@ -88,6 +101,7 @@ function SaverSection({
   status,
   open,
   onToggle,
+  alwaysExpandable = false,
   children,
 }: {
   id: MoneySaverSectionId
@@ -97,10 +111,12 @@ function SaverSection({
   status: MoneySaverStatus
   open: boolean
   onToggle: () => void
+  /** Safety net hosts policy management — reachable even when All good. */
+  alwaysExpandable?: boolean
   children: ReactNode
 }) {
   const meta = STATUS_META[status]
-  const expandable = status !== 'all-good'
+  const expandable = alwaysExpandable || status !== 'all-good'
   const summaryContent = (
     <>
       <span className="gt-ms-card-top">
@@ -207,11 +223,33 @@ export default function MoneySaverTab({
   onOpenHolding,
   onOpenGoals,
   onOpenAnalysis,
+  policies = [],
+  onUpdatePolicies,
+  protectionFocus,
+  onProtectionFocusConsumed,
 }: MoneySaverTabProps) {
   const cover = planner.termCover
   const [coverDraft, setCoverDraft] = useState('')
+  const [protectionInfoOpen, setProtectionInfoOpen] = useState(false)
   const [expenseDraft, setExpenseDraft] = useState('')
   const [openSection, setOpenSection] = useState<MoneySaverSectionId | null>(null)
+  const [policyAddNonce, setPolicyAddNonce] = useState(0)
+  const [policyFocusId, setPolicyFocusId] = useState<string | null>(null)
+  const safetyRef = useRef<HTMLDivElement | null>(null)
+  // Deep-link landing (Holdings read-only tap / Home renewal line):
+  // expand Safety net, scroll it into view, open detail/Add there.
+  useEffect(() => {
+    if (!protectionFocus) return
+    setOpenSection('safety')
+    if (protectionFocus.add) setPolicyAddNonce((n) => n + 1)
+    if (protectionFocus.policyId) setPolicyFocusId(protectionFocus.policyId)
+    const t = window.setTimeout(() => {
+      safetyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 80)
+    onProtectionFocusConsumed?.()
+    return () => window.clearTimeout(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [protectionFocus?.nonce])
   // Same take-home semantics as every screen (fault 48): the labelled
   // assumed value until the user sets their own in Expenses.
   const takeHome = planner.takeHome
@@ -232,7 +270,13 @@ export default function MoneySaverTab({
 
   const multiple = insuranceMultiple(cover, takeHome)
   const best = r.tax.harvest.bestCandidate
-  const statuses = moneySaverStatuses(r, cover, multiple)
+  const protection = protectionAssessment({
+    policies,
+    legacyTermCover: cover,
+    monthlyTakeHome: takeHome,
+    aimMultiple: planner.termCoverAimMultiple,
+  })
+  const statuses = moneySaverStatuses(r, cover, multiple, protection.status)
   const actNowCount = Object.values(statuses).filter((status) => status === 'act-now').length
   const checkSoonCount = Object.values(statuses).filter((status) => status === 'check-soon').length
   const allGoodCount = Object.values(statuses).filter((status) => status === 'all-good').length
@@ -290,17 +334,21 @@ export default function MoneySaverTab({
         ? `${r.maturity.missingDateCount} entr${r.maturity.missingDateCount === 1 ? 'y needs' : 'ies need'} a maturity date`
         : 'No maturity dates recorded',
     safety:
-      cover == null
-        ? r.emergency.monthsCover != null
-          ? `Emergency money covers ${r.emergency.monthsCover.toFixed(1)} months · term cover not added`
-          : 'Term cover not added · add monthly expenses to see emergency cover'
-        : r.emergency.monthsCover == null
-          ? 'Add monthly expenses to see emergency cover'
-          : r.emergency.monthsCover < r.emergency.targetMonths
-            ? `Emergency money covers ${r.emergency.monthsCover.toFixed(1)} of ${r.emergency.targetMonths} months`
-            : multiple != null && multiple < 10
-              ? `Term cover is ${multiple.toFixed(1)}× yearly take-home`
-              : `Emergency money covers ${r.emergency.monthsCover.toFixed(1)} months · term cover added`,
+      protection.state === 'renewal-due' && protection.urgent[0]
+        ? protection.urgent[0].status === 'expired'
+          ? `${policyTypeLabel(protection.urgent[0].policy.type)} expired ${Math.abs(protection.urgent[0].days)} days ago — renew now`
+          : `${policyTypeLabel(protection.urgent[0].policy.type)} ${coverShort(protection.urgent[0].policy.cover)} renews in ${protection.urgent[0].days} days`
+        : protection.state === 'no-policy'
+          ? !protection.hasTerm && !protection.hasHealth
+            ? 'No term or health cover found — add policies below'
+            : !protection.hasTerm
+              ? 'No term cover found — add it below'
+              : 'No health cover found — add it below'
+          : protection.state === 'cover-low'
+            ? `Term cover ${coverShort(protection.termCover)} is below the ${protection.aimMultiple}× aim ${protection.termAim != null ? coverShort(protection.termAim) : ''} — gap ${coverShort(protection.termGap)}`
+            : r.emergency.monthsCover != null
+              ? `Emergency money covers ${r.emergency.monthsCover.toFixed(1)} months · term + health cover in place`
+              : 'Term + health cover in place · add monthly expenses to see emergency cover',
     'behind-goals':
       r.rescue.length === 0
         ? 'Every goal is funded or on track'
@@ -786,7 +834,7 @@ export default function MoneySaverTab({
                 <button
                   key={row.holdingId}
                   type="button"
-                  className="gt-row"
+                  className="gt-row gt-ms-folio-row"
                   onClick={() => onOpenHolding(row.holdingId)}
                 >
                   <span className="main">
@@ -890,7 +938,8 @@ export default function MoneySaverTab({
         </WhatToDo>
       </SaverSection>
 
-      {/* 7. Safety net */}
+      {/* 7. Safety net — also hosts Protection policy management */}
+      <div ref={safetyRef} style={{ scrollMarginTop: 12 }}>
       <SaverSection
         id="safety"
         icon="safety"
@@ -899,10 +948,12 @@ export default function MoneySaverTab({
         status={statuses.safety}
         open={openSection === 'safety'}
         onToggle={() => toggleSection('safety')}
+        alwaysExpandable
       >
         <PlainIntro>
           Emergency money should cover about six months of expenses. Term insurance protects your
-          family if your income stops.
+          family if your income stops, health insurance pays hospital bills. Policies are managed
+          here in Money Saver; Holdings shows them read-only.
         </PlainIntro>
       <div className="gt-rows">
         <div className="gt-row">
@@ -941,16 +992,76 @@ export default function MoneySaverTab({
           <span className="main">
             <b>Term insurance</b>
             <span>
-              {cover != null
-                ? `Cover ${inr(cover)}${multiple != null ? ` · ${multiple.toFixed(1)}× annual take-home` : ''} · rule of thumb 10–15× annual income`
-                : 'Cover not added — the app stores no insurance data'}
+              {protection.hasTerm
+                ? `Cover ${inr(protection.termCover)}${protection.multiple != null ? ` · ${protection.multiple.toFixed(1)}× annual take-home` : ''} · aim ${protection.aimMultiple}×${protection.termAim != null ? ` (${inr(protection.termAim)})` : ''}${protection.termFromLegacyField ? ' · from cover amount only — add the full policy below for renewal tracking' : ''}`
+                : 'No term cover found — add the policy below'}
             </span>
           </span>
           <span className="amt">
-            <b>{cover != null ? inr(cover) : 'Not added'}</b>
+            <b>{protection.hasTerm ? coverShort(protection.termCover) : 'Not added'}</b>
             <span>term cover</span>
           </span>
         </div>
+        <div className="gt-row">
+          <span className="main">
+            <b>Health insurance</b>
+            <span>
+              {protection.hasHealth
+                ? `Cover ${inr(protection.healthCover)} across ${policies.filter((x) => x.type === 'health').length} polic${policies.filter((x) => x.type === 'health').length === 1 ? 'y' : 'ies'}`
+                : 'No health cover found — add the policy below'}
+            </span>
+          </span>
+          <span className="amt">
+            <b>{protection.hasHealth ? coverShort(protection.healthCover) : 'Not added'}</b>
+            <span>health cover</span>
+          </span>
+        </div>
+        {protection.urgent.map(({ policy, days, status }) => (
+          <button
+            key={policy.id}
+            type="button"
+            className="gt-row"
+            onClick={() => setPolicyFocusId(policy.id)}
+          >
+            <span className="main">
+              <b>
+                {policyTypeLabel(policy.type)} {status === 'expired' ? 'expired' : 'renewal due'}
+              </b>
+              <span>
+                {policy.insurer} · {coverShort(policy.cover)}
+                {policy.premium != null ? ` · ${inr(policy.premium)}${premiumSuffix(policy.frequency ?? 'yearly')}` : ''}
+                {policy.renewalDate ? ` · ${status === 'expired' ? 'expired' : 'renews'} ${fmtDate(policy.renewalDate)}` : ''}
+                {status === 'expired'
+                  ? ` (${Math.abs(days)} days ago)`
+                  : days === 0
+                    ? ' (today)'
+                    : ` (in ${days} days)`}
+                . Renew before it lapses to keep waiting-period benefits.
+              </span>
+            </span>
+            <span className="amt">
+              <span className={`gt-pill ${status === 'expired' ? 'gt-pill-red' : 'gt-pill-amber'}`}>
+                {status === 'expired' ? 'Expired' : 'Renewal due'}
+              </span>
+            </span>
+          </button>
+        ))}
+        {protection.state === 'cover-low' && protection.termAim != null && (
+          <div className="gt-row">
+            <span className="main">
+              <b>Cover gap {inr(protection.termGap)}</b>
+              <span>
+                Aim basis: {protection.aimMultiple}× annual take-home ({inr(takeHome * 12)}/year
+                {planner.takeHomeIsAssumed ? ', assumed — add yours in Expenses' : ''}). Rule of
+                thumb only; dependents and loans change the right number.
+              </span>
+            </span>
+            <span className="amt">
+              <b>{coverShort(protection.termGap)}</b>
+              <span>gap to aim</span>
+            </span>
+          </div>
+        )}
       </div>
       {r.emergency.monthlyExpense == null && (
         <div className="gt-field">
@@ -968,33 +1079,72 @@ export default function MoneySaverTab({
         </div>
       )}
       <div className="gt-field">
-        <label htmlFor="ms-cover">{cover != null ? 'Update term cover (₹)' : 'Add term cover (₹)'}</label>
-        <input
-          id="ms-cover"
-          inputMode="numeric"
-          placeholder="e.g. 10000000 for ₹1 Cr"
-          value={coverDraft}
-          onChange={(e) => setCoverDraft(e.target.value)}
-        />
-        <button type="button" className="gt-btn small" onClick={saveCover}>
-          Save term cover
-        </button>
+        <label htmlFor="ms-aim">Term cover aim (× annual take-home)</label>
+        <select
+          id="ms-aim"
+          value={String(planner.termCoverAimMultiple)}
+          onChange={(e) => onUpdatePlanner({ termCoverAimMultiple: Number(e.target.value) })}
+        >
+          {[10, 15, 20].map((m) => (
+            <option key={m} value={m}>
+              {m}× annual take-home{m === 15 ? ' (usual aim)' : ''}
+            </option>
+          ))}
+        </select>
       </div>
-      {planner.takeHomeIsAssumed && cover != null && (
-        <p className="gt-sub" style={{ marginTop: 8 }}>
-          Cover multiple uses assumed take-home pay — add yours in Expenses for the real multiple.
-        </p>
+      {policies.length === 0 && (
+        <div className="gt-field">
+          <label htmlFor="ms-cover">{cover != null ? 'Update term cover amount only (₹)' : 'Or add term cover amount only (₹)'}</label>
+          <input
+            id="ms-cover"
+            inputMode="numeric"
+            placeholder="e.g. 10000000 for ₹1 Cr"
+            value={coverDraft}
+            onChange={(e) => setCoverDraft(e.target.value)}
+          />
+          <button type="button" className="gt-btn small" onClick={saveCover}>
+            Save term cover amount
+          </button>
+          <p className="gt-sub" style={{ marginTop: 6 }}>
+            Amount only — no renewal tracking. Adding the full policy below is better.
+          </p>
+        </div>
       )}
+      <div className="gt-sec-head" style={{ marginTop: 20 }}>
+        <h3>Your policies</h3>
+        <span className="gt-sub">Manage here</span>
+      </div>
+      <ProtectionSection
+        mode="manage"
+        hideHeader
+        policies={policies}
+        onUpdatePolicies={onUpdatePolicies}
+        totalValue={0}
+        forceAddNonce={policyAddNonce}
+        focusPolicyId={policyFocusId}
+        onFocusConsumed={() => setPolicyFocusId(null)}
+      />
         <WhatToDo>
-          {cover == null
-            ? 'add your term cover below, and build emergency money towards six months of expenses.'
-            : r.emergency.monthsCover == null
-              ? 'add monthly expenses below so emergency cover can be measured in months.'
-              : r.emergency.monthsCover < r.emergency.targetMonths
-                ? `build emergency money towards ${r.emergency.targetMonths} months of expenses.`
-                : 'review whether term cover still matches your income and family needs.'}
+          {protection.state === 'renewal-due'
+            ? 'renew the policy above before it lapses, then update the renewal date below.'
+            : protection.state === 'no-policy'
+              ? 'add your term and health policies below so cover and renewals are tracked.'
+              : protection.state === 'cover-low'
+                ? `consider raising term cover by about ${inr(protection.termGap)} towards the ${protection.aimMultiple}× aim, or lower the aim above if it does not fit your family.`
+                : r.emergency.monthsCover != null && r.emergency.monthsCover < r.emergency.targetMonths
+                  ? `build emergency money towards ${r.emergency.targetMonths} months of expenses.`
+                  : 'review cover once a year against income and family needs.'}
         </WhatToDo>
+        <div className="gt-btn-row">
+          <button type="button" className="gt-btn" onClick={() => setPolicyAddNonce((n) => n + 1)}>
+            {policies.length === 0 ? 'Add policy' : 'Add another policy'}
+          </button>
+          <button type="button" className="gt-btn ghost" onClick={() => setProtectionInfoOpen(true)}>
+            Why protection?
+          </button>
+        </div>
       </SaverSection>
+      </div>
 
       {/* 8. Behind goals */}
       <SaverSection
@@ -1018,7 +1168,7 @@ export default function MoneySaverTab({
       ) : (
         <div className="gt-rows">
           {r.rescue.map((row) => (
-            <button key={row.goalId} type="button" className="gt-row" onClick={onOpenGoals}>
+            <button key={row.goalId} type="button" className="gt-row gt-ms-goal-row" onClick={onOpenGoals}>
               <GoalIcon goal={goals.find((g) => g.id === row.goalId) ?? { name: row.name }} size="sm" />
               <span className="main">
                 <b>{row.name}</b>
@@ -1027,7 +1177,7 @@ export default function MoneySaverTab({
                   {row.monthsLeft > 0 ? fmtTimeLeft(row.monthsLeft) : 'target date reached'} ·
                   Current value {inr(row.current)} of {inr(row.target)} · Gap {inr(row.gap)}
                   {row.extendMonths != null && row.extendMonths > 0
-                    ? ` · or extend ${row.extendMonths} month${row.extendMonths === 1 ? '' : 's'} at current SIP`
+                    ? ` · or extend by about ${Math.round(row.extendMonths)} month${Math.round(row.extendMonths) === 1 ? '' : 's'} at current SIP`
                     : ''}
                 </span>
               </span>
@@ -1060,6 +1210,7 @@ export default function MoneySaverTab({
         </button>
       </SaverSection>
       </div>
+      <ProtectionInfoSheet open={protectionInfoOpen} onClose={() => setProtectionInfoOpen(false)} />
     </div>
   )
 }

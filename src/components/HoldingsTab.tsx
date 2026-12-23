@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import type { Allocations, AssetType, Bucket, Goal, Holding, InterestRatesConfig } from '../lib/types'
+import type { Allocations, AssetType, Bucket, Goal, Holding, InsurancePolicy, InterestRatesConfig } from '../lib/types'
+import ProtectionSection from './ProtectionSection'
 import { classifyHolding, dayChangeForHolding } from '../lib/analysis'
 import { fmtDate, inr, localDateString, pct, uid } from '../lib/format'
 import { realXirr } from '../lib/cpi'
@@ -48,6 +49,15 @@ import { SegmentedSelect, SheetSelect } from './StyledSelect'
 import { goalEmoji } from '../lib/goalIcons'
 import { goalSelectLabel } from '../lib/pickerLabels'
 import { countedHoldings } from '../lib/holdingsSet'
+import {
+  HOLDINGS_ACCORDION_STORAGE_KEY,
+  mfSeeAllLabel,
+  mfVisibleCount,
+  parseHoldingsAccordionState,
+  protectionAccordionSummary,
+  type HoldingsAccordionState,
+  type HoldingsSectionId,
+} from '../lib/holdingsAccordion'
 import { countFolios } from '../lib/folios'
 
 /** Short display name — same rule as the day-change sheet: text before " — ". */
@@ -181,6 +191,65 @@ function epfAccountInfo(items: Holding[], balance: number, defaultRate: number) 
   return { uan, rate, serviceYears, projected, pensionMonthly }
 }
 
+
+/**
+ * Protection section heading — EXISTING live style only (owner 24 Dec
+ * 2026, v5): gold-bar `.gt-sec-head` heading, unchanged size/spacing,
+ * with an accordion chevron added. Tap heading toggles Protection.
+ * Other assets has NO accordion (always open, as live); Mutual funds
+ * carries a See-all button on its heading line instead.
+ */
+function HoldingsAccordion({
+  id,
+  title,
+  right,
+  warning,
+  open,
+  onToggle,
+  headClassName,
+  headStyle,
+  children,
+}: {
+  id: HoldingsSectionId
+  title: React.ReactNode
+  right?: React.ReactNode
+  warning?: string | null
+  open: boolean
+  onToggle: () => void
+  headClassName?: string
+  headStyle?: React.CSSProperties
+  children: React.ReactNode
+}) {
+  return (
+    <section aria-label={typeof title === 'string' ? title : id}>
+      <div className={`gt-sec-head${headClassName ? ` ${headClassName}` : ''}`} style={headStyle}>
+        <button
+          type="button"
+          className="gt-sec-head-btn"
+          aria-expanded={open}
+          aria-controls={`holdings-section-${id}`}
+          onClick={() => {
+            haptics.tap()
+            onToggle()
+          }}
+        >
+          <h3>{title}</h3>
+          <span className="gt-sec-head-right">
+            {right}
+            {warning && <span className="gt-pill gt-pill-amber">{warning}</span>}
+            <span className={`gt-expand-chev${open ? ' open' : ''}`} aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m9 5 7 7-7 7" />
+              </svg>
+            </span>
+          </span>
+        </button>
+      </div>
+      {open && <div id={`holdings-section-${id}`}>{children}</div>}
+    </section>
+  )
+}
+
 export default function HoldingsTab({
   isActive = true,
   holdings,
@@ -207,6 +276,8 @@ export default function HoldingsTab({
   fdTdsPref,
   onUpdateFdTdsPref,
   nominees: nomineesProp,
+  policies = [],
+  onManageProtection,
 }: {
   isActive?: boolean
   holdings: Holding[]
@@ -242,6 +313,10 @@ export default function HoldingsTab({
   onOpenRates?: () => void
   fdTdsPref?: { show: boolean; rate: 10 | 20 }
   onUpdateFdTdsPref?: (pref: { show: boolean; rate: 10 | 20 }) => void
+  /** Protection policies — outside holdings, never in totals. Read-only
+   * here; every tap redirects to Money Saver protection management. */
+  policies?: InsurancePolicy[]
+  onManageProtection?: (policyId?: string, add?: boolean) => void
 }) {
   // Keep-alive tabs (fault 47): portaled sheets hide while their tab is
   // inactive instead of floating over the tab the user moved to; the
@@ -436,6 +511,26 @@ export default function HoldingsTab({
   const [openFund, setOpenFund] = useState<FundDetailSelection | null>(null)
   const [openAssetScreenId, setOpenAssetScreenId] = useState<AssetType | null>(null)
   const [showHiddenMf, setShowHiddenMf] = useState(false)
+  // Protection closed + MF top-4 preview by default; remembered.
+  const [accordionOpen, setAccordionOpen] = useState<HoldingsAccordionState>(() => {
+    try {
+      return parseHoldingsAccordionState(localStorage.getItem(HOLDINGS_ACCORDION_STORAGE_KEY))
+    } catch {
+      return parseHoldingsAccordionState(null)
+    }
+  })
+  const persistAccordion = (next: HoldingsAccordionState) => {
+    try {
+      localStorage.setItem(HOLDINGS_ACCORDION_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // private mode — state still works for the session
+    }
+    return next
+  }
+  const toggleAccordion = (id: HoldingsSectionId) =>
+    setAccordionOpen((cur) => persistAccordion({ ...cur, [id]: !cur[id] }))
+  const toggleMfSeeAll = () =>
+    setAccordionOpen((cur) => persistAccordion({ ...cur, mfSeeAll: !cur.mfSeeAll }))
   const [showHiddenAssetEntries, setShowHiddenAssetEntries] = useState(false)
   const [showAllEpfTxns, setShowAllEpfTxns] = useState(false)
   const [openMenuEntryId, setOpenMenuEntryId] = useState<string | null>(null)
@@ -558,6 +653,14 @@ export default function HoldingsTab({
   const currentTotal = counted.filter((h) => !h.valuePending).reduce((s, h) => s + h.currentValue, 0)
   const gainTotal = currentTotal - knownInvested
   const gainTotalPct = knownInvested > 0 ? (gainTotal / knownInvested) * 100 : 0
+  const mfSeeAll = accordionOpen.mfSeeAll
+  // Preview = top funds by value; See-all = full filtered/sorted list.
+  const mfVisibleHoldings = mfSeeAll
+    ? filteredSortedHoldings
+    : [...filteredSortedHoldings]
+        .sort((a, b) => b.currentValue - a.currentValue)
+        .slice(0, mfVisibleCount(filteredSortedHoldings.length, false))
+  const protectionSummary = protectionAccordionSummary(policies)
   // MF holdings whose units / purchase history only a CAS can supply.
   const needsCasHoldings = activeHoldings.filter((h) => (h.assetType ?? 'mf') === 'mf' && h.units == null)
 
@@ -1178,12 +1281,15 @@ export default function HoldingsTab({
         )
       })()}
 
+      {/* Other assets — always open, NO accordion (owner v5):
+          existing heading + carousel exactly as live. */}
+      <section aria-label="Other assets">
+      <div className="gt-sec-head gt-asset-head" style={{ marginTop: 8 }}>
+        <h3>Other assets</h3>
+        <span className="gt-sub">Swipe left for more →</span>
+      </div>
       {/* Other assets swipeable carousel (sorted highest balance first) */}
       <div>
-        <div className="gt-sec-head gt-asset-head" style={{ marginTop: 8 }}>
-          <h3>Other assets</h3>
-          <span className="gt-sub">Swipe left for more →</span>
-        </div>
         <div
           ref={assetStripRef}
           className="gt-asset-strip"
@@ -1293,20 +1399,36 @@ export default function HoldingsTab({
         </div>
       </div>
 
-      {/* Mutual funds sub-header + toggle rows: Combine same funds + Show ₹0 holdings */}
+      </section>
+
+      {/* Mutual funds — existing heading with a See-all button on the
+          heading line. Default: top 4 funds. */}
       {holdings.length > 0 && (
+      <section aria-label="Mutual funds">
+      <div className="gt-sec-head">
+        <h3>Mutual funds · {holdingsCountLabel(filteredSortedHoldings.length, displayHoldings.length, combineView ? 'schemes' : 'holdings')}{zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}</h3>
+        {filteredSortedHoldings.length > 4 && (
+          <button
+            type="button"
+            className="gt-see-all-head"
+            aria-expanded={mfSeeAll}
+            onClick={() => {
+              haptics.tap()
+              toggleMfSeeAll()
+            }}
+          >
+            {mfSeeAllLabel(filteredSortedHoldings.length, mfSeeAll)}
+            <span className={`gt-expand-chev${mfSeeAll ? ' open' : ''}`} aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                <path d="m9 5 7 7-7 7" />
+              </svg>
+            </span>
+          </button>
+        )}
+      </div>
+      {/* Mutual funds sub-header + toggle rows: Combine same funds + Show ₹0 holdings */}
+      {mfSeeAll && holdings.length > 0 && (
         <>
-          <div className="gt-sec-head">
-            <h3>
-              Mutual funds ·{' '}
-              {holdingsCountLabel(
-                filteredSortedHoldings.length,
-                displayHoldings.length,
-                combineView ? 'schemes' : 'holdings',
-              )}
-              {zeroValueCount > 0 && showZeroValue ? ` · +${zeroValueCount} zero-value` : ''}
-            </h3>
-          </div>
           <div className="gt-rows">
           {duplicateGroupCount > 0 && (
             <div className="gt-row">
@@ -1349,6 +1471,415 @@ export default function HoldingsTab({
         </div>
         </>
       )}
+
+      {mfSeeAll && activeHoldings.length > 0 && (
+        <>
+          <div className="gt-search">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm10 3-4.3-4.3" />
+            </svg>
+            <input
+              type="search"
+              value={listSearch}
+              onChange={(e) => setListSearch(e.target.value)}
+              placeholder="Search mutual fund, goal or broker…"
+              aria-label="Search mutual funds"
+            />
+          </div>
+          <div className="gt-fund-controls">
+            <div className="gt-fund-filters" role="group" aria-label="Filter mutual funds by category">
+              {([
+                ['all', 'All'],
+                ['equity', 'Equity'],
+                ['debt', 'Debt'],
+                ['metal', 'Gold fund'],
+              ] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={listType === k}
+                  className={listType === k ? 'on' : ''}
+                  onClick={() => {
+                    haptics.tap()
+                    setListType(k)
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <span className="gt-fund-sort-wrap">
+              <svg className="sort-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M7 4v13m0 0-3.5-3.5M7 17l3.5-3.5M17 20V7m0 0 3.5 3.5M17 7l-3.5 3.5" />
+              </svg>
+              <select
+                value={listSort}
+                onChange={(e) => setListSort(e.target.value as typeof listSort)}
+                aria-label="Sort mutual funds"
+              >
+                <option value="current">Value</option>
+                <option value="gain">Gain</option>
+                <option value="gainPct">Gain %</option>
+                <option value="invested">Invested</option>
+                <option value="name">Name</option>
+              </select>
+              <svg className="sort-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </span>
+          </div>
+        </>
+      )}
+
+      {mfSeeAll && activeHoldings.length > 0 && filteredSortedHoldings.length === 0 && (() => {
+        const heading = noMatchHeading(listSearch, listType !== 'all')
+        return (
+          <div className="gt-empty">
+            <b>{heading.title}</b>
+            {heading.sub}
+          </div>
+        )
+      })()}
+
+      <div className="gt-rows gt-fund-rows">
+        {mfVisibleHoldings.map((h) => {
+          const pending = h.valuePending === true
+          const gain = pending ? 0 : h.currentValue - h.invested
+          const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
+          const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
+          const isCombinedRow = combineView && sourceIds.length > 1
+          const rowSources = sourceIds
+            .map((id) => holdings.find((x) => x.id === id))
+            .filter((x): x is Holding => Boolean(x))
+          // Combined row: every folio's platform ("Groww + INDmoney").
+          const via = platformLabelForHoldings(rowSources.length > 0 ? rowSources : [h])
+          const fullSchemeName = h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index').trim()
+          return (
+            <div key={h.id} id={`holding-card-${h.id}`} className="gt-goal-item">
+              <div className="gt-fund-row-wrap">
+                <button
+                  type="button"
+                  className="gt-row-btn"
+                  aria-label={`${fullSchemeName} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}. Click for details.`}
+                  onClick={() => {
+                    haptics.tap()
+                    setOpenMenuHoldingId(null)
+                    const action = detailActionForHoldingRow(h.id, sourceIds, combineView)
+                    if (action.kind === 'picker') {
+                      const rows = action.sourceIds
+                        .map((id) => holdings.find((x) => x.id === id))
+                        .filter((x): x is Holding => Boolean(x))
+                      if (rows.length > 1) {
+                        setFolioPickerTarget({ name: fullSchemeName, rows, action: 'detail' })
+                        return
+                      }
+                    }
+                    setOpenFund(singleFundDetail(h.id))
+                    document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                  }}
+                >
+                  <span className={`ic ${pending ? 'gt-ic-amber' : 'gt-ic-gold'}`} aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
+                    </svg>
+                  </span>
+                  <span className="main">
+                    <b title={fullSchemeName}>{fullSchemeName}</b>
+                    <span className="gt-fund-broker-line">
+                      {via && <span className="gt-broker-pill">{via}</span>}
+                    </span>
+                  </span>
+                  <span className="amt">
+                    <span className="gt-amt-label">Current value</span>
+                    <b style={pending ? { color: 'var(--amber)' } : undefined}>
+                      {pending ? '— pending NAV' : inr(h.currentValue)}
+                    </b>
+                    {!pending && (
+                      <span className={gain >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                        Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
+                        {h.invested > 0 && (
+                          <span className="gain-pct">({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})</span>
+                        )}
+                      </span>
+                    )}
+                  </span>
+                </button>
+                <div className="gt-kebab-wrap">
+                  <button
+                    type="button"
+                    className="gt-kebab-btn"
+                    aria-label={`More actions for ${fullSchemeName}`}
+                    aria-haspopup="menu"
+                    aria-expanded={openMenuHoldingId === h.id}
+                    onClick={(e) => {
+                      haptics.tap()
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      const scroller = document.getElementById('gt-app-body')
+                      const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
+                      setHoldingMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 330))
+                      setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
+                    }}
+                  >
+                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                      <circle cx="12" cy="5" r="1.9" />
+                      <circle cx="12" cy="12" r="1.9" />
+                      <circle cx="12" cy="19" r="1.9" />
+                    </svg>
+                  </button>
+                  {openMenuHoldingId === h.id && (
+                    <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu" aria-label={`${fullSchemeName} actions`}>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuHoldingId(null)
+                          const action = detailActionForHoldingRow(h.id, sourceIds, combineView)
+                          if (action.kind === 'picker') {
+                            const rows = action.sourceIds
+                              .map((id) => holdings.find((x) => x.id === id))
+                              .filter((x): x is Holding => Boolean(x))
+                            if (rows.length > 1) {
+                              setFolioPickerTarget({ name: fullSchemeName, rows, action: 'detail' })
+                              return
+                            }
+                          }
+                          setOpenFund(singleFundDetail(h.id))
+                          document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z" />
+                        </svg>
+                        View details
+                      </button>
+                      {onManageBuckets && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            haptics.tap()
+                            setOpenMenuHoldingId(null)
+                            folioAction('transfer', h, sourceIds, fullSchemeName)
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" />
+                          </svg>
+                          Transfer to goal
+                        </button>
+                      )}
+                      {onPreviewTax && (h.transactions ?? []).length > 0 && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            haptics.tap()
+                            setOpenMenuHoldingId(null)
+                            folioAction('redeem', h, sourceIds, fullSchemeName)
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M19 5 5 19M7.5 9a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm9 11a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
+                          </svg>
+                          Redeem preview
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuHoldingId(null)
+                          if (isCombinedRow) {
+                            folioAction('broker', h, sourceIds, fullSchemeName)
+                          } else {
+                            setBrokerTagInput(via ?? '')
+                            setBrokerTagTarget({ ids: [h.id], name: fullSchemeName })
+                          }
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8ZM7 7h.01" />
+                        </svg>
+                        Broker tag
+                      </button>
+<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuHoldingId(null); folioAction('edit', h, sourceIds, fullSchemeName) }}>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => {
+                          haptics.tap()
+                          setOpenMenuHoldingId(null)
+                          onUpdateHoldings(
+                            holdings.map((x) => (sourceIds.includes(x.id) ? { ...x, hidden: !x.hidden } : x)),
+                          )
+                        }}
+                      >
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                          <path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2" />
+                        </svg>
+                        Hide
+                      </button>
+                      {!isCombinedRow && (
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className="danger"
+                          onClick={() => {
+                            haptics.tap()
+                            setOpenMenuHoldingId(null)
+                            setConfirmRemoveId(h.id)
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                            <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v6m4-6v6" />
+                          </svg>
+                          Remove
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        })}
+        {mfSeeAll && hiddenMfHoldings.length > 0 && (
+          <>
+            <button
+              type="button"
+              className="gt-show-hidden-row"
+              aria-expanded={showHiddenMf}
+              onClick={() => {
+                haptics.tap()
+                setShowHiddenMf((v) => !v)
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={showHiddenMf
+                  ? 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2'
+                  : 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'} />
+              </svg>
+              <span className="main">
+                {showHiddenMf ? 'Hide hidden' : 'Show hidden'}
+                <span>
+                  {hiddenMfHoldings.length} hidden holding{hiddenMfHoldings.length === 1 ? '' : 's'} · not in totals
+                </span>
+              </span>
+              <span className={`gt-expand-chev${showHiddenMf ? ' open' : ''}`} aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 5 7 7-7 7" />
+                </svg>
+              </span>
+            </button>
+            {showHiddenMf &&
+              hiddenMfHoldings.map((h) => {
+                const gain = h.currentValue - h.invested
+                return (
+                  <div key={h.id} className="gt-fund-item gt-hidden-item">
+                    <div className="gt-fund-row-wrap">
+                      <div className="gt-row" style={{ flex: 1, minWidth: 0 }}>
+                        <span className="ic gt-ic-gold" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
+                          </svg>
+                        </span>
+                        <span className="main">
+                          <b>{h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
+                          <span>Hidden</span>
+                        </span>
+                        <span className="amt">
+                          <b>{inr(h.currentValue)}</b>
+                          <span className={gain >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
+                            Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
+                          </span>
+                        </span>
+                      </div>
+                      <div className="gt-kebab-wrap">
+                        <button
+                          type="button"
+                          className="gt-kebab-btn"
+                          aria-label={`More actions for ${shortName(h.name)}`}
+                          aria-haspopup="menu"
+                          aria-expanded={openMenuHoldingId === h.id}
+                          onClick={(ev) => {
+                            haptics.tap()
+                            const rect = ev.currentTarget.getBoundingClientRect()
+                            const scroller = document.getElementById('gt-app-body')
+                            const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
+                            setHoldingMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 160))
+                            setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
+                          }}
+                        >
+                          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <circle cx="12" cy="5" r="1.9" />
+                            <circle cx="12" cy="12" r="1.9" />
+                            <circle cx="12" cy="19" r="1.9" />
+                          </svg>
+                        </button>
+                        {openMenuHoldingId === h.id && (
+                          <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu">
+                            <button
+                              type="button"
+                              role="menuitem"
+                              onClick={() => {
+                                haptics.tap()
+                                setOpenMenuHoldingId(null)
+                                onUpdateHoldings(
+                                  holdings.map((x) => (x.id === h.id ? { ...x, hidden: false } : x)),
+                                )
+                              }}
+                            >
+                              Unhide
+                            </button>
+                            <button
+                              type="button"
+                              role="menuitem"
+                              className="danger"
+                              onClick={() => {
+                                haptics.tap()
+                                setOpenMenuHoldingId(null)
+                                setConfirmRemoveId(h.id)
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+          </>
+        )}
+      </div>
+      </section>
+      )}
+
+      {/* Protection — last, same heading style, read-only here;
+          taps redirect to Money Saver management. Default closed. */}
+      <HoldingsAccordion
+        id="protection"
+        title="Protection"
+        right={protectionSummary.warning ? undefined : <span className="gt-sub gt-sec-summary">{protectionSummary.text}</span>}
+        warning={protectionSummary.warning}
+        open={accordionOpen.protection}
+        onToggle={() => toggleAccordion('protection')}
+      >
+      <ProtectionSection
+        mode="readonly"
+        hideHeader
+        policies={policies}
+        totalValue={currentTotal}
+        onManageInMoneySaver={onManageProtection}
+      />
+
+      </HoldingsAccordion>
 
       <button
         type="button"
@@ -1824,392 +2355,6 @@ export default function HoldingsTab({
         </div>
       )}
 
-      {activeHoldings.length > 0 && (
-        <>
-          <div className="gt-search">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M11 18a7 7 0 1 1 0-14 7 7 0 0 1 0 14Zm10 3-4.3-4.3" />
-            </svg>
-            <input
-              type="search"
-              value={listSearch}
-              onChange={(e) => setListSearch(e.target.value)}
-              placeholder="Search mutual fund, goal or broker…"
-              aria-label="Search mutual funds"
-            />
-          </div>
-          <div className="gt-fund-controls">
-            <div className="gt-fund-filters" role="group" aria-label="Filter mutual funds by category">
-              {([
-                ['all', 'All'],
-                ['equity', 'Equity'],
-                ['debt', 'Debt'],
-                ['metal', 'Gold fund'],
-              ] as const).map(([k, label]) => (
-                <button
-                  key={k}
-                  type="button"
-                  aria-pressed={listType === k}
-                  className={listType === k ? 'on' : ''}
-                  onClick={() => {
-                    haptics.tap()
-                    setListType(k)
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-            <span className="gt-fund-sort-wrap">
-              <svg className="sort-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M7 4v13m0 0-3.5-3.5M7 17l3.5-3.5M17 20V7m0 0 3.5 3.5M17 7l-3.5 3.5" />
-              </svg>
-              <select
-                value={listSort}
-                onChange={(e) => setListSort(e.target.value as typeof listSort)}
-                aria-label="Sort mutual funds"
-              >
-                <option value="current">Value</option>
-                <option value="gain">Gain</option>
-                <option value="gainPct">Gain %</option>
-                <option value="invested">Invested</option>
-                <option value="name">Name</option>
-              </select>
-              <svg className="sort-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="m6 9 6 6 6-6" />
-              </svg>
-            </span>
-          </div>
-        </>
-      )}
-
-      {activeHoldings.length > 0 && filteredSortedHoldings.length === 0 && (() => {
-        const heading = noMatchHeading(listSearch, listType !== 'all')
-        return (
-          <div className="gt-empty">
-            <b>{heading.title}</b>
-            {heading.sub}
-          </div>
-        )
-      })()}
-
-      <div className="gt-rows gt-fund-rows">
-        {filteredSortedHoldings.map((h) => {
-          const pending = h.valuePending === true
-          const gain = pending ? 0 : h.currentValue - h.invested
-          const gainPct = !pending && h.invested > 0 ? (gain / h.invested) * 100 : 0
-          const sourceIds = sourceIdsByPrimaryId.get(h.id) ?? [h.id]
-          const isCombinedRow = combineView && sourceIds.length > 1
-          const rowSources = sourceIds
-            .map((id) => holdings.find((x) => x.id === id))
-            .filter((x): x is Holding => Boolean(x))
-          // Combined row: every folio's platform ("Groww + INDmoney").
-          const via = platformLabelForHoldings(rowSources.length > 0 ? rowSources : [h])
-          const fullSchemeName = h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index').trim()
-          return (
-            <div key={h.id} id={`holding-card-${h.id}`} className="gt-goal-item">
-              <div className="gt-fund-row-wrap">
-                <button
-                  type="button"
-                  className="gt-row-btn"
-                  aria-label={`${fullSchemeName} — ${pending ? 'value pending NAV' : `current value ${inr(h.currentValue)}`}. Click for details.`}
-                  onClick={() => {
-                    haptics.tap()
-                    setOpenMenuHoldingId(null)
-                    const action = detailActionForHoldingRow(h.id, sourceIds, combineView)
-                    if (action.kind === 'picker') {
-                      const rows = action.sourceIds
-                        .map((id) => holdings.find((x) => x.id === id))
-                        .filter((x): x is Holding => Boolean(x))
-                      if (rows.length > 1) {
-                        setFolioPickerTarget({ name: fullSchemeName, rows, action: 'detail' })
-                        return
-                      }
-                    }
-                    setOpenFund(singleFundDetail(h.id))
-                    document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
-                  }}
-                >
-                  <span className={`ic ${pending ? 'gt-ic-amber' : 'gt-ic-gold'}`} aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
-                    </svg>
-                  </span>
-                  <span className="main">
-                    <b title={fullSchemeName}>{fullSchemeName}</b>
-                    <span className="gt-fund-broker-line">
-                      {via && <span className="gt-broker-pill">{via}</span>}
-                    </span>
-                  </span>
-                  <span className="amt">
-                    <span className="gt-amt-label">Current value</span>
-                    <b style={pending ? { color: 'var(--amber)' } : undefined}>
-                      {pending ? '— pending NAV' : inr(h.currentValue)}
-                    </b>
-                    {!pending && (
-                      <span className={gain >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
-                        Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
-                        {h.invested > 0 && (
-                          <span className="gain-pct">({gain >= 0 ? '+' : ''}{pct(gainPct, 1)})</span>
-                        )}
-                      </span>
-                    )}
-                  </span>
-                </button>
-                <div className="gt-kebab-wrap">
-                  <button
-                    type="button"
-                    className="gt-kebab-btn"
-                    aria-label={`More actions for ${fullSchemeName}`}
-                    aria-haspopup="menu"
-                    aria-expanded={openMenuHoldingId === h.id}
-                    onClick={(e) => {
-                      haptics.tap()
-                      const rect = e.currentTarget.getBoundingClientRect()
-                      const scroller = document.getElementById('gt-app-body')
-                      const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
-                      setHoldingMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 330))
-                      setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
-                    }}
-                  >
-                    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <circle cx="12" cy="5" r="1.9" />
-                      <circle cx="12" cy="12" r="1.9" />
-                      <circle cx="12" cy="19" r="1.9" />
-                    </svg>
-                  </button>
-                  {openMenuHoldingId === h.id && (
-                    <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu" aria-label={`${fullSchemeName} actions`}>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          haptics.tap()
-                          setOpenMenuHoldingId(null)
-                          const action = detailActionForHoldingRow(h.id, sourceIds, combineView)
-                          if (action.kind === 'picker') {
-                            const rows = action.sourceIds
-                              .map((id) => holdings.find((x) => x.id === id))
-                              .filter((x): x is Holding => Boolean(x))
-                            if (rows.length > 1) {
-                              setFolioPickerTarget({ name: fullSchemeName, rows, action: 'detail' })
-                              return
-                            }
-                          }
-                          setOpenFund(singleFundDetail(h.id))
-                          document.getElementById('gt-app-body')?.scrollTo({ top: 0, behavior: 'auto' })
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z" />
-                        </svg>
-                        View details
-                      </button>
-                      {onManageBuckets && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            haptics.tap()
-                            setOpenMenuHoldingId(null)
-                            folioAction('transfer', h, sourceIds, fullSchemeName)
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" />
-                          </svg>
-                          Transfer to goal
-                        </button>
-                      )}
-                      {onPreviewTax && (h.transactions ?? []).length > 0 && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={() => {
-                            haptics.tap()
-                            setOpenMenuHoldingId(null)
-                            folioAction('redeem', h, sourceIds, fullSchemeName)
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M19 5 5 19M7.5 9a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Zm9 11a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
-                          </svg>
-                          Redeem preview
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          haptics.tap()
-                          setOpenMenuHoldingId(null)
-                          if (isCombinedRow) {
-                            folioAction('broker', h, sourceIds, fullSchemeName)
-                          } else {
-                            setBrokerTagInput(via ?? '')
-                            setBrokerTagTarget({ ids: [h.id], name: fullSchemeName })
-                          }
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L2 12V2h10l8.6 8.6a2 2 0 0 1 0 2.8ZM7 7h.01" />
-                        </svg>
-                        Broker tag
-                      </button>
-<button type="button" role="menuitem" onClick={() => { haptics.tap(); setOpenMenuHoldingId(null); folioAction('edit', h, sourceIds, fullSchemeName) }}>
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" /></svg>
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          haptics.tap()
-                          setOpenMenuHoldingId(null)
-                          onUpdateHoldings(
-                            holdings.map((x) => (sourceIds.includes(x.id) ? { ...x, hidden: !x.hidden } : x)),
-                          )
-                        }}
-                      >
-                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                          <path d="M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2" />
-                        </svg>
-                        Hide
-                      </button>
-                      {!isCombinedRow && (
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="danger"
-                          onClick={() => {
-                            haptics.tap()
-                            setOpenMenuHoldingId(null)
-                            setConfirmRemoveId(h.id)
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                            <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m5 5v6m4-6v6" />
-                          </svg>
-                          Remove
-                        </button>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </div>
-            </div>
-          )
-        })}
-        {hiddenMfHoldings.length > 0 && (
-          <>
-            <button
-              type="button"
-              className="gt-show-hidden-row"
-              aria-expanded={showHiddenMf}
-              onClick={() => {
-                haptics.tap()
-                setShowHiddenMf((v) => !v)
-              }}
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d={showHiddenMf
-                  ? 'M3 3l18 18M10.6 6.1A9.8 9.8 0 0 1 12 6c6.5 0 10 6 10 6a17.6 17.6 0 0 1-3.2 3.7M6.6 7.3A16.9 16.9 0 0 0 2 12s3.5 6 10 6c1.5 0 2.9-.3 4.1-.9M9.9 9.9a2.8 2.8 0 0 0 4.2 4.2'
-                  : 'M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12Zm10 2.8a2.8 2.8 0 1 0 0-5.6 2.8 2.8 0 0 0 0 5.6Z'} />
-              </svg>
-              <span className="main">
-                {showHiddenMf ? 'Hide hidden' : 'Show hidden'}
-                <span>
-                  {hiddenMfHoldings.length} hidden holding{hiddenMfHoldings.length === 1 ? '' : 's'} · not in totals
-                </span>
-              </span>
-              <span className={`gt-expand-chev${showHiddenMf ? ' open' : ''}`} aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="m9 5 7 7-7 7" />
-                </svg>
-              </span>
-            </button>
-            {showHiddenMf &&
-              hiddenMfHoldings.map((h) => {
-                const gain = h.currentValue - h.invested
-                return (
-                  <div key={h.id} className="gt-fund-item gt-hidden-item">
-                    <div className="gt-fund-row-wrap">
-                      <div className="gt-row" style={{ flex: 1, minWidth: 0 }}>
-                        <span className="ic gt-ic-gold" aria-hidden="true">
-                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M21.2 15.9A10 10 0 1 1 8 2.8M22 12A10 10 0 0 0 12 2v10h10Z" />
-                          </svg>
-                        </span>
-                        <span className="main">
-                          <b>{h.name.replace(/^quant\b/i, 'Quant').replace(/Nifty50Index/g, 'Nifty 50 Index')}</b>
-                          <span>Hidden</span>
-                        </span>
-                        <span className="amt">
-                          <b>{inr(h.currentValue)}</b>
-                          <span className={gain >= 0 ? 'gt-gain-pos' : 'gt-gain-neg'}>
-                            Gain {gain >= 0 ? '+' : '−'}{inr(Math.abs(gain))}
-                          </span>
-                        </span>
-                      </div>
-                      <div className="gt-kebab-wrap">
-                        <button
-                          type="button"
-                          className="gt-kebab-btn"
-                          aria-label={`More actions for ${shortName(h.name)}`}
-                          aria-haspopup="menu"
-                          aria-expanded={openMenuHoldingId === h.id}
-                          onClick={(ev) => {
-                            haptics.tap()
-                            const rect = ev.currentTarget.getBoundingClientRect()
-                            const scroller = document.getElementById('gt-app-body')
-                            const bottomLimit = scroller ? scroller.getBoundingClientRect().bottom - 8 : window.innerHeight - 80
-                            setHoldingMenuUp(menuShouldFlipUp(rect.bottom, bottomLimit, 160))
-                            setOpenMenuHoldingId((cur) => (cur === h.id ? null : h.id))
-                          }}
-                        >
-                          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                            <circle cx="12" cy="5" r="1.9" />
-                            <circle cx="12" cy="12" r="1.9" />
-                            <circle cx="12" cy="19" r="1.9" />
-                          </svg>
-                        </button>
-                        {openMenuHoldingId === h.id && (
-                          <div className={`gt-goal-menu${holdingMenuUp ? ' up' : ''}`} role="menu">
-                            <button
-                              type="button"
-                              role="menuitem"
-                              onClick={() => {
-                                haptics.tap()
-                                setOpenMenuHoldingId(null)
-                                onUpdateHoldings(
-                                  holdings.map((x) => (x.id === h.id ? { ...x, hidden: false } : x)),
-                                )
-                              }}
-                            >
-                              Unhide
-                            </button>
-                            <button
-                              type="button"
-                              role="menuitem"
-                              className="danger"
-                              onClick={() => {
-                                haptics.tap()
-                                setOpenMenuHoldingId(null)
-                                setConfirmRemoveId(h.id)
-                              }}
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-                )
-              })}
-          </>
-        )}
-      </div>
         </>
       ) : (() => {
         const asset = sortedOtherAssets.find((a) => a.id === openAssetScreenId)

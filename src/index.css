@@ -2467,6 +2467,67 @@ nav.bottom-nav,
 .gt-expand-chev.open {
   transform: rotate(90deg);
 }
+
+/* Holdings section headings — EXISTING .gt-sec-head style unchanged
+   (gold bar + bold title); only an accordion chevron is added and the
+   heading becomes a tap target (Protection only, owner v5). Negative
+   margins keep the visual heading position/size exactly as live. */
+.gt-sec-head-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 12px 0;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.gt-sec-head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  min-width: 0;
+}
+.gt-sec-head-right .gt-sec-summary {
+  color: var(--muted);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* Dropdown chevron: down when closed, up when open. */
+.gt-sec-head-btn .gt-expand-chev { transform: rotate(90deg); }
+.gt-sec-head-btn .gt-expand-chev.open { transform: rotate(-90deg); }
+/* See all / Show less — pill button on the Mutual funds heading line
+   (owner v5). Negative margins keep the heading row's visual height
+   exactly as live while the tap target stays 44px. */
+.gt-see-all-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+  min-height: 44px;
+  margin: -10px 0;
+  padding: 0 14px;
+  background: var(--accent-soft);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px !important;
+  color: var(--primary);
+  font-size: 13.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.gt-see-all-head .gt-expand-chev { transform: rotate(90deg); }
+.gt-see-all-head .gt-expand-chev.open { transform: rotate(-90deg); }
+
 .gt-show-hidden-row {
   display: flex;
   align-items: center;
@@ -2961,25 +3022,76 @@ nav.bottom-nav,
 .gt-toggle.on::after {
   left: 25px;
 }
+/* Step badge: true 44px circle (also the touch target — the global
+   mobile button min-height:44px rule used to stretch the old 36px
+   badge into a tall oval). Filled primary tint + ring, bold number. */
 .gt-step-dot {
-  width: 36px;
-  height: 36px;
-  min-height: 36px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  aspect-ratio: 1 / 1;
   border-radius: 50% !important;
-  border: 2px solid var(--border);
-  color: var(--muted);
+  border: 1.5px solid color-mix(in srgb, var(--primary) 55%, transparent);
+  color: var(--primary);
   display: grid;
   place-items: center;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 800;
+  line-height: 1;
   flex: 0 0 auto;
-  background: var(--surface);
+  background: color-mix(in srgb, var(--primary) 14%, var(--highlight));
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--primary) 10%, transparent);
   padding: 0;
+  position: relative;
+  z-index: 1;
 }
 .gt-step-dot.done {
   background: var(--green);
   border-color: var(--green);
   color: #ffffff;
+  box-shadow: none;
+}
+/* Empty tick circle (buy list): hollow ring, fills green when done. */
+.gt-step-dot:empty {
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+  box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--primary) 8%, transparent);
+}
+/* Final ✓ row badge: same 44px circle, green filled. */
+.gt-row .ic.gt-step-check {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  aspect-ratio: 1 / 1;
+  background: var(--green) !important;
+  border: 1.5px solid var(--green);
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1;
+  position: relative;
+  z-index: 1;
+}
+/* Timeline connector through the step badges (cash-out / emergency). */
+.gt-steps .gt-row {
+  position: relative;
+}
+.gt-steps .gt-row::before {
+  content: "";
+  position: absolute;
+  left: 21px;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--primary) 30%, var(--border));
+}
+.gt-steps .gt-row:first-child::before {
+  top: 50%;
+}
+.gt-steps .gt-row:last-child::before {
+  bottom: 50%;
 }
 .gt-menu-group {
   font-size: 12px;
@@ -4130,6 +4242,18 @@ button.gt-toggle:disabled {
   .info-tip {
     min-height: 20px !important;
   }
+  /* Carousel dots stay true 8px circles (44px hit area via ::after). */
+  .gt-dots button {
+    min-height: 8px !important;
+  }
+}
+.gt-dots button {
+  position: relative;
+}
+.gt-dots button::after {
+  content: "";
+  position: absolute;
+  inset: -18px -6px;
 }
 .gt-kebab-btn,
 .gt-goal-row-wrap .gt-kebab-btn,
@@ -4471,7 +4595,11 @@ button:focus, button:focus-visible { outline: none !important; box-shadow: none 
 .gt-epf-guide-row .main{flex:1;min-width:0}
 .gt-epf-guide-row .main b{font-size:14.5px;display:block;line-height:1.4}
 .gt-epf-guide-row .main span{color:var(--muted);font-size:12.5px;display:block;margin-top:2px;line-height:1.5}
-.gt-epf-num{width:34px;height:34px;border-radius:50%;background:var(--highlight);color:var(--primary);display:grid;place-items:center;font-weight:800;font-size:13px;flex:0 0 auto}
+.gt-epf-num{width:36px;height:36px;min-width:36px;aspect-ratio:1/1;border-radius:50%;background:color-mix(in srgb,var(--primary) 14%,var(--highlight));border:1.5px solid color-mix(in srgb,var(--primary) 55%,transparent);box-shadow:inset 0 0 0 3px color-mix(in srgb,var(--primary) 10%,transparent);color:var(--primary);display:grid;place-items:center;font-weight:800;font-size:14px;line-height:1;flex:0 0 auto;position:relative;z-index:1}
+.gt-epf-guide-row{position:relative}
+.gt-epf-guide-row::before{content:"";position:absolute;left:17px;top:0;bottom:0;width:2px;border-radius:2px;background:color-mix(in srgb,var(--primary) 30%,var(--border))}
+.gt-epf-guide-row:first-of-type::before{top:31px}
+.gt-epf-guide-row:last-of-type::before{bottom:calc(100% - 31px)}
 .gt-epf-file{display:flex;align-items:center;gap:12px;background:var(--highlight);border:1px solid var(--border);border-radius:24px;padding:14px 16px;margin-top:14px}
 .gt-epf-file .ic{width:42px;height:42px;border-radius:50%;display:grid;place-items:center;flex:0 0 auto;background:var(--row);color:var(--violet)}
 .gt-epf-file .ic svg{width:20px;height:20px}
@@ -4790,7 +4918,7 @@ button:disabled, .gt-btn:disabled, .btn-primary:disabled {
 .gt-pill-blue { border-color: color-mix(in srgb, var(--blue) 55%, transparent); }
 .gt-pill-red { border-color: color-mix(in srgb, var(--red) 55%, transparent); }
 .gt-row .ic, .gt-asset-top .ic, .gt-ppf-option .ic, .gt-rate-head .ic,
-.gt-epf-head .ic, .gt-epf-num, .more-icon {
+.gt-epf-head .ic, .more-icon {
   border: 1px solid var(--border);
 }
 
@@ -4874,15 +5002,15 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 .gt-ms-hero-main { flex: 1 1 420px; min-width: 0; }
 .gt-ms-hero .gt-hero-num { font-size: 34px; }
 .gt-ms-hero p { max-width: 720px; }
-.gt-ms-chips { display: flex; flex-wrap: wrap; gap: 10px; flex: 0 1 auto; }
+.gt-ms-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1 1 100%; }
 .gt-ms-chip {
-  display: inline-flex; align-items: center; gap: 8px;
-  padding: 10px 16px; border-radius: 999px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 10px 6px; border-radius: 999px;
   background: var(--surface); border: 1px solid var(--border-strong);
-  font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap;
+  font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap;
 }
-.gt-ms-chip i { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
-.gt-ms-chip b { font-size: 16px; }
+.gt-ms-chip i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+.gt-ms-chip b { font-size: 15px; }
 .gt-ms-chip-red i { background: var(--red); } .gt-ms-chip-red b { color: var(--red); }
 .gt-ms-chip-amber i { background: var(--amber); } .gt-ms-chip-amber b { color: var(--amber); }
 .gt-ms-chip-green i { background: var(--green); } .gt-ms-chip-green b { color: var(--green); }
@@ -4901,7 +5029,7 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 .gt-ms-card-head {
   display: flex; flex-direction: column; gap: 12px; width: 100%;
   padding: 18px; text-align: left; background: transparent; border: 0;
-  color: var(--text); min-height: 132px;
+  color: var(--text);
 }
 button.gt-ms-card-head { cursor: pointer; }
 .gt-ms-card-top { display: flex; align-items: center; gap: 10px; }
@@ -4920,14 +5048,28 @@ button.gt-ms-card-head { cursor: pointer; }
 .gt-ms-card-head .main b { font-size: 16px; display: block; line-height: 1.35; }
 .gt-ms-card-head .main > span { color: var(--muted); font-size: 13px; display: block; margin-top: 4px; line-height: 1.5; }
 .gt-ms-card-body { padding: 4px 18px 18px; border-top: 1px solid var(--divider); }
-.gt-ms-card-body .gt-btn { width: auto; min-width: 220px; }
+.gt-ms-card-body .gt-btn { width: 100%; min-height: 48px; }
+.gt-ms-card-body .gt-field .gt-btn { margin-top: 10px; }
+.gt-ms-card-body .gt-row { align-items: flex-start; }
+.gt-ms-card-body .gt-row .amt { max-width: 42%; display: flex; flex-direction: column; align-items: flex-end; }
+.gt-ms-card-body .gt-row .amt b { white-space: nowrap; }
+.gt-ms-card-body .gt-row .amt .gt-pill { align-self: flex-end; }
+.gt-ms-goal-row .amt { max-width: 38% !important; }
+.gt-ms-folio-row { padding-left: 16px !important; }
+.gt-ms-folio-row .main b { font-weight: 600; }
 
 @media (min-width: 1024px) {
   .gt-ms-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
   .gt-ms-card.is-open { grid-column: 1 / -1; }
-  .gt-ms-chips { flex-direction: column; align-items: stretch; }
-  .gt-ms-chip { justify-content: space-between; min-width: 190px; }
+  .gt-ms-card-head { min-height: 132px; }
+  .gt-ms-card-body .gt-btn { width: auto; min-width: 220px; }
+  .gt-ms-chips { display: flex; flex-direction: column; flex: 0 0 auto; }
+  .gt-ms-chip { justify-content: flex-start; min-width: 168px; padding: 10px 16px; font-size: 13px; gap: 8px; }
+  .gt-ms-chip b { margin-left: auto; }
 }
 @media (min-width: 1500px) {
   .gt-ms-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+
+/* Protection (insurance) — expired feed card; rows/pills/sheets reuse gt system */
+.gt-feed-card.red { border-color: color-mix(in srgb, var(--red) 45%, transparent); }

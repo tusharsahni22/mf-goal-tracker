@@ -94,6 +94,8 @@ export function normalizePlanner(raw: unknown): PlannerSettings {
   if (monthlyExpense !== undefined) p.monthlyExpense = monthlyExpense
   const termCover = moneyOrNull(r.termCover)
   if (termCover !== undefined) p.termCover = termCover
+  const aimMultiple = ranged(r.termCoverAimMultiple, 1, 50)
+  if (aimMultiple !== undefined) p.termCoverAimMultiple = aimMultiple
   const sipOverride = moneyOrNull(r.retirementSipOverride)
   if (sipOverride !== undefined) p.retirementSipOverride = sipOverride
   const retireAge = ranged(r.retireAge, 30, 90)
@@ -120,6 +122,7 @@ export interface EffectivePlanner {
   inflationPct: number
   mcAssumptions: McAssumptions
   termCover: number | null
+  termCoverAimMultiple: number
   retirementSipOverride: number | null
   slabRate: number
 }
@@ -144,6 +147,8 @@ export function effectivePlanner(planner: PlannerSettings | undefined): Effectiv
     inflationPct: p.inflationPct ?? DEFAULT_INFLATION_PCT,
     mcAssumptions: p.mcAssumptions ?? DEFAULT_MC,
     termCover: p.termCover ?? null,
+    termCoverAimMultiple:
+      p.termCoverAimMultiple != null && p.termCoverAimMultiple > 0 ? p.termCoverAimMultiple : 15,
     retirementSipOverride: p.retirementSipOverride ?? null,
     slabRate: p.slabRate ?? DEFAULT_SLAB_RATE,
   }
