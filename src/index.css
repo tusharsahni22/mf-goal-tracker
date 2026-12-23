@@ -3846,7 +3846,8 @@ nav.bottom-nav,
   .gt-fund-sort-wrap .sort-ic { left: 8px; }
   .gt-fund-sort-wrap .sort-chev { right: 7px; }
 }
-.gt-fund-rows { padding-bottom: 96px; }
+/* Fund rows: no bottom padding — Protection follows; FAB clearance lives on the Holdings root. */
+.gt-fund-rows { padding-bottom: 0; }
 .gt-fund-row-wrap { display: flex; align-items: center; gap: 0; }
 .gt-fund-row-wrap > .gt-row-btn {
   flex: 1;
@@ -5001,13 +5002,14 @@ button:focus-visible, a:focus-visible, [tabindex]:focus-visible {
 .gt-ms-hero { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; padding: 20px 22px; }
 .gt-ms-hero-main { flex: 1 1 420px; min-width: 0; }
 .gt-ms-hero .gt-hero-num { font-size: 34px; }
-.gt-ms-hero p { max-width: 720px; }
-.gt-ms-chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; flex: 1 1 100%; }
+.gt-ms-hero p { max-width: 720px; margin-top: 6px; }
+.gt-hero-num-suffix { font-size: 18px; font-weight: 700; color: var(--muted); }
+.gt-ms-chips { display: flex; flex-wrap: wrap; gap: 8px; flex: 1 1 100%; }
 .gt-ms-chip {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  padding: 10px 6px; border-radius: 999px;
+  min-height: 44px; padding: 10px 14px; border-radius: 999px;
   background: var(--surface); border: 1px solid var(--border-strong);
-  font-size: 11.5px; font-weight: 700; color: var(--text); white-space: nowrap;
+  font-size: 13px; font-weight: 700; color: var(--text); white-space: nowrap;
 }
 .gt-ms-chip i { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
 .gt-ms-chip b { font-size: 15px; }
@@ -5073,3 +5075,28 @@ button.gt-ms-card-head { cursor: pointer; }
 
 /* Protection (insurance) — expired feed card; rows/pills/sheets reuse gt system */
 .gt-feed-card.red { border-color: color-mix(in srgb, var(--red) 45%, transparent); }
+
+/* Money Saver hero chips — filled pills (owner picked variant C, 24 Dec 2026). */
+.gt-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.gt-ms-chips-filled { flex-wrap: nowrap; }
+.gt-ms-fchip { flex: 1 1 0; min-width: 0; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 999px; cursor: pointer; font-size: 13.5px; font-weight: 700; color: var(--text); white-space: nowrap; padding: 6px 8px 6px 14px; }
+.gt-ms-fchip-red { background: var(--red-soft); } .gt-ms-fchip-amber { background: var(--amber-soft); } .gt-ms-fchip-green { background: var(--green-soft); }
+.gt-ms-fchip-count { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 800; color: #fff; flex: 0 0 auto; }
+.gt-ms-fchip-red .gt-ms-fchip-count { background: var(--red); }
+.gt-ms-fchip-amber .gt-ms-fchip-count { background: var(--amber); }
+.gt-ms-fchip-green .gt-ms-fchip-count { background: var(--green); }
+html[data-theme='light'] .gt-ms-fchip-count { color: #fff; }
+@media (min-width: 1024px) {
+  .gt-ms-chips-filled { flex-direction: column; flex: 0 0 auto; }
+  .gt-ms-fchip { min-width: 190px; justify-content: space-between; padding: 6px 8px 6px 18px; }
+}
+/* Protection heading: title + See-all on row 1, summary/warning wraps
+   to its own line so nothing clips at 390px. */
+.gt-protection-head { flex-wrap: wrap; row-gap: 2px; }
+.gt-protection-head .gt-sec-head-right { flex-wrap: wrap; justify-content: flex-end; }
+.gt-protection-head .gt-sec-summary { white-space: normal; text-align: right; }
+@media (max-width: 520px) {
+  .gt-ms-fchip { font-size: 12px; gap: 6px; padding: 6px 6px 6px 10px; }
+  .gt-ms-fchip-count { width: 22px; height: 22px; font-size: 12px; }
+  .gt-ms-chips-filled { gap: 6px; }
+}

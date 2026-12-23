@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { computeMoneySaver, type MoneySaverResult } from '../moneySaver'
-import { moneySaverStatuses } from '../moneySaverStatus'
+import { moneySaverHeroMode, moneySaverStatuses } from '../moneySaverStatus'
 
 const baseResult = (): MoneySaverResult =>
   computeMoneySaver({ holdings: [], goals: [], allocations: {}, asOf: '2026-12-13' })
@@ -157,5 +157,18 @@ describe('Money saver summary statuses', () => {
 
     result.emergency.monthsCover = null
     expect(moneySaverStatuses(result, 10_000_000, 12).safety).toBe('check-soon')
+  })
+})
+
+describe('moneySaverHeroMode', () => {
+  it('headlines the one-off when recurring is zero', () => {
+    expect(moneySaverHeroMode(0, 7062)).toBe('one-off')
+  })
+  it('shows both when both are positive', () => {
+    expect(moneySaverHeroMode(5000, 7062)).toBe('recurring-and-one-off')
+  })
+  it('recurring only and none', () => {
+    expect(moneySaverHeroMode(5000, 0)).toBe('recurring')
+    expect(moneySaverHeroMode(0, 0)).toBe('none')
   })
 })

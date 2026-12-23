@@ -7,21 +7,22 @@ import { coverByType, coverShort, daysToRenewal, policyStatus, policyTypeLabel }
  * style. Other assets always open with NO accordion, exactly as live.
  * Mutual funds shows the top 4 funds by default with a See-all button
  * on the heading line, so a 20-fund list can never bury Protection
- * below it. Only Protection is an accordion (closed by default).
- * See-all / Protection choices are remembered.
+ * below it. Protection is like Mutual funds (owner 24 Dec 2026):
+ * OPEN by default, up to 4 policies, See-all pill on heading when
+ * more. See-all choices are remembered.
  */
 
-export type HoldingsSectionId = 'protection'
 
 export interface HoldingsAccordionState {
-  protection: boolean
+  protectionSeeAll: boolean
   mfSeeAll: boolean
 }
 
 export const MF_PREVIEW_COUNT = 4
+export const PROTECTION_PREVIEW_COUNT = 4
 
 export const HOLDINGS_ACCORDION_DEFAULT: HoldingsAccordionState = {
-  protection: false,
+  protectionSeeAll: false,
   mfSeeAll: false,
 }
 
@@ -32,9 +33,9 @@ export const HOLDINGS_ACCORDION_STORAGE_KEY = 'mf-goal-tracker-holdings-accordio
 export function parseHoldingsAccordionState(raw: string | null | undefined): HoldingsAccordionState {
   if (!raw) return { ...HOLDINGS_ACCORDION_DEFAULT }
   try {
-    const parsed = JSON.parse(raw) as Partial<Record<HoldingsSectionId | 'mfSeeAll', unknown>>
+    const parsed = JSON.parse(raw) as Partial<Record<'protectionSeeAll' | 'mfSeeAll', unknown>>
     return {
-      protection: parsed.protection === true,
+      protectionSeeAll: parsed.protectionSeeAll === true,
       mfSeeAll: parsed.mfSeeAll === true,
     }
   } catch {
@@ -49,6 +50,15 @@ export function mfVisibleCount(total: number, seeAll: boolean): number {
 
 export function mfSeeAllLabel(total: number, seeAll: boolean): string {
   return seeAll ? 'Show less' : `See all ${total} funds`
+}
+
+/** Policies visible in Protection: up to 4 until See all. */
+export function protectionVisibleCount(total: number, seeAll: boolean): number {
+  return seeAll ? total : Math.min(total, PROTECTION_PREVIEW_COUNT)
+}
+
+export function protectionSeeAllLabel(total: number, seeAll: boolean): string {
+  return seeAll ? 'Show less' : `See all ${total} policies`
 }
 
 export interface ProtectionAccordionSummary {

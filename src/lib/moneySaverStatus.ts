@@ -123,3 +123,17 @@ export function moneySaverStatuses(
     'behind-goals': behindGoals,
   }
 }
+
+export type MoneySaverHeroMode = 'recurring-and-one-off' | 'recurring' | 'one-off' | 'none'
+
+/**
+ * Hero headline choice (display only — amounts unchanged). A ₹0/yr
+ * headline reads broken when a one-off saving exists, so the one-off
+ * leads then; both zero gets positive "no savings" framing.
+ */
+export function moneySaverHeroMode(recurringPerYear: number, oneOffSaving: number): MoneySaverHeroMode {
+  if (recurringPerYear > 0 && oneOffSaving > 0) return 'recurring-and-one-off'
+  if (recurringPerYear > 0) return 'recurring'
+  if (oneOffSaving > 0) return 'one-off'
+  return 'none'
+}

@@ -52,11 +52,12 @@ import { countedHoldings } from '../lib/holdingsSet'
 import {
   HOLDINGS_ACCORDION_STORAGE_KEY,
   mfSeeAllLabel,
+  protectionSeeAllLabel,
+  protectionVisibleCount,
   mfVisibleCount,
   parseHoldingsAccordionState,
   protectionAccordionSummary,
   type HoldingsAccordionState,
-  type HoldingsSectionId,
 } from '../lib/holdingsAccordion'
 import { countFolios } from '../lib/folios'
 
@@ -191,64 +192,6 @@ function epfAccountInfo(items: Holding[], balance: number, defaultRate: number) 
   return { uan, rate, serviceYears, projected, pensionMonthly }
 }
 
-
-/**
- * Protection section heading — EXISTING live style only (owner 24 Dec
- * 2026, v5): gold-bar `.gt-sec-head` heading, unchanged size/spacing,
- * with an accordion chevron added. Tap heading toggles Protection.
- * Other assets has NO accordion (always open, as live); Mutual funds
- * carries a See-all button on its heading line instead.
- */
-function HoldingsAccordion({
-  id,
-  title,
-  right,
-  warning,
-  open,
-  onToggle,
-  headClassName,
-  headStyle,
-  children,
-}: {
-  id: HoldingsSectionId
-  title: React.ReactNode
-  right?: React.ReactNode
-  warning?: string | null
-  open: boolean
-  onToggle: () => void
-  headClassName?: string
-  headStyle?: React.CSSProperties
-  children: React.ReactNode
-}) {
-  return (
-    <section aria-label={typeof title === 'string' ? title : id}>
-      <div className={`gt-sec-head${headClassName ? ` ${headClassName}` : ''}`} style={headStyle}>
-        <button
-          type="button"
-          className="gt-sec-head-btn"
-          aria-expanded={open}
-          aria-controls={`holdings-section-${id}`}
-          onClick={() => {
-            haptics.tap()
-            onToggle()
-          }}
-        >
-          <h3>{title}</h3>
-          <span className="gt-sec-head-right">
-            {right}
-            {warning && <span className="gt-pill gt-pill-amber">{warning}</span>}
-            <span className={`gt-expand-chev${open ? ' open' : ''}`} aria-hidden="true">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                <path d="m9 5 7 7-7 7" />
-              </svg>
-            </span>
-          </span>
-        </button>
-      </div>
-      {open && <div id={`holdings-section-${id}`}>{children}</div>}
-    </section>
-  )
-}
 
 export default function HoldingsTab({
   isActive = true,
@@ -511,7 +454,7 @@ export default function HoldingsTab({
   const [openFund, setOpenFund] = useState<FundDetailSelection | null>(null)
   const [openAssetScreenId, setOpenAssetScreenId] = useState<AssetType | null>(null)
   const [showHiddenMf, setShowHiddenMf] = useState(false)
-  // Protection closed + MF top-4 preview by default; remembered.
+  // MF + Protection top-4 previews by default, both open; See-all remembered.
   const [accordionOpen, setAccordionOpen] = useState<HoldingsAccordionState>(() => {
     try {
       return parseHoldingsAccordionState(localStorage.getItem(HOLDINGS_ACCORDION_STORAGE_KEY))
@@ -527,10 +470,10 @@ export default function HoldingsTab({
     }
     return next
   }
-  const toggleAccordion = (id: HoldingsSectionId) =>
-    setAccordionOpen((cur) => persistAccordion({ ...cur, [id]: !cur[id] }))
   const toggleMfSeeAll = () =>
     setAccordionOpen((cur) => persistAccordion({ ...cur, mfSeeAll: !cur.mfSeeAll }))
+  const toggleProtectionSeeAll = () =>
+    setAccordionOpen((cur) => persistAccordion({ ...cur, protectionSeeAll: !cur.protectionSeeAll }))
   const [showHiddenAssetEntries, setShowHiddenAssetEntries] = useState(false)
   const [showAllEpfTxns, setShowAllEpfTxns] = useState(false)
   const [openMenuEntryId, setOpenMenuEntryId] = useState<string | null>(null)
@@ -975,7 +918,7 @@ export default function HoldingsTab({
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" style={{ paddingBottom: 96 }}>
       {openFund && !openAssetScreenId ? (() => {
         const resolved = resolveFundDetail(openFund, holdings, displayHoldings, sourceIdsByPrimaryId)
         if (!resolved) {
@@ -1860,27 +1803,6 @@ export default function HoldingsTab({
       </div>
       </section>
       )}
-
-      {/* Protection — last, same heading style, read-only here;
-          taps redirect to Money Saver management. Default closed. */}
-      <HoldingsAccordion
-        id="protection"
-        title="Protection"
-        right={protectionSummary.warning ? undefined : <span className="gt-sub gt-sec-summary">{protectionSummary.text}</span>}
-        warning={protectionSummary.warning}
-        open={accordionOpen.protection}
-        onToggle={() => toggleAccordion('protection')}
-      >
-      <ProtectionSection
-        mode="readonly"
-        hideHeader
-        policies={policies}
-        totalValue={currentTotal}
-        onManageInMoneySaver={onManageProtection}
-      />
-
-      </HoldingsAccordion>
-
       <button
         type="button"
         onClick={() => setShowAdd((v) => !v)}
@@ -2354,6 +2276,50 @@ export default function HoldingsTab({
           )}
         </div>
       )}
+
+
+      {/* Protection — last, same heading style, OPEN like Mutual
+          funds: up to 4 policies, See-all pill on heading when more.
+          Read-only here; taps redirect to Money Saver management. */}
+      <section aria-label="Protection" id="protection">
+      <div className="gt-sec-head gt-protection-head">
+        <h3>Protection{policies.length > 0 ? ` · ${policies.length}` : ''}</h3>
+        <span className="gt-sec-head-right">
+          {protectionSummary.warning ? (
+            <span className="gt-pill gt-pill-amber">{protectionSummary.warning}</span>
+          ) : (
+            <span className="gt-sub gt-sec-summary">{protectionSummary.text}</span>
+          )}
+          {policies.length > 4 && (
+            <button
+              type="button"
+              className="gt-see-all-head"
+              aria-expanded={accordionOpen.protectionSeeAll}
+              onClick={() => {
+                haptics.tap()
+                toggleProtectionSeeAll()
+              }}
+            >
+              {protectionSeeAllLabel(policies.length, accordionOpen.protectionSeeAll)}
+              <span className={`gt-expand-chev${accordionOpen.protectionSeeAll ? ' open' : ''}`} aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="m9 5 7 7-7 7" />
+                </svg>
+              </span>
+            </button>
+          )}
+        </span>
+      </div>
+      <ProtectionSection
+        mode="readonly"
+        hideHeader
+        policies={policies}
+        totalValue={currentTotal}
+        previewLimit={protectionVisibleCount(policies.length, accordionOpen.protectionSeeAll)}
+        onManageInMoneySaver={onManageProtection}
+      />
+      </section>
+
 
         </>
       ) : (() => {

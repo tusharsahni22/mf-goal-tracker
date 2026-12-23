@@ -5,6 +5,8 @@ import {
   HOLDINGS_ACCORDION_DEFAULT,
   mfSeeAllLabel,
   mfVisibleCount,
+  protectionSeeAllLabel,
+  protectionVisibleCount,
   parseHoldingsAccordionState,
   protectionAccordionSummary,
 } from '../holdingsAccordion'
@@ -19,15 +21,15 @@ const policy = (patch: Partial<InsurancePolicy>): InsurancePolicy => ({
 })
 
 describe('holdings accordions', () => {
-  it('Protection closed + MF top-4 preview by default — 20 funds cannot bury sections below', () => {
-    expect(HOLDINGS_ACCORDION_DEFAULT).toEqual({ protection: false, mfSeeAll: false })
+  it('Protection open top-4 + MF top-4 preview by default — 20 funds cannot bury sections below', () => {
+    expect(HOLDINGS_ACCORDION_DEFAULT).toEqual({ protectionSeeAll: false, mfSeeAll: false })
     expect(parseHoldingsAccordionState(null)).toEqual(HOLDINGS_ACCORDION_DEFAULT)
     expect(parseHoldingsAccordionState('not json')).toEqual(HOLDINGS_ACCORDION_DEFAULT)
   })
 
-  it('remembers Protection + See-all choices, ignores junk and old mf/other keys', () => {
-    expect(parseHoldingsAccordionState('{"protection":true,"mfSeeAll":true}')).toEqual({
-      protection: true,
+  it('remembers See-all choices, ignores junk and old mf/other/protection keys', () => {
+    expect(parseHoldingsAccordionState('{"protectionSeeAll":true,"mfSeeAll":true}')).toEqual({
+      protectionSeeAll: true,
       mfSeeAll: true,
     })
     // Junk values fall back to defaults; old mf/other keys no longer fold anything.
@@ -44,6 +46,11 @@ describe('holdings accordions', () => {
     expect(mfVisibleCount(3, false)).toBe(3)
     expect(mfSeeAllLabel(20, false)).toBe('See all 20 funds')
     expect(mfSeeAllLabel(20, true)).toBe('Show less')
+    expect(protectionVisibleCount(6, false)).toBe(4)
+    expect(protectionVisibleCount(6, true)).toBe(6)
+    expect(protectionVisibleCount(2, false)).toBe(2)
+    expect(protectionSeeAllLabel(6, false)).toBe('See all 6 policies')
+    expect(protectionSeeAllLabel(6, true)).toBe('Show less')
   })
 
 
@@ -97,16 +104,18 @@ describe('protection read-only in Holdings, managed in Money Saver (source guard
     expect(protection).toBeGreaterThan(mf)
   })
 
-  it('v5: Other assets always open no accordion, See-all pill on MF heading, Protection accordion', () => {
+  it('v6: Other assets always open, See-all pills on MF + Protection headings, Protection open list', () => {
     const holdings = src('components/HoldingsTab.tsx')
     const css = src('index.css')
-    expect(holdings).toContain('gt-sec-head-btn') // Protection heading only
+    expect(holdings).not.toContain('gt-sec-head-btn') // no foldable heading left
+    expect(holdings).toContain('protectionSeeAllLabel(policies.length')
+    expect(holdings).toContain('previewLimit={protectionVisibleCount')
     expect(holdings).toContain('gt-asset-head')
     expect(holdings).toContain('Swipe left for more')
     // Other assets / MF never fold.
     expect(holdings).not.toContain("toggleAccordion('other')")
     expect(holdings).not.toContain("toggleAccordion('mf')")
-    expect(holdings).toContain("toggleAccordion('protection')")
+    expect(holdings).not.toContain('toggleAccordion')
     // See all lives on the MF heading line, not as a row under the funds.
     expect(holdings).toContain('gt-see-all-head')
     expect(holdings).not.toContain('className="gt-see-all"')
@@ -118,7 +127,7 @@ describe('protection read-only in Holdings, managed in Money Saver (source guard
     // v3 separator redesign gone; live heading CSS untouched.
     expect(css).not.toContain('.gt-holdings-accordion')
     expect(css).toContain('.gt-sec-head h3::before')
-    expect(css).toContain('.gt-sec-head-btn')
+    expect(css).toContain('.gt-ms-fchip')
     expect(css).toContain('.gt-see-all-head')
     expect(css).not.toContain('.gt-see-all {')
   })
@@ -128,6 +137,20 @@ describe('protection read-only in Holdings, managed in Money Saver (source guard
     expect(saver).toContain('mode="manage"')
     expect(saver).toContain('alwaysExpandable')
     expect(saver).not.toContain('Add policy in Holdings')
+  })
+
+  it('Money Saver hero chips: filled pills only (variant C), tap scrolls to status', () => {
+    const saver = src('components/MoneySaverTab.tsx')
+    const css = src('index.css')
+    expect(saver).toContain('gt-ms-fchip')
+    expect(saver).toContain('pickStatus')
+    expect(saver).not.toContain('gt-ms-segbar')
+    expect(saver).not.toContain('gt-ms-textrow')
+    expect(saver).not.toContain('chipVariantFromSearch')
+    expect(saver).not.toContain('mf-ms-chips-variant')
+    expect(css).toContain('.gt-ms-fchip-count')
+    expect(css).not.toContain('.gt-ms-segbar')
+    expect(css).not.toContain('.gt-ms-textchip')
   })
 
   it('App deep-links policy taps to Money Saver, never Holdings', () => {

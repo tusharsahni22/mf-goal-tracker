@@ -6,6 +6,7 @@ import {
   type FundVerdict,
 } from '../lib/moneySaver'
 import {
+  moneySaverHeroMode,
   moneySaverStatuses,
   type MoneySaverSectionId,
   type MoneySaverStatus,
@@ -156,7 +157,7 @@ function SaverSection({
   )
 
   return (
-    <section className={`gt-ms-card gt-ms-${status}${open ? ' is-open' : ''}`}>
+    <section id={`ms-section-${id}`} className={`gt-ms-card gt-ms-${status}${open ? ' is-open' : ''}`}>
       {expandable ? (
         <button
           type="button"
@@ -209,6 +210,44 @@ const VERDICT: Record<FundVerdict, { label: string; pill: string }> = {
  * own term-cover input (localStorage) and, on explicit save, the shared
  * monthly-expense planner input.
  */
+
+/**
+ * Hero status chips — filled tint pills with count badge (owner picked
+ * variant C, 24 Dec 2026). Tap opens + scrolls to first check of status.
+ */
+function HeroChips({
+  counts,
+  onPick,
+}: {
+  counts: Record<MoneySaverStatus, number>
+  onPick: (status: MoneySaverStatus) => void
+}) {
+  const items: { status: MoneySaverStatus; label: string; tone: string }[] = [
+    { status: 'act-now', label: 'Act now', tone: 'red' },
+    { status: 'check-soon', label: 'Check soon', tone: 'amber' },
+    { status: 'all-good', label: 'All good', tone: 'green' },
+  ]
+  const total = Math.max(1, items.reduce((sum, i) => sum + counts[i.status], 0))
+
+  return (
+    <div className="gt-ms-chips gt-ms-chips-filled" aria-label="Check summary">
+      {items.map((i) => (
+        <button
+          key={i.status}
+          type="button"
+          className={`gt-ms-fchip gt-ms-fchip-${i.tone}`}
+          aria-label={`${counts[i.status]} checks: ${i.label}. Show first.`}
+          onClick={() => onPick(i.status)}
+        >
+          {i.label}
+          <span className="gt-ms-fchip-count">{counts[i.status]}</span>
+        </button>
+      ))}
+      <span className="gt-sr-only">{total} checks total</span>
+    </div>
+  )
+}
+
 export default function MoneySaverTab({
   holdings,
   goals,
@@ -282,6 +321,16 @@ export default function MoneySaverTab({
   const allGoodCount = Object.values(statuses).filter((status) => status === 'all-good').length
   const toggleSection = (id: MoneySaverSectionId) =>
     setOpenSection((current) => (current === id ? null : id))
+  const pickStatus = (status: MoneySaverStatus) => {
+    const first = (Object.entries(statuses) as [MoneySaverSectionId, MoneySaverStatus][]).find(
+      ([, st]) => st === status,
+    )?.[0]
+    if (!first) return
+    setOpenSection(first)
+    window.setTimeout(() => {
+      document.getElementById(`ms-section-${first}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 80)
+  }
 
   const taxOpportunity =
     (r.tax.harvest.hasWorthwhileHarvest ? r.tax.harvest.planTaxSaved : 0) +
@@ -374,22 +423,42 @@ export default function MoneySaverTab({
       <div className="gt-banner gold gt-ms-hero" style={{ marginTop: 0 }}>
         <div className="gt-ms-hero-main">
         <div className="gt-hero-label">Money you can save</div>
-        <div className="gt-hero-num">{inr(r.heroRecurringPerYear)}/yr</div>
-        <p>
-          Recurring saving every year from switching to cheaper plans (estimated).
-          {r.heroOneOffSaving > 0
-            ? ` Plus a one-off saving of about ${inr(r.heroOneOffSaving)} this financial year from booking tax-free gains and using losses — that part does not repeat every year.`
-            : ''}
-          {actNowCount > 0
-            ? ` ${actNowCount} check${actNowCount === 1 ? '' : 's'} need${actNowCount === 1 ? 's' : ''} action now.`
-            : ' Nothing needs action right now.'}
-        </p>
+        {(() => {
+          const mode = moneySaverHeroMode(r.heroRecurringPerYear, r.heroOneOffSaving)
+          const actLine = actNowCount > 0
+            ? `${actNowCount} check${actNowCount === 1 ? '' : 's'} need${actNowCount === 1 ? 's' : ''} action now.`
+            : 'Nothing needs action right now.'
+          if (mode === 'one-off') {
+            return (
+              <>
+                <div className="gt-hero-num">{inr(r.heroOneOffSaving)} <span className="gt-hero-num-suffix">this year</span></div>
+                <p>One-off saving from tax-free gains and losses · {inr(0)}/yr recurring. {actLine}</p>
+              </>
+            )
+          }
+          if (mode === 'none') {
+            return (
+              <>
+                <div className="gt-hero-num">No savings found</div>
+                <p>No cheaper-plan or tax saving right now — good shape. {actLine}</p>
+              </>
+            )
+          }
+          return (
+            <>
+              <div className="gt-hero-num">{inr(r.heroRecurringPerYear)}/yr</div>
+              <p>
+                Every year from switching to cheaper plans (estimated).
+                {mode === 'recurring-and-one-off' ? ` Plus ${inr(r.heroOneOffSaving)} one-off this year.` : ''} {actLine}
+              </p>
+            </>
+          )
+        })()}
         </div>
-        <div className="gt-ms-chips" aria-label="Check summary">
-          <span className="gt-ms-chip gt-ms-chip-red"><i aria-hidden="true" />Act now <b>{actNowCount}</b></span>
-          <span className="gt-ms-chip gt-ms-chip-amber"><i aria-hidden="true" />Check soon <b>{checkSoonCount}</b></span>
-          <span className="gt-ms-chip gt-ms-chip-green"><i aria-hidden="true" />All good <b>{allGoodCount}</b></span>
-        </div>
+        <HeroChips
+          counts={{ 'act-now': actNowCount, 'check-soon': checkSoonCount, 'all-good': allGoodCount }}
+          onPick={pickStatus}
+        />
       </div>
       <div className="gt-ms-grid">
 

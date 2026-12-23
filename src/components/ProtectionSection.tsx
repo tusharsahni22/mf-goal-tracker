@@ -256,6 +256,7 @@ export default function ProtectionSection({
   onFocusConsumed,
   mode = 'manage',
   hideHeader = false,
+  previewLimit = null,
   onManageInMoneySaver,
 }: {
   policies: InsurancePolicy[]
@@ -268,6 +269,8 @@ export default function ProtectionSection({
   onFocusConsumed?: () => void
   mode?: 'manage' | 'readonly'
   hideHeader?: boolean
+  /** Read-only Holdings preview: show at most this many policy rows. */
+  previewLimit?: number | null
   /** Read-only mode: every tap lands in Money Saver protection. */
   onManageInMoneySaver?: (policyId?: string, add?: boolean) => void
 }) {
@@ -299,6 +302,8 @@ export default function ProtectionSection({
     )
   }, [policies])
 
+  const visiblePolicies = previewLimit != null ? sorted.slice(0, previewLimit) : sorted
+  const truncated = visiblePolicies.length < sorted.length
   const detailPolicy = view.kind === 'detail' ? policies.find((p) => p.id === view.policyId) : undefined
 
   const saveDraft = () => {
@@ -414,7 +419,7 @@ export default function ProtectionSection({
         </div>
       ) : (
         <div className="gt-rows">
-          {sorted.map((p) => {
+          {visiblePolicies.map((p) => {
             const status = policyStatus(p)
             const days = daysToRenewal(p)
             return (
@@ -448,7 +453,7 @@ export default function ProtectionSection({
               </button>
             )
           })}
-          {!sorted.some((p) => p.type === 'term') && (
+          {!truncated && !sorted.some((p) => p.type === 'term') && (
             <button type="button" className="gt-row" onClick={() => (readonly ? manage(undefined, true) : setView({ kind: 'form', draft: emptyPolicyDraft('term'), editingId: null }))}>
               <TypeIcon type="term" />
               <span className="main">
@@ -461,7 +466,7 @@ export default function ProtectionSection({
               <Chev />
             </button>
           )}
-          {!sorted.some((p) => p.type === 'health') && (
+          {!truncated && !sorted.some((p) => p.type === 'health') && (
             <button type="button" className="gt-row" onClick={() => (readonly ? manage(undefined, true) : setView({ kind: 'form', draft: emptyPolicyDraft('health'), editingId: null }))}>
               <TypeIcon type="health" />
               <span className="main">
