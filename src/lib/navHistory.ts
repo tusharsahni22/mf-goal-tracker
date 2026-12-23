@@ -128,6 +128,29 @@ export function tapTabRoot(
   return { stack: next, index: next.length - 1, action }
 }
 
+/**
+ * What App should do when HoldingsTab mirrors its open detail (23 Dec
+ * 2026 first-tap bug): tapping a fund in the Latest NAV change sheet
+ * navigates to { tab: 'holdings', holdingId } BEFORE HoldingsTab has
+ * ever mounted (keep-alive tabs mount on first visit). On that first
+ * mount the mirror effect fires with its initial null detail, which
+ * used to read as "detail closed" and history.back() straight to
+ * Home; the second tap worked because the tab was already mounted.
+ * A null report is a genuine close only when a detail was previously
+ * mirrored open — a null arriving while nothing is mirrored open is
+ * the mount report and must not move history.
+ */
+export function holdingDetailMirrorAction(
+  current: NavEntry,
+  mirroredOpenId: string | null,
+  nextId: string | null,
+): 'navigate' | 'back' | 'none' {
+  if (current.tab !== 'holdings') return 'none'
+  if (nextId && current.holdingId !== nextId) return 'navigate'
+  if (!nextId && current.holdingId && mirroredOpenId) return 'back'
+  return 'none'
+}
+
 /** Where Back lands from the current entry; null at the root (exit). */
 export function backNavEntry(stack: NavEntry[], index: number): NavEntry | null {
   return index > 0 ? stack[index - 1] : null

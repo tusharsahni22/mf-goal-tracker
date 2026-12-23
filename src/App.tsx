@@ -42,6 +42,7 @@ import {
 } from './lib/plannerSettings'
 import {
   historyActionFor,
+  holdingDetailMirrorAction,
   navEntryFromSearch,
   navEntryToSearch,
   tapTabRoot,
@@ -1345,12 +1346,16 @@ export default function App() {
     else if (!goalId && cur.goalId) window.history.back()
   }
   const handleHoldingDetailChange = (holdingId: string | null) => {
+    const mirroredOpenId = openHoldingId
     setOpenHoldingId(holdingId)
     if (applyingPopStateRef.current) return
     const cur = currentNavEntry()
-    if (cur.tab !== 'holdings') return
-    if (holdingId && cur.holdingId !== holdingId) navigate({ tab: 'holdings', holdingId, parent: cur.parent ?? 'more' })
-    else if (!holdingId && cur.holdingId) window.history.back()
+    // A null mirror report while nothing was mirrored open is the
+    // HoldingsTab first-mount report, not a close — it must not
+    // history.back() to Home (23 Dec 2026 first-tap bug).
+    const action = holdingDetailMirrorAction(cur, mirroredOpenId, holdingId)
+    if (action === 'navigate' && holdingId) navigate({ tab: 'holdings', holdingId, parent: cur.parent ?? 'more' })
+    else if (action === 'back') window.history.back()
   }
 
   // Open Analysis with the bucket editor scoped to the source

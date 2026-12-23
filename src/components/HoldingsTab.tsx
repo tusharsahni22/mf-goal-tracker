@@ -598,9 +598,19 @@ export default function HoldingsTab({
   }, [focusHoldingId, holdings, onFocusConsumed])
 
   // Mirror the open detail to App; close it when Back lands on the list.
+  // Skip the mount report: keep-alive tabs mount on first visit, which
+  // can be a deep-link straight into a fund detail (Latest NAV change
+  // sheet tap) — reporting the initial null there read as "detail
+  // closed" and bounced the user back Home on the first tap
+  // (23 Dec 2026). Only real open/close changes mirror.
   const detailChangeRef = useRef(onDetailChange)
   detailChangeRef.current = onDetailChange
+  const detailMirrorMountedRef = useRef(false)
   useEffect(() => {
+    if (!detailMirrorMountedRef.current) {
+      detailMirrorMountedRef.current = true
+      return
+    }
     detailChangeRef.current?.(openFund?.holdingId ?? null)
   }, [openFund])
   const prevCloseNonceRef = useRef(closeDetailNonce ?? 0)
