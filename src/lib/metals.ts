@@ -18,7 +18,14 @@ export async function fetchLiveMetalPrices(force = false): Promise<LiveMetalPric
   if (!force && cached && Date.now() - cached.at < CACHE_TTL_MS) {
     return cached.data
   }
-  const res = await fetch('/api/metals')
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 5000)
+  let res: Response
+  try {
+    res = await fetch('/api/metals', { signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
   if (!res.ok) {
     throw new Error(`Could not fetch live metal prices (${res.status})`)
   }

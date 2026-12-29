@@ -108,6 +108,56 @@ async function fetchJson(url: string, attempts = 3, timeoutMs = 30_000): Promise
   throw lastError instanceof Error ? lastError : new Error('Network request failed')
 }
 
+/** Plain fetch with a hard timeout — no retry. Used for /api/nav calls,
+ *  which previously had NO timeout: a hung AMFI download on the server
+ *  left the phone on "Refreshing NAV..." indefinitely (30 Dec 2026). */
+export async function fetchWithTimeout(url: string, timeoutMs: number): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    return await fetch(url, { signal: ctrl.signal })
+  } finally {
+    window.clearTimeout(timer)
+  }
+}
+
+export interface NavBatchResult {
+  /** schemeCode -> latest NAV (only schemes AMFI knows). */
+  byCode: Map<number, NavResult>
+  /** Scheme codes AMFI did not return — partial failure, others still apply. */
+  missing: number[]
+}
+
+/**
+ * Latest NAV for many schemes in ONE request: the server downloads AMFI's
+ * NAVAll.txt once and answers for every code. This replaces the per-fund
+ * mfapi race in the refresh path — mfapi.in took 62s for one scheme on
+ * 30 Dec 2026 (30s client timeout x 3 retries = up to 93s) and, because
+ * updates applied only after every fund finished, no values ever landed.
+ * AMFI is the official source mfapi republishes, and it was fresher.
+ * Hard 9s budget; throws on timeout/network so the caller can end the
+ * refreshing state with a plain error instead of spinning forever.
+ */
+export async function fetchLatestNavBatch(
+  schemeCodes: number[],
+  timeoutMs = 9000,
+): Promise<NavBatchResult> {
+  const codes = [...new Set(schemeCodes)].filter((c) => Number.isFinite(c) && c > 0)
+  if (codes.length === 0) return { byCode: new Map(), missing: [] }
+  const res = await fetchWithTimeout(`/api/nav?codes=${codes.join(',')}`, timeoutMs)
+  if (!res.ok) throw new Error(`NAV service returned ${res.status}`)
+  const data = (await res.json()) as {
+    results?: Array<NavResult & { schemeCode: number }>
+    missing?: number[]
+  }
+  const byCode = new Map<number, NavResult>()
+  for (const r of data.results ?? []) {
+    if (Number.isFinite(r.nav) && r.date) byCode.set(r.schemeCode, r)
+  }
+  const missing = codes.filter((c) => !byCode.has(c))
+  return { byCode, missing }
+}
+
 /** mfapi.in dates are DD-MM-YYYY — normalise to ISO YYYY-MM-DD for sorting/display. */
 export function toISODate(d: string): string {
   const m = /^(\d{2})-(\d{2})-(\d{4})$/.exec(d.trim())
@@ -209,14 +259,19 @@ export function expectedLatestNavDate(now = new Date()): string {
  */
 export function navRefreshNeeded(input: {
   lastRefreshIso: string | null | undefined
+  /** When an auto-refresh was last ATTEMPTED (success or failure). A failed
+   *  or abandoned refresh must not re-trigger on every app open. */
+  lastAttemptIso?: string | null
   /** navDate of every MF holding (null/undefined = missing). */
   mfNavDates: Array<string | null | undefined>
   /** Any MF holding missing schemeCode or nav entirely. */
   hasMissing: boolean
   now?: Date
 }): boolean {
-  if (input.hasMissing || input.mfNavDates.some((d) => !d)) return true
   const now = input.now ?? new Date()
+  const attemptedAt = input.lastAttemptIso ? new Date(input.lastAttemptIso).getTime() : NaN
+  if (Number.isFinite(attemptedAt) && now.getTime() - attemptedAt < 15 * 60 * 1000) return false
+  if (input.hasMissing || input.mfNavDates.some((d) => !d)) return true
   const refreshedAt = input.lastRefreshIso ? new Date(input.lastRefreshIso).getTime() : NaN
   if (!Number.isFinite(refreshedAt)) return true
 
@@ -248,7 +303,7 @@ export function pickNewerNav(a: NavResult, b: NavResult | null): NavResult {
 
 async function fetchAmfiNav(schemeCode: number): Promise<NavResult | null> {
   try {
-    const res = await fetch(`/api/nav?code=${schemeCode}&prefer=amfi`)
+    const res = await fetchWithTimeout(`/api/nav?code=${schemeCode}&prefer=amfi`, 9000)
     if (!res.ok) return null
     const data = (await res.json()) as NavResult
     return Number.isFinite(data.nav) && data.date ? data : null
@@ -267,6 +322,8 @@ async function fetchLatestNavDirect(schemeCode: number): Promise<NavResult> {
   try {
     const recentJson = (await fetchJson(
       `https://api.mfapi.in/mf/${schemeCode}?startDate=${fmt(start)}&endDate=${fmt(end)}`,
+      1,
+      4000,
     )) as {
       meta?: { scheme_name?: string }
       data?: { date: string; nav: string }[]
@@ -300,7 +357,7 @@ async function fetchLatestNavDirect(schemeCode: number): Promise<NavResult> {
   }
 
   try {
-    const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}/latest`)) as {
+    const json = (await fetchJson(`https://api.mfapi.in/mf/${schemeCode}/latest`, 1, 4000)) as {
       meta?: { scheme_name?: string }
       data?: { date: string; nav: string }[]
     }
@@ -319,7 +376,7 @@ async function fetchLatestNavDirect(schemeCode: number): Promise<NavResult> {
     // Fall through to server-side /api/nav (AMFI NAVAll.txt fallback)
   }
 
-  const res = await fetch(`/api/nav?code=${schemeCode}`)
+  const res = await fetchWithTimeout(`/api/nav?code=${schemeCode}`, 9000)
   if (!res.ok) throw new Error(`No NAV found for scheme ${schemeCode}`)
   const data = (await res.json()) as NavResult
   if (!Number.isFinite(data.nav)) throw new Error(`No NAV found for scheme ${schemeCode}`)
@@ -331,7 +388,7 @@ export async function fetchLatestNav(schemeCode: number): Promise<NavResult> {
   if (hit && Date.now() - hit.at < 15 * 60 * 1000) return hit.data
   const pending = latestInflight.get(schemeCode)
   if (pending) return pending
-  const p = runLimited(() => fetchLatestNavDirect(schemeCode)).then((data) => {
+  const p = fetchLatestNavDirect(schemeCode).then((data) => {
     latestCache.set(schemeCode, { at: Date.now(), data })
     return data
   })
@@ -401,7 +458,7 @@ export async function resolveSchemeCodeByName(
     const params = new URLSearchParams()
     if (isin) params.set('isin', isin)
     if (rawName) params.set('name', rawName)
-    const res = await fetch(`/api/nav?${params.toString()}`)
+    const res = await fetchWithTimeout(`/api/nav?${params.toString()}`, 9000)
     if (res.ok) {
       const data = (await res.json()) as { schemeCode?: number }
       if (typeof data.schemeCode === 'number' && data.schemeCode > 0) {

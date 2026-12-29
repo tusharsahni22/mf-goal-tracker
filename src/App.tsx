@@ -3,8 +3,8 @@ import type { User } from 'firebase/auth'
 import type { AppState, Bucket, Goal, Holding, ParsedCas, PlannerSettings } from './lib/types'
 import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateResult, type LoadStateResult } from './lib/store'
 import { emptyState, seedState } from './lib/seed'
-import { fetchLatestNav, navRefreshNeeded, resolveSchemeCodeByName } from './lib/nav'
-import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
+import { fetchLatestNav, fetchLatestNavBatch, navRefreshNeeded, resolveSchemeCodeByName } from './lib/nav'
+import { fetchLiveMetalPrices } from './lib/metals'
 import { completeCashflowsForXirr } from './lib/xirr'
 import { realXirr } from './lib/cpi'
 import { xirr as nominalXirrFn } from './lib/xirr'
@@ -782,90 +782,139 @@ export default function App() {
     }
     setRefreshing(true)
     if (!quiet) setNotice('')
+    // Stamp the attempt so a failed/abandoned refresh does not re-trigger
+    // on every app open (30 Dec 2026: stuck "Refreshing NAV..." each open).
+    try {
+      localStorage.setItem('mf-nav-refresh-attempt', new Date().toISOString())
+    } catch {
+      // storage unavailable — cooldown just won't persist
+    }
     const errors: string[] = []
     const failedFunds: string[] = []
-    const codeCache = new Map<string, number | null>()
-    let metalPrices: LiveMetalPrices | null = null
-    if (hasMetals) {
-      try {
-        metalPrices = await fetchLiveMetalPrices(!quiet)
-      } catch (e) {
-        errors.push(`Precious metals: ${e instanceof Error ? e.message : 'Live price fetch failed'}`)
-      }
-    }
-    // Collect price updates only. They are merged by id into CURRENT state
-    // below, so edits/hides/deletes made while fetching survive.
-    const updates: NavUpdate[] = []
     let succeeded = 0
-    await Promise.all(
-      holdings.map(async (h) => {
-        const at = h.assetType ?? 'mf'
-        if ((at === 'gold' || at === 'silver') && metalPrices && (h.metalGrams ?? 0) > 0) {
-          const spot = at === 'gold' ? metalPrices.goldPerGramInr : metalPrices.silverPerGramInr
-          updates.push({ id: h.id, metalPricePerGram: spot })
-          succeeded += 1
+    const applyUpdates = (updates: NavUpdate[], markRefreshed: boolean) => {
+      if (updates.length === 0 && !markRefreshed) return
+      const today = localToday()
+      setState((current) => ({
+        ...current,
+        holdings: mergeNavUpdates(current.holdings, updates),
+        lastNavRefresh: markRefreshed ? new Date().toISOString() : current.lastNavRefresh,
+        checkIns:
+          markRefreshed && !(current.checkIns ?? []).includes(today)
+            ? [...(current.checkIns ?? []), today].slice(-365)
+            : current.checkIns,
+      }))
+    }
+    try {
+      // Metals and MF NAVs in parallel — metals used to be awaited first,
+      // with no timeout, before any fund fetch even started.
+      const metalsPromise: Promise<void> = hasMetals
+        ? fetchLiveMetalPrices(!quiet)
+            .then((metalPrices) => {
+              const updates: NavUpdate[] = []
+              for (const h of holdings) {
+                const at = h.assetType ?? 'mf'
+                if ((at === 'gold' || at === 'silver') && (h.metalGrams ?? 0) > 0) {
+                  updates.push({
+                    id: h.id,
+                    metalPricePerGram: at === 'gold' ? metalPrices.goldPerGramInr : metalPrices.silverPerGramInr,
+                  })
+                  succeeded += 1
+                }
+              }
+              applyUpdates(updates, false)
+            })
+            .catch((e: unknown) => {
+              errors.push(`Precious metals: ${e instanceof Error ? e.message : 'Live price fetch failed'}`)
+            })
+        : Promise.resolve()
+
+      const mfPromise: Promise<void> = (async () => {
+        // Resolve any missing scheme codes (deduped by name, in parallel).
+        const codeByHolding = new Map<string, number | null>()
+        const resolveCache = new Map<string, Promise<number | null>>()
+        await Promise.all(
+          mfHoldings.map(async (h) => {
+            if (h.schemeCode != null) {
+              codeByHolding.set(h.id, h.schemeCode)
+              return
+            }
+            const key = h.name.trim().toLowerCase()
+            if (!resolveCache.has(key)) {
+              resolveCache.set(
+                key,
+                resolveSchemeCodeByName(h.name, h.isin).catch(() => null),
+              )
+            }
+            codeByHolding.set(h.id, await resolveCache.get(key)!)
+          }),
+        )
+        const codes = [...new Set([...codeByHolding.values()].filter((c): c is number => c != null))]
+        if (codes.length === 0) {
+          for (const h of mfHoldings) failedFunds.push(h.name.split(' — ')[0])
+          if (mfHoldings.length > 0) errors.push('Could not identify any fund scheme — prices unchanged.')
           return
         }
-        if (at !== 'mf') return
-        let code = h.schemeCode ?? null
-        if (code == null) {
-          const key = h.name.trim().toLowerCase()
-          if (codeCache.has(key)) {
-            code = codeCache.get(key) ?? null
+        // ONE batch request for every fund (server: one AMFI download).
+        // Partial results apply; missing schemes are named, not blocking.
+        const batch = await fetchLatestNavBatch(codes)
+        const updates: NavUpdate[] = []
+        for (const h of mfHoldings) {
+          const code = codeByHolding.get(h.id) ?? null
+          const r = code != null ? batch.byCode.get(code) : undefined
+          if (code != null && r) {
+            updates.push({
+              id: h.id,
+              schemeCode: code,
+              nav: r.nav,
+              navDate: r.date,
+              prevNav: r.prevNav ?? null,
+              prevNavDate: r.prevDate ?? null,
+            })
+            succeeded += 1
           } else {
-            code = await resolveSchemeCodeByName(h.name, h.isin)
-            codeCache.set(key, code)
+            failedFunds.push(h.name.split(' — ')[0])
+            if (code != null) updates.push({ id: h.id, schemeCode: code })
           }
         }
-        if (code == null) return
-        try {
-          const r = await fetchLatestNav(code)
-          updates.push({
-            id: h.id,
-            schemeCode: code,
-            nav: r.nav,
-            navDate: r.date,
-            prevNav: r.prevNav ?? null,
-            prevNavDate: r.prevDate ?? null,
-          })
-          succeeded += 1
-        } catch (e) {
-          failedFunds.push(h.name.split(' — ')[0])
-          const raw = e instanceof Error ? e.message : 'NAV fetch failed'
-          const networkish = /load failed|failed to fetch|network|timed out/i.test(raw)
+        if (batch.missing.length > 0) {
           errors.push(
-            `${h.name.split(' — ')[0]}: ${
-              networkish
-                ? "couldn't load (network dropped the download) — click Refresh NAV to try again"
-                : raw
-            }`,
+            `${batch.missing.length} fund(s) not found in the latest AMFI file — their saved prices stay as dated.`,
           )
-          updates.push({ id: h.id, schemeCode: code })
         }
-      }),
-    )
-    const today = localToday()
-    setState((current) => ({
-      ...current,
-      holdings: mergeNavUpdates(current.holdings, updates),
-      lastNavRefresh: succeeded > 0 ? new Date().toISOString() : current.lastNavRefresh,
-      navError: errors.length > 0 ? errors.join(' · ') : null,
-      navFailedFunds: failedFunds,
-      checkIns:
-        succeeded > 0 && !(current.checkIns ?? []).includes(today)
-          ? [...(current.checkIns ?? []), today].slice(-365)
-          : current.checkIns,
-    }))
-    if (!quiet) {
-      setNotice(
-        succeeded === 0
-          ? 'NAV refresh failed for every fund — check your connection and try again.'
-          : errors.length > 0
-            ? `NAV refreshed with ${errors.length} error(s) — see below.`
-            : 'NAV refreshed from mfapi.in (AMFI data).',
-      )
+        applyUpdates(updates, succeeded > 0)
+      })().catch((e: unknown) => {
+        // Batch failed/timed out: end with a plain error, old values stay
+        // labelled by their NAV date. Never spin forever.
+        for (const h of mfHoldings) failedFunds.push(h.name.split(' — ')[0])
+        const raw = e instanceof Error ? e.message : 'NAV fetch failed'
+        errors.push(
+          /abort|timed out/i.test(raw)
+            ? 'NAV service took too long — showing saved prices with their dates. Tap Refresh NAV to retry.'
+            : `NAV refresh failed (${raw}) — showing saved prices with their dates. Tap Refresh NAV to retry.`,
+        )
+      })
+
+      await Promise.all([metalsPromise, mfPromise])
+      setState((current) => ({
+        ...current,
+        navError: errors.length > 0 ? errors.join(' · ') : null,
+        navFailedFunds: failedFunds,
+      }))
+      if (!quiet) {
+        setNotice(
+          succeeded === 0
+            ? 'NAV refresh failed — saved prices shown with their dates. Tap Refresh NAV to retry.'
+            : errors.length > 0
+              ? `NAV refreshed with ${errors.length} error(s) — see below.`
+              : 'NAV refreshed from AMFI (official NAV file).',
+        )
+      }
+    } finally {
+      // Always end the refreshing state — a throw used to leave the pill
+      // on "Refreshing NAV..." forever.
+      setRefreshing(false)
     }
-    setRefreshing(false)
   }
   refreshNavRef.current = refreshNav
 
@@ -874,8 +923,15 @@ export default function App() {
    *  a recent refresh (stale-source success — see navRefreshNeeded). */
   const needsDailyNavRefresh = (lastIso: string | null | undefined, list: Holding[]): boolean => {
     const mf = list.filter((h) => (h.assetType ?? 'mf') === 'mf')
+    let lastAttemptIso: string | null = null
+    try {
+      lastAttemptIso = localStorage.getItem('mf-nav-refresh-attempt')
+    } catch {
+      lastAttemptIso = null
+    }
     return navRefreshNeeded({
       lastRefreshIso: lastIso,
+      lastAttemptIso,
       mfNavDates: mf.map((h) => h.navDate),
       hasMissing: mf.some((h) => h.schemeCode == null || h.nav == null),
     })
@@ -1887,8 +1943,17 @@ export default function App() {
           </div>
         )}
         {state.navError && (
-          <p className="mb-3 rounded-2xl border px-4 py-2.5 text-xs" style={{ borderColor: 'rgba(245,158,11,.35)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
-            NAV errors: {state.navError}
+          <p className="mb-3 flex flex-wrap items-center gap-2 rounded-2xl border px-4 py-2.5 text-xs" style={{ borderColor: 'rgba(245,158,11,.35)', background: 'var(--amber-soft)', color: 'var(--amber)' }}>
+            <span>{state.navError}</span>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void refreshNav(state.holdings)}
+              className="rounded-full border px-3 py-1 font-bold"
+              style={{ borderColor: 'rgba(245,158,11,.5)', color: 'var(--amber)' }}
+            >
+              {refreshing ? 'Refreshing…' : 'Retry'}
+            </button>
           </p>
         )}
         <div className="tab-panel">

@@ -377,8 +377,21 @@ export function mergeNavUpdates(current: Holding[], updates: NavUpdate[]): Holdi
     if (u.nav != null && !(u.navDate && h.navDate && u.navDate < h.navDate)) {
       next.nav = u.nav
       next.navDate = u.navDate ?? h.navDate
-      next.prevNav = u.prevNav ?? null
-      next.prevNavDate = u.prevNavDate ?? null
+      if (u.prevNav != null) {
+        next.prevNav = u.prevNav
+        next.prevNavDate = u.prevNavDate ?? null
+      } else if (u.navDate && h.navDate && u.navDate > h.navDate && h.nav != null) {
+        // AMFI batch carries only the latest NAV: the previously stored
+        // price becomes the previous-day pair for day-change maths.
+        next.prevNav = h.nav
+        next.prevNavDate = h.navDate
+      } else if (u.navDate && h.navDate && u.navDate === h.navDate) {
+        next.prevNav = h.prevNav ?? null
+        next.prevNavDate = h.prevNavDate ?? null
+      } else {
+        next.prevNav = null
+        next.prevNavDate = null
+      }
       if (h.units != null) {
         // Use the CURRENT units: an edit made during the refresh survives.
         next.currentValue = h.units * u.nav

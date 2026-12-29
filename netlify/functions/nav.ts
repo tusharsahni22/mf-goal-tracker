@@ -11,12 +11,31 @@ interface AmfiEntry {
   normName: string
 }
 
-let cachedAmfi: {
+type AmfiIndex = {
   at: number
   byCode: Map<number, AmfiEntry>
   byIsin: Map<string, AmfiEntry>
   list: AmfiEntry[]
-} | null = null
+}
+let cachedAmfi: AmfiIndex | null = null
+let amfiInflight: Promise<AmfiIndex> | null = null
+
+// Hard timeouts: a hung source must never hang the function (30 Dec 2026:
+// mfapi took 62s for one scheme client-side and >30s server-side, hitting
+// Netlify's 30s function limit with a 502 while the phone sat on
+// "Refreshing NAV..." and no values ever landed).
+const MFAPI_TIMEOUT_MS = 4000
+const AMFI_TIMEOUT_MS = 9000
+
+async function fetchWithTimeout(url: string, timeoutMs: number, init?: RequestInit): Promise<Response> {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs)
+  try {
+    return await fetch(url, { ...init, signal: ctrl.signal })
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 const MONTHS: Record<string, string> = {
   jan: '01', feb: '02', mar: '03', apr: '04', may: '05', jun: '06',
@@ -39,11 +58,22 @@ function normAlnum(s: string): string {
     .replace(/[^a-z0-9]/g, '')
 }
 
-async function getAmfiIndex() {
+async function getAmfiIndex(): Promise<AmfiIndex> {
   if (cachedAmfi && Date.now() - cachedAmfi.at < 30 * 60 * 1000) {
     return cachedAmfi
   }
-  const res = await fetch('https://www.amfiindia.com/spages/NAVAll.txt', {
+  // One download shared by every concurrent caller on this instance —
+  // parallel per-fund requests used to each pull the 1.5 MB file.
+  if (amfiInflight) return amfiInflight
+  amfiInflight = downloadAmfiIndex().finally(() => {
+    amfiInflight = null
+  })
+  return amfiInflight
+}
+
+async function downloadAmfiIndex(): Promise<AmfiIndex> {
+  // portal.* is where www.amfiindia.com 302-redirects; go direct, one hop less.
+  const res = await fetchWithTimeout('https://portal.amfiindia.com/spages/NAVAll.txt', AMFI_TIMEOUT_MS, {
     headers: { 'User-Agent': 'Mozilla/5.0' },
   })
   if (!res.ok) throw new Error(`AMFI returned ${res.status}`)
@@ -84,18 +114,59 @@ async function getAmfiIndex() {
   return cachedAmfi
 }
 
+/** AMFI index, or the stale cached copy if the download fails/times out. */
+async function getAmfiIndexOrStale(): Promise<AmfiIndex> {
+  try {
+    return await getAmfiIndex()
+  } catch (err) {
+    if (cachedAmfi) return cachedAmfi
+    throw err
+  }
+}
+
 export const handler: Handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return preflight()
   if (event.httpMethod !== 'GET') return json(405, { error: 'Method not allowed' })
 
   try {
+    // Batch: ?codes=119091,120594,... — ONE AMFI download for every fund.
+    // The client refresh used to fire a request per fund, each racing a
+    // slow mfapi call; one 62s scheme blocked all values from landing.
+    const rawCodes = event.queryStringParameters?.codes
+    if (rawCodes) {
+      const codes = [...new Set(rawCodes.split(',').map((c) => Number(c.trim())))]
+        .filter((c) => Number.isFinite(c) && c > 0)
+        .slice(0, 100)
+      if (codes.length === 0) return json(400, { error: 'Valid scheme codes are required' })
+      const idx = await getAmfiIndexOrStale()
+      const results = []
+      const missing: number[] = []
+      for (const code of codes) {
+        const entry = idx.byCode.get(code)
+        if (!entry) {
+          missing.push(code)
+          continue
+        }
+        results.push({
+          schemeCode: code,
+          nav: entry.nav,
+          date: entry.date,
+          schemeName: entry.schemeName,
+          prevNav: null,
+          prevDate: null,
+          source: 'amfi',
+        })
+      }
+      return json(200, { results, missing })
+    }
+
     const isin = (event.queryStringParameters?.isin || '').trim().toUpperCase()
     const name = (event.queryStringParameters?.name || '').trim()
     const rawCode = event.queryStringParameters?.code
 
     // Resolve by ISIN or fuzzy name from AMFI NAVAll.txt when code is not yet known
     if (!rawCode && (isin || name)) {
-      const idx = await getAmfiIndex()
+      const idx = await getAmfiIndexOrStale()
       let match: AmfiEntry | undefined = isin ? idx.byIsin.get(isin) : undefined
       if (!match && name) {
         const target = normAlnum(name)
@@ -134,7 +205,10 @@ export const handler: Handler = async (event) => {
       const end = new Date()
       const start = new Date(end.getTime() - 14 * 24 * 3600 * 1000)
       const fmt = (d: Date) => d.toISOString().slice(0, 10)
-      const r = await fetch(`https://api.mfapi.in/mf/${code}?startDate=${fmt(start)}&endDate=${fmt(end)}`)
+      const r = await fetchWithTimeout(
+        `https://api.mfapi.in/mf/${code}?startDate=${fmt(start)}&endDate=${fmt(end)}`,
+        MFAPI_TIMEOUT_MS,
+      )
       if (r.ok) {
         const data = (await r.json()) as {
           meta?: { scheme_name?: string }
@@ -163,7 +237,7 @@ export const handler: Handler = async (event) => {
     }
 
     // 2) Alternative source: official AMFI NAVAll.txt
-    const idx = await getAmfiIndex()
+    const idx = await getAmfiIndexOrStale()
     const entry = idx.byCode.get(code)
     if (!entry) return json(404, { error: `Scheme ${code} not found in AMFI` })
     return json(200, {
