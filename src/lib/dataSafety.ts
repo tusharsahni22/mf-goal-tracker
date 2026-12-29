@@ -35,12 +35,19 @@ function fingerprintHolding(h: Holding): Record<string, unknown> {
     prevNav: _prevNav,
     prevNavDate: _prevNavDate,
     metalPricePerGram: _metalPricePerGram,
+    // Auto-derived during NAV refresh, never a user edit: scheme-code
+    // resolution and the pending-value flag flip on fetch.
+    schemeCode: _schemeCode,
+    valuePending: _valuePending,
     ...rest
   } = h
   // For an MF with units, currentValue is derived from units × NAV. A routine
   // NAV refresh must not look like a divergent portfolio edit. For every
   // other asset the entered current value is real user data and stays in.
-  if ((h.assetType ?? 'mf') === 'mf' && h.units != null) {
+  if (
+    ((h.assetType ?? 'mf') === 'mf' && h.units != null) ||
+    ((h.assetType === 'gold' || h.assetType === 'silver') && (h.metalGrams ?? 0) > 0)
+  ) {
     const { currentValue: _currentValue, ...withoutDerivedValue } = rest
     return withoutDerivedValue
   }
@@ -68,6 +75,7 @@ export function stateFingerprint(state: AppState): string {
       investLinks: state.investLinks,
       preferredBroker: state.preferredBroker,
       buyListDone: state.buyListDone,
+      policies: state.policies ?? [],
       cashOutDone: state.cashOutDone,
     }),
   )
@@ -99,13 +107,20 @@ export function decideSignInSync(input: {
   local: AppState
   cloudExists: boolean
   cloud: AppState | null
+  /** Fingerprint at last successful sync on this device, if known. */
+  lastSyncedFingerprint?: string | null
 }): SignInSyncDecision {
   if (!input.cloudExists || !input.cloud) {
     return hasMeaningfulState(input.local) ? 'push-local' : 'in-sync'
   }
-  if (stateFingerprint(input.local) === stateFingerprint(input.cloud)) return 'in-sync'
+  const localFp = stateFingerprint(input.local)
+  const cloudFp = stateFingerprint(input.cloud)
+  if (localFp === cloudFp) return 'in-sync'
   if (!hasMeaningfulState(input.local)) return 'use-cloud'
-  if (!hasMeaningfulState(input.cloud)) return 'prompt'
+  // One side unchanged since last sync → the other side simply wins,
+  // silently. The sheet is only for genuine both-sides user edits.
+  if (input.lastSyncedFingerprint && cloudFp === input.lastSyncedFingerprint) return 'push-local'
+  if (input.lastSyncedFingerprint && localFp === input.lastSyncedFingerprint) return 'use-cloud'
   return 'prompt'
 }
 
@@ -452,9 +467,17 @@ export function syncDiffLines(local: AppState, cloud: AppState): SyncDiffLine[] 
   const cById = new Map((cloud.holdings ?? []).map(h => [h.id, h]))
   for (const h of local.holdings ?? []) {
     const c = cById.get(h.id)
-    if (c && Math.abs((h.currentValue ?? 0) - (c.currentValue ?? 0)) >= 1 && lines.length < 4)
-      lines.push({ label: h.name, device: inr(h.currentValue ?? 0), cloud: inr(c.currentValue ?? 0) })
+    if (!c || lines.length >= 4) continue
+    // User-entered figures only — NAV-driven currentValue diffs are noise.
+    if (Math.abs((h.invested ?? 0) - (c.invested ?? 0)) >= 1)
+      lines.push({ label: h.name + ' invested', device: inr(h.invested ?? 0), cloud: inr(c.invested ?? 0) })
+    else if ((h.units ?? null) !== (c.units ?? null))
+      lines.push({ label: h.name + ' units', device: String(h.units ?? '—'), cloud: String(c.units ?? '—') })
+    else if ((h.transactions?.length ?? 0) !== (c.transactions?.length ?? 0))
+      lines.push({ label: h.name + ' transactions', device: String(h.transactions?.length ?? 0), cloud: String(c.transactions?.length ?? 0) })
   }
+  if ((local.policies?.length ?? 0) !== (cloud.policies?.length ?? 0) && lines.length < 4)
+    lines.push({ label: 'Insurance policies', device: String(local.policies?.length ?? 0), cloud: String(cloud.policies?.length ?? 0) })
   const cGoals = new Map((cloud.goals ?? []).map(g => [g.id, g]))
   const lGoalIds = new Set((local.goals ?? []).map(g => g.id))
   for (const g of local.goals ?? []) {

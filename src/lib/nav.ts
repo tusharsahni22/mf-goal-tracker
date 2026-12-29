@@ -179,6 +179,38 @@ export async function fetchNavHistoryCached(schemeCode: number): Promise<NavPoin
 const latestCache = new Map<number, { at: number; data: NavResult }>()
 const latestInflight = new Map<number, Promise<NavResult>>()
 
+
+/**
+ * Latest NAV date that should exist by now (IST): NAV dated D publishes
+ * ~23:00 IST on D, so before 23:00 the newest dated NAV is yesterday's;
+ * weekends roll back to Friday. Market holidays are not modelled — the
+ * AMFI cross-check below simply returns the older date then, harmless.
+ */
+export function expectedLatestNavDate(now = new Date()): string {
+  const ist = new Date(now.getTime() + 5.5 * 3600 * 1000)
+  const d = new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate()))
+  if (ist.getUTCHours() < 23) d.setUTCDate(d.getUTCDate() - 1)
+  while (d.getUTCDay() === 0 || d.getUTCDay() === 6) d.setUTCDate(d.getUTCDate() - 1)
+  return d.toISOString().slice(0, 10)
+}
+
+/** Take the newer-dated NAV; the older one becomes prev when it predates it. */
+export function pickNewerNav(a: NavResult, b: NavResult | null): NavResult {
+  if (!b || b.date <= a.date) return a
+  return { ...b, prevNav: a.nav, prevDate: a.date }
+}
+
+async function fetchAmfiNav(schemeCode: number): Promise<NavResult | null> {
+  try {
+    const res = await fetch(`/api/nav?code=${schemeCode}&prefer=amfi`)
+    if (!res.ok) return null
+    const data = (await res.json()) as NavResult
+    return Number.isFinite(data.nav) && data.date ? data : null
+  } catch {
+    return null
+  }
+}
+
 async function fetchLatestNavDirect(schemeCode: number): Promise<NavResult> {
   // Fetch only the last 14 days (~400 bytes) instead of the full multi-year history,
   // so every fund gets both latest NAV and previous-day NAV fast without dropped downloads.
@@ -202,13 +234,20 @@ async function fetchLatestNavDirect(schemeCode: number): Promise<NavResult> {
     if (rows.length > 0) {
       const latest = rows[rows.length - 1]
       const prev = rows.length >= 2 ? rows[rows.length - 2] : null
-      return {
+      const result: NavResult = {
         nav: latest.nav,
         date: latest.date,
         schemeName: recentJson.meta?.scheme_name ?? '',
         prevNav: prev ? prev.nav : null,
         prevDate: prev ? prev.date : null,
       }
+      // mfapi.in can lag AMFI by days while still succeeding (29 Dec 2026:
+      // mfapi stuck at 24 Dec, AMFI had 28 Dec) — a stale success must not
+      // block the AMFI fallback. Cross-check when older than expected.
+      if (result.date < expectedLatestNavDate()) {
+        return pickNewerNav(result, await fetchAmfiNav(schemeCode))
+      }
+      return result
     }
   } catch {
     // Fall through to /latest and server-side AMFI fallback

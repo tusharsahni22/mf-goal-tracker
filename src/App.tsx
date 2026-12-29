@@ -426,7 +426,16 @@ export default function App() {
   const preDemoStateRef = useRef<AppState | null>(null)
   const dirtyRef = useRef(false)
   const localModifiedAtRef = useRef<string | null>(typeof localStorage !== 'undefined' ? localStorage.getItem('mf-local-modified-at') : null)
-  const lastSyncedFingerprintRef = useRef<string | null>(null)
+  const lastSyncedFingerprintRef = useRef<string | null>(
+    typeof localStorage !== 'undefined' ? localStorage.getItem('mf-last-synced-fingerprint') : null,
+  )
+  const setLastSyncedFingerprint = (fp: string | null) => {
+    lastSyncedFingerprintRef.current = fp
+    try {
+      if (fp) localStorage.setItem('mf-last-synced-fingerprint', fp)
+      else localStorage.removeItem('mf-last-synced-fingerprint')
+    } catch {}
+  }
   const lastCloudUpdatedAtRef = useRef<string | null>(null)
   const refreshNavRef = useRef<((holdings: Holding[], quiet?: boolean) => Promise<void>) | null>(null)
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -477,7 +486,7 @@ export default function App() {
       lastCloudUpdatedAtRef.current = res.updatedAt
       const fp = stateFingerprint(snapshot)
       if (fp === stateFingerprint(stateRef.current)) {
-        lastSyncedFingerprintRef.current = fp
+        setLastSyncedFingerprint(fp)
         dirtyRef.current = false
         localModifiedAtRef.current = null; try { localStorage.removeItem('mf-local-modified-at') } catch {}
         setSyncStatus('synced')
@@ -508,7 +517,7 @@ export default function App() {
     }
     const cloudFingerprint = stateFingerprint({ ...normalized, navError: null, navFailedFunds: [], preCombine: null })
     const mergedDiffers = stateFingerprint(applied) !== cloudFingerprint
-    lastSyncedFingerprintRef.current = mergedDiffers ? cloudFingerprint : stateFingerprint(applied)
+    setLastSyncedFingerprint(mergedDiffers ? cloudFingerprint : stateFingerprint(applied))
     lastCloudUpdatedAtRef.current = updatedAt
     dirtyRef.current = mergedDiffers
     localModifiedAtRef.current = null; try { localStorage.removeItem('mf-local-modified-at') } catch {}
@@ -534,7 +543,7 @@ export default function App() {
           dirtyRef.current = true
           await pushCloudState(local)
         } else {
-          lastSyncedFingerprintRef.current = stateFingerprint(local)
+          setLastSyncedFingerprint(stateFingerprint(local))
           dirtyRef.current = false
           setSyncStatus('synced')
         }
@@ -543,7 +552,7 @@ export default function App() {
       const normalizedCloud = normalizeAppState(cloud) ?? cloud
       const decision =
         source === 'signin'
-          ? decideSignInSync({ local, cloudExists: true, cloud: normalizedCloud })
+          ? decideSignInSync({ local, cloudExists: true, cloud: normalizedCloud, lastSyncedFingerprint: lastSyncedFingerprintRef.current })
           : decideForegroundSync({
               local,
               cloud: normalizedCloud,

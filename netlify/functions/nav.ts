@@ -128,8 +128,9 @@ export const handler: Handler = async (event) => {
       return json(400, { error: 'Valid scheme code, isin, or name is required' })
     }
 
-    // 1) Try mfapi.in server-side (14-day range)
-    try {
+    // 1) Try mfapi.in server-side (14-day range), unless caller wants AMFI
+    //    directly (mfapi stale-success cross-check from the client).
+    if (event.queryStringParameters?.prefer !== 'amfi') try {
       const end = new Date()
       const start = new Date(end.getTime() - 14 * 24 * 3600 * 1000)
       const fmt = (d: Date) => d.toISOString().slice(0, 10)

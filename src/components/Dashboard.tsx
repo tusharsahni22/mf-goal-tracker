@@ -194,6 +194,12 @@ export default function Dashboard({
     hideHome ? MASKED_AMOUNT : `${n >= 0 ? '+' : '−'}${inr(Math.abs(n))}`
   const pctShown = (formatted: string) => (hideHome ? MASKED_PCT : formatted)
   const txt = (t: string) => (hideHome ? maskAmountsInText(t) : t)
+  // Pill shows the actual NAV date (newest navDate held), not the fetch
+  // date — "NAV updated · 29 Dec" while NAVs were dated 24 Dec misled.
+  const latestNavDate = holdings.reduce<string | null>(
+    (max, h) => (h.navDate && (!max || h.navDate > max) ? h.navDate : max),
+    null,
+  )
   const refreshReminder = useMemo(
     () => analyzeRefreshReminder(holdings, lastNavRefresh),
     [holdings, lastNavRefresh],
@@ -597,8 +603,8 @@ export default function Dashboard({
               <button type="button" onClick={onRefreshNav} disabled={refreshing}>
                 {refreshing
                   ? 'Refreshing NAV…'
-                  : lastNavRefresh
-                    ? `NAV updated · ${new Date(lastNavRefresh).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
+                  : latestNavDate
+                    ? `NAV dated · ${new Date(latestNavDate + 'T00:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}`
                     : 'Refresh NAV'}
               </button>
               <span className="gt-pill gt-pill-gold" style={{ alignSelf: 'center' }}>
