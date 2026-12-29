@@ -372,7 +372,9 @@ export function mergeNavUpdates(current: Holding[], updates: NavUpdate[]): Holdi
     if (u.schemeCode != null && (h.schemeCode == null || h.schemeCode === u.schemeCode)) {
       next.schemeCode = u.schemeCode
     }
-    if (u.nav != null) {
+    // Never downgrade: an older-dated NAV (stale source, old cloud copy
+    // applied after a refresh) must not overwrite a newer stored price.
+    if (u.nav != null && !(u.navDate && h.navDate && u.navDate < h.navDate)) {
       next.nav = u.nav
       next.navDate = u.navDate ?? h.navDate
       next.prevNav = u.prevNav ?? null

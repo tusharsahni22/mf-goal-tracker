@@ -194,6 +194,52 @@ export function expectedLatestNavDate(now = new Date()): string {
   return d.toISOString().slice(0, 10)
 }
 
+/**
+ * Should the app auto-refresh NAV on load?
+ *
+ * The old gate only compared the last-refresh TIMESTAMP with the latest
+ * 23:00 IST publish — so a refresh that fetched stale prices (mfapi.in
+ * stuck at 24 Dec on 29 Dec 2026) stamped "refreshed today" and the app
+ * never refetched, even after the AMFI cross-check shipped. Stored NAV
+ * DATES are the ground truth: if any fund's NAV is dated well before the
+ * latest expected publish, refresh again regardless of when the last
+ * refresh ran. The 2-day tolerance absorbs market holidays (expected
+ * Friday, actual Thursday) without refetching all weekend; the 15-minute
+ * cooldown stops a genuinely-down source causing a fetch on every load.
+ */
+export function navRefreshNeeded(input: {
+  lastRefreshIso: string | null | undefined
+  /** navDate of every MF holding (null/undefined = missing). */
+  mfNavDates: Array<string | null | undefined>
+  /** Any MF holding missing schemeCode or nav entirely. */
+  hasMissing: boolean
+  now?: Date
+}): boolean {
+  if (input.hasMissing || input.mfNavDates.some((d) => !d)) return true
+  const now = input.now ?? new Date()
+  const refreshedAt = input.lastRefreshIso ? new Date(input.lastRefreshIso).getTime() : NaN
+  if (!Number.isFinite(refreshedAt)) return true
+
+  // Latest 23:00 IST publish timestamp already passed.
+  const istOffsetMs = 5.5 * 3600 * 1000
+  const istNow = new Date(now.getTime() + istOffsetMs)
+  const cutoffIst =
+    Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate(), 23, 0, 0) -
+    istOffsetMs
+  const latestPublishMs = now.getTime() >= cutoffIst ? cutoffIst : cutoffIst - 24 * 3600 * 1000
+  if (refreshedAt < latestPublishMs) return true
+
+  // Refreshed since the last publish, but the prices it fetched are dated
+  // well before that publish (stale-source success) — fetch again.
+  const expected = expectedLatestNavDate(now)
+  const threshold = new Date(`${expected}T00:00:00Z`)
+  threshold.setUTCDate(threshold.getUTCDate() - 2)
+  const thresholdIso = threshold.toISOString().slice(0, 10)
+  const hasStaleDate = input.mfNavDates.some((d) => d != null && d < thresholdIso)
+  if (!hasStaleDate) return false
+  return now.getTime() - refreshedAt >= 15 * 60 * 1000
+}
+
 /** Take the newer-dated NAV; the older one becomes prev when it predates it. */
 export function pickNewerNav(a: NavResult, b: NavResult | null): NavResult {
   if (!b || b.date <= a.date) return a

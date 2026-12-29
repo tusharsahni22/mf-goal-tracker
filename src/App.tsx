@@ -3,7 +3,7 @@ import type { User } from 'firebase/auth'
 import type { AppState, Bucket, Goal, Holding, ParsedCas, PlannerSettings } from './lib/types'
 import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateResult, type LoadStateResult } from './lib/store'
 import { emptyState, seedState } from './lib/seed'
-import { fetchLatestNav, resolveSchemeCodeByName } from './lib/nav'
+import { fetchLatestNav, navRefreshNeeded, resolveSchemeCodeByName } from './lib/nav'
 import { fetchLiveMetalPrices, type LiveMetalPrices } from './lib/metals'
 import { completeCashflowsForXirr } from './lib/xirr'
 import { realXirr } from './lib/cpi'
@@ -869,30 +869,16 @@ export default function App() {
   }
   refreshNavRef.current = refreshNav
 
-  /** True when NAV has not been refreshed since the latest 11:00 PM IST publish, or any MF holding lacks a NAV. */
+  /** True when NAV is due: not refreshed since the latest 23:00 IST
+   *  publish, a fund lacks NAV/code, or stored NAV dates are stale despite
+   *  a recent refresh (stale-source success — see navRefreshNeeded). */
   const needsDailyNavRefresh = (lastIso: string | null | undefined, list: Holding[]): boolean => {
-    const hasMissing = list.some(
-      (h) => (h.assetType ?? 'mf') === 'mf' && (h.schemeCode == null || h.nav == null),
-    )
-    if (hasMissing) return true
-    if (!lastIso) return true
-    const refreshedAt = new Date(lastIso).getTime()
-    if (!Number.isFinite(refreshedAt)) return true
-
-    // Latest 23:00 IST (UTC+05:30) publish timestamp
-    const nowUtc = Date.now()
-    const istOffsetMs = 5.5 * 3600 * 1000
-    const istNow = new Date(nowUtc + istOffsetMs)
-    const cutoffIst = Date.UTC(
-      istNow.getUTCFullYear(),
-      istNow.getUTCMonth(),
-      istNow.getUTCDate(),
-      23,
-      0,
-      0,
-    ) - istOffsetMs
-    const latestPublishMs = nowUtc >= cutoffIst ? cutoffIst : cutoffIst - 24 * 3600 * 1000
-    return refreshedAt < latestPublishMs
+    const mf = list.filter((h) => (h.assetType ?? 'mf') === 'mf')
+    return navRefreshNeeded({
+      lastRefreshIso: lastIso,
+      mfNavDates: mf.map((h) => h.navDate),
+      hasMissing: mf.some((h) => h.schemeCode == null || h.nav == null),
+    })
   }
 
   // Auto-refresh NAV on load only when needed (once, even under StrictMode's double effect).

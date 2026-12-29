@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mf-goal-tracker-shell-v3'
+const CACHE_NAME = 'mf-goal-tracker-shell-v4'
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -38,21 +38,21 @@ self.addEventListener('fetch', (event) => {
     return
   }
 
-  // SPA navigation: cache-first for instant PWA open, update shell in background.
+  // SPA navigation: network-first so a deployed fix reaches the phone on
+  // the next open (cache-first served the previous bundle for one whole
+  // session — 29 Dec 2026 NAV fix appeared not to land). Cache is the
+  // offline fallback only.
   if (request.mode === 'navigate') {
     event.respondWith(
-      caches.match('/index.html').then((cached) => {
-        const network = fetch(request)
-          .then((res) => {
-            if (res.ok) {
-              const copy = res.clone()
-              caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy))
-            }
-            return res
-          })
-          .catch(() => cached)
-        return cached || network
-      }),
+      fetch(request)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone()
+            caches.open(CACHE_NAME).then((cache) => cache.put('/index.html', copy))
+          }
+          return res
+        })
+        .catch(() => caches.match('/index.html')),
     )
     return
   }
