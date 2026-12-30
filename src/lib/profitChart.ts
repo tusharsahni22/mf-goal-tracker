@@ -1,5 +1,5 @@
 import type { Holding } from './types'
-import { mergeNavPoints, storedNavPoints, type NavPoint } from './nav'
+import { mergeNavPoints, storedNavPoints, weekdayDatesBetween, type NavPoint } from './nav'
 import { toMs, unitsOnDate } from './charts'
 import { inrShort, signedInr } from './format'
 
@@ -26,6 +26,13 @@ export const PROFIT_RANGES: { id: ProfitRange; label: string; days: number }[] =
 
 export interface DailyProfitPoint {
   date: string // YYYY-MM-DD
+  /** Previous NAV date this bar's move is measured from. When weekdays
+   *  between prevDate and date have no NAV anywhere, the bar is a
+   *  multi-day move and must be labelled "since <prevDate>", never as
+   *  one day (SBI Midcap 24→29 Dec +₹545, 30 Dec 2026). */
+  prevDate?: string
+  /** Weekday dates between prevDate and date with no NAV bar. */
+  missingWeekdays?: string[]
   /** That day's profit in ₹: units held at previous NAV day × NAV change.
    *  Negative means a loss day. */
   profit: number
@@ -57,6 +64,8 @@ export function dailyProfitSeries(holding: Holding, history: NavPoint[]): DailyP
     const glitch = Math.abs(rawPct) > 50
     out.push({
       date: curr.date,
+      prevDate: prev.date,
+      missingWeekdays: weekdayDatesBetween(prev.date, curr.date),
       profit: glitch ? 0 : units * (curr.nav - prev.nav),
       navPct: glitch ? 0 : rawPct,
       valueAtPrevDay: units * prev.nav,
@@ -107,6 +116,9 @@ export interface DailyProfitSummary {
   latest: number
   /** Date of that latest day (YYYY-MM-DD). */
   latestDate: string
+  /** When the latest bar spans missing weekdays, the date its move is
+   *  measured from — label "since <date>", not "latest day". Else null. */
+  latestSinceDate: string | null
   /** Total as % of the holding value at the period start (first point's
    *  valueAtPrevDay). Null when that start value is unknown/zero. */
   growthPct: number | null
@@ -158,6 +170,7 @@ export function dailyProfitSummary(points: DailyProfitPoint[]): DailyProfitSumma
     total,
     latest: last.profit,
     latestDate: last.date,
+    latestSinceDate: (last.missingWeekdays?.length ?? 0) > 0 ? (last.prevDate ?? null) : null,
     growthPct:
       Number.isFinite(startValue) && startValue > 0 ? (total / startValue) * 100 : null,
     best: { date: best.date, profit: best.profit },

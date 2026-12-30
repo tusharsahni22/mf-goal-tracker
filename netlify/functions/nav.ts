@@ -26,6 +26,7 @@ let amfiInflight: Promise<AmfiIndex> | null = null
 // "Refreshing NAV..." and no values ever landed).
 const MFAPI_TIMEOUT_MS = 4000
 const AMFI_TIMEOUT_MS = 9000
+const AMFI_HISTORY_TIMEOUT_MS = 20000
 
 async function fetchWithTimeout(url: string, timeoutMs: number, init?: RequestInit): Promise<Response> {
   const ctrl = new AbortController()
@@ -124,6 +125,58 @@ async function getAmfiIndexOrStale(): Promise<AmfiIndex> {
   }
 }
 
+// AMFI historical NAV report cache, per date range (30 min). The report
+// is all-schemes (~40k lines for 2 days) and slow, so it is fetched only
+// when the client detects a missing weekday, never on routine refresh.
+const historyCache = new Map<string, { at: number; byCode: Map<number, { date: string; nav: number }[]> }>()
+const historyInflight = new Map<string, Promise<Map<number, { date: string; nav: number }[]>>>()
+
+const MONTH_NAMES = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec']
+function isoToAmfiDate(iso: string): string {
+  const [y, m, d] = iso.split('-')
+  return `${d}-${MONTH_NAMES[Number(m) - 1]}-${y}`
+}
+
+async function getAmfiHistory(
+  fromIso: string,
+  toIso: string,
+): Promise<Map<number, { date: string; nav: number }[]>> {
+  const key = `${fromIso}..${toIso}`
+  const hit = historyCache.get(key)
+  if (hit && Date.now() - hit.at < 30 * 60 * 1000) return hit.byCode
+  const pending = historyInflight.get(key)
+  if (pending) return pending
+  const p = (async () => {
+    const url =
+      'https://portal.amfiindia.com/DownloadNAVHistoryReport_Po.aspx?tp=1' +
+      `&frmdt=${isoToAmfiDate(fromIso)}&todt=${isoToAmfiDate(toIso)}`
+    const res = await fetchWithTimeout(url, AMFI_HISTORY_TIMEOUT_MS, {
+      headers: { 'User-Agent': 'Mozilla/5.0' },
+    })
+    if (!res.ok) throw new Error(`AMFI history returned ${res.status}`)
+    const text = await res.text()
+    const byCode = new Map<number, { date: string; nav: number }[]>()
+    for (const line of text.split(/\r?\n/)) {
+      const parts = line.split(';')
+      // code;name;plan;option;isinGrowth;isinReinvest;nav;date
+      if (parts.length < 8) continue
+      const code = Number(parts[0])
+      const nav = parseFloat(parts[parts.length - 2])
+      const date = amfiDateToIso(parts[parts.length - 1])
+      if (!Number.isFinite(code) || !Number.isFinite(nav) || nav <= 0) continue
+      if (date < fromIso || date > toIso) continue
+      const rows = byCode.get(code) ?? []
+      rows.push({ date, nav })
+      byCode.set(code, rows)
+    }
+    for (const rows of byCode.values()) rows.sort((a, b) => a.date.localeCompare(b.date))
+    historyCache.set(key, { at: Date.now(), byCode })
+    return byCode
+  })().finally(() => historyInflight.delete(key))
+  historyInflight.set(key, p)
+  return p
+}
+
 export const handler: Handler = async (event) => {
   if (event.httpMethod === 'OPTIONS') return preflight()
   if (event.httpMethod !== 'GET') return json(405, { error: 'Method not allowed' })
@@ -138,6 +191,23 @@ export const handler: Handler = async (event) => {
         .filter((c) => Number.isFinite(c) && c > 0)
         .slice(0, 100)
       if (codes.length === 0) return json(400, { error: 'Valid scheme codes are required' })
+      // Historical backfill: ?codes=..&from=YYYY-MM-DD&to=YYYY-MM-DD
+      // (max 14 days) — official AMFI NAV history report, cached.
+      const from = event.queryStringParameters?.from
+      const to = event.queryStringParameters?.to
+      if (from && to) {
+        const iso = /^\d{4}-\d{2}-\d{2}$/
+        const spanDays =
+          (new Date(`${to}T00:00:00Z`).getTime() - new Date(`${from}T00:00:00Z`).getTime()) /
+          86_400_000
+        if (!iso.test(from) || !iso.test(to) || !(spanDays >= 0 && spanDays <= 14)) {
+          return json(400, { error: 'Valid from/to dates within 14 days are required' })
+        }
+        const byCode = await getAmfiHistory(from, to)
+        return json(200, {
+          history: codes.map((code) => ({ schemeCode: code, points: byCode.get(code) ?? [] })),
+        })
+      }
       const idx = await getAmfiIndexOrStale()
       const results = []
       const missing: number[] = []

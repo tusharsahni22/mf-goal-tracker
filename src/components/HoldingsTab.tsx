@@ -5,7 +5,7 @@ import ProtectionSection from './ProtectionSection'
 import { classifyHolding, dayChangeForHolding } from '../lib/analysis'
 import { fmtDate, inr, localDateString, pct, uid } from '../lib/format'
 import { realXirr } from '../lib/cpi'
-import { searchSchemes, type SchemeSearchResult } from '../lib/nav'
+import { searchSchemes, weekdayDatesBetween, type SchemeSearchResult } from '../lib/nav'
 import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp, nearestCardIndex } from '../lib/uiGuards'
 import { brokerDisplayName } from '../lib/broker'
@@ -220,6 +220,8 @@ export default function HoldingsTab({
   onUpdateFdTdsPref,
   nominees: nomineesProp,
   policies = [],
+  navSnapshots,
+  navGapCheckedThrough,
   onManageProtection,
 }: {
   isActive?: boolean
@@ -259,6 +261,8 @@ export default function HoldingsTab({
   /** Protection policies — outside holdings, never in totals. Read-only
    * here; every tap redirects to Money Saver protection management. */
   policies?: InsurancePolicy[]
+  navSnapshots?: import('../lib/nav').NavSnapshots
+  navGapCheckedThrough?: string | null
   onManageProtection?: (policyId?: string, add?: boolean) => void
 }) {
   // Keep-alive tabs (fault 47): portaled sheets hide while their tab is
@@ -1005,9 +1009,14 @@ export default function HoldingsTab({
                     <>
                       {' · '}
                       <span style={{ color: dc.amount >= 0 ? 'var(--green)' : 'var(--red)', fontWeight: 700 }}>
-                        {h.navDate && h.navDate !== localDateString()
-                          ? `Latest NAV (${fmtDate(h.navDate)})`
-                          : 'Today'}{' '}
+                        {h.prevNavDate && h.navDate &&
+                        weekdayDatesBetween(h.prevNavDate, h.navDate).some(
+                          (d) => !(navSnapshots?.[String(h.schemeCode)] ?? {})[d],
+                        )
+                          ? `Since ${fmtDate(h.prevNavDate)}`
+                          : h.navDate && h.navDate !== localDateString()
+                            ? `Latest NAV (${fmtDate(h.navDate)})`
+                            : 'Today'}{' '}
                         {dc.amount >= 0 ? '+' : '−'}{inr(Math.abs(dc.amount))}
                       </span>
                     </>
@@ -1067,7 +1076,7 @@ export default function HoldingsTab({
               })()}
             </div>
 
-            {(h.transactions ?? []).length > 0 && <HoldingChart holding={h} />}
+            {(h.transactions ?? []).length > 0 && <HoldingChart holding={h} navSnapshots={navSnapshots} navGapCheckedThrough={navGapCheckedThrough} />}
 
             <div className="gt-sec-head">
               <h3>Goal split</h3>

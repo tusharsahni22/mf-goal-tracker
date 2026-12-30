@@ -107,6 +107,24 @@ export function normalizeAppState(input: unknown): AppState | null {
   }
   // Protection policies: sanitize; absent (old saves) becomes empty list.
   state.policies = normalizePolicies(state.policies)
+  // NAV snapshots: keep only numeric code -> {ISO date: positive nav},
+  // capped at the newest 400 dates per scheme. Absent in old saves.
+  if (!state.navSnapshots || typeof state.navSnapshots !== 'object' || Array.isArray(state.navSnapshots)) {
+    delete state.navSnapshots
+  } else {
+    const clean: Record<string, Record<string, number>> = {}
+    for (const [code, byDate] of Object.entries(state.navSnapshots)) {
+      if (!/^\d+$/.test(code) || !byDate || typeof byDate !== 'object') continue
+      const rows = Object.entries(byDate as Record<string, unknown>)
+        .filter(([d, n]) => /^\d{4}-\d{2}-\d{2}$/.test(d) && typeof n === 'number' && Number.isFinite(n) && n > 0)
+        .sort(([a], [b]) => a.localeCompare(b))
+        .slice(-400)
+      if (rows.length > 0) clean[code] = Object.fromEntries(rows) as Record<string, number>
+    }
+    if (Object.keys(clean).length > 0) state.navSnapshots = clean
+    else delete state.navSnapshots
+  }
+  if (typeof state.navGapCheckedThrough !== 'string') delete state.navGapCheckedThrough
   // exportedAt belongs to the backup file, never to live state.
   delete (state as unknown as Record<string, unknown>).exportedAt
   return state

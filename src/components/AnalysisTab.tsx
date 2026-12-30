@@ -5,7 +5,7 @@ import { classifyHolding, fifoGains, knownCurrentValue, rebalanceRecommendation,
 import { riskVerdict } from '../lib/riskVerdict'
 import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp } from '../lib/uiGuards'
-import { fetchNavHistoryCached, mergeNavPoints, storedNavPoints, type NavPoint } from '../lib/nav'
+import { fetchNavHistoryCached, mergeNavPoints, snapshotNavPoints, storedNavPoints, type NavPoint, type NavSnapshots } from '../lib/nav'
 import { computeGoalStats, isSafeGoal } from '../lib/goals'
 import { fmtTimeLeft, inr, inrShort, pct, uid } from '../lib/format'
 import { buildLots, exemptionUsedFromRealised, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
@@ -62,6 +62,7 @@ function rebalanceAction(r: { action: RebalanceAction; moveAmount: number }): {
 export default function AnalysisTab({
   isActive = true,
   holdings,
+  navSnapshots,
   goals,
   allocations,
   buckets,
@@ -81,6 +82,7 @@ export default function AnalysisTab({
 }: {
   isActive?: boolean
   holdings: Holding[]
+  navSnapshots?: NavSnapshots
   goals: Goal[]
   allocations: Allocations
   buckets: Bucket[]
@@ -390,12 +392,12 @@ export default function AnalysisTab({
     const out: Record<number, NavPoint[]> = { ...histories }
     for (const h of holdings) {
       if (h.schemeCode == null) continue
-      const extra = storedNavPoints(h)
+      const extra = [...snapshotNavPoints(navSnapshots, h.schemeCode), ...storedNavPoints(h)]
       if (extra.length === 0) continue
       out[h.schemeCode] = mergeNavPoints(out[h.schemeCode] ?? [], extra)
     }
     return out
-  }, [holdings, histories])
+  }, [holdings, histories, navSnapshots])
   const valueSeries = useMemo(
     () => portfolioValueSeries(holdings, mergedHistories),
     [holdings, mergedHistories],

@@ -57,6 +57,110 @@ export function storedNavPoints(h: {
   return out
 }
 
+/** Persisted daily NAV snapshots: schemeCode -> { YYYY-MM-DD: nav }. */
+export type NavSnapshots = Record<string, Record<string, number>>
+
+export const NAV_SNAPSHOT_CAP = 400
+
+/** Record seen NAV points into snapshots (newest 400 dates per scheme). */
+export function recordNavSnapshots(
+  existing: NavSnapshots | undefined,
+  pointsByCode: Iterable<readonly [number, NavPoint[]]>,
+): NavSnapshots {
+  const out: NavSnapshots = {}
+  for (const [code, byDate] of Object.entries(existing ?? {})) out[code] = { ...byDate }
+  for (const [code, points] of pointsByCode) {
+    if (!Number.isFinite(code) || code <= 0) continue
+    const byDate = { ...(out[String(code)] ?? {}) }
+    for (const pt of points) {
+      if (pt.date && Number.isFinite(pt.nav) && pt.nav > 0) byDate[pt.date] = pt.nav
+    }
+    const dates = Object.keys(byDate).sort()
+    for (const d of dates.slice(0, Math.max(0, dates.length - NAV_SNAPSHOT_CAP))) delete byDate[d]
+    if (Object.keys(byDate).length > 0) out[String(code)] = byDate
+  }
+  return out
+}
+
+export function snapshotNavPoints(
+  snapshots: NavSnapshots | undefined,
+  schemeCode: number | null | undefined,
+): NavPoint[] {
+  if (schemeCode == null) return []
+  const byDate = snapshots?.[String(schemeCode)] ?? {}
+  return Object.entries(byDate)
+    .filter(([, nav]) => Number.isFinite(nav) && nav > 0)
+    .map(([date, nav]) => ({ date, nav }))
+    .sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** Weekday dates strictly between two ISO dates (holidays unknown — a
+ *  backfill attempt that returns nothing proves it was a holiday). */
+export function weekdayDatesBetween(fromIso: string, toIso: string): string[] {
+  const out: string[] = []
+  const d = new Date(`${fromIso}T00:00:00Z`)
+  const end = new Date(`${toIso}T00:00:00Z`)
+  if (Number.isNaN(d.getTime()) || Number.isNaN(end.getTime())) return out
+  d.setUTCDate(d.getUTCDate() + 1)
+  while (d < end) {
+    const day = d.getUTCDay()
+    if (day !== 0 && day !== 6) out.push(d.toISOString().slice(0, 10))
+    d.setUTCDate(d.getUTCDate() + 1)
+  }
+  return out
+}
+
+/**
+ * Missing weekday NAV dates between the oldest and newest known point
+ * in the recent window. Only gaps after `sinceIso` count, so an old
+ * history hole never triggers endless backfill attempts.
+ */
+export function missingNavWeekdays(knownDates: string[], sinceIso: string): string[] {
+  const dates = [...new Set(knownDates.filter(Boolean))].sort()
+  if (dates.length < 2) return []
+  const known = new Set(dates)
+  const missing: string[] = []
+  for (let i = 1; i < dates.length; i++) {
+    for (const d of weekdayDatesBetween(dates[i - 1], dates[i])) {
+      if (d >= sinceIso && !known.has(d)) missing.push(d)
+    }
+  }
+  return missing
+}
+
+/**
+ * Backfill historical NAV points for missing dates from AMFI's official
+ * NAV history report (server-side, cached). mfapi history can lag by
+ * days; AMFI history had 28 Dec 2026 while mfapi ended 24 Dec.
+ * Returns schemeCode -> points in [fromIso, toIso]. Throws on failure
+ * so the caller can label the gap honestly instead of spinning.
+ */
+export async function fetchNavBackfill(
+  schemeCodes: number[],
+  fromIso: string,
+  toIso: string,
+  timeoutMs = 20000,
+): Promise<Map<number, NavPoint[]>> {
+  const codes = [...new Set(schemeCodes)].filter((c) => Number.isFinite(c) && c > 0)
+  const out = new Map<number, NavPoint[]>()
+  if (codes.length === 0) return out
+  const res = await fetchWithTimeout(
+    `/api/nav?codes=${codes.join(',')}&from=${fromIso}&to=${toIso}`,
+    timeoutMs,
+  )
+  if (!res.ok) throw new Error(`NAV history service returned ${res.status}`)
+  const data = (await res.json()) as {
+    history?: Array<{ schemeCode: number; points: NavPoint[] }>
+  }
+  for (const row of data.history ?? []) {
+    const pts = (row.points ?? []).filter(
+      (pt) => pt.date && Number.isFinite(pt.nav) && pt.nav > 0,
+    )
+    if (pts.length > 0) out.set(row.schemeCode, pts)
+  }
+  return out
+}
+
 /**
  * Clean a NAV history ONCE for return-based maths (volatility, drawdown,
  * period/rolling returns, group simulation, TWR) — fault 29.

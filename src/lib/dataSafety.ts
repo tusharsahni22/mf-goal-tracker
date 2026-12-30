@@ -348,6 +348,8 @@ export interface NavUpdate {
   navDate?: string
   prevNav?: number | null
   prevNavDate?: string | null
+  /** Backfilled historical points (AMFI history) for gap dates. */
+  points?: { date: string; nav: number }[]
   metalPricePerGram?: number
 }
 
@@ -377,7 +379,18 @@ export function mergeNavUpdates(current: Holding[], updates: NavUpdate[]): Holdi
     if (u.nav != null && !(u.navDate && h.navDate && u.navDate < h.navDate)) {
       next.nav = u.nav
       next.navDate = u.navDate ?? h.navDate
-      if (u.prevNav != null) {
+      // Backfilled points: the newest point before the latest NAV is the
+      // true previous day — it beats deriving prev from a stale stored
+      // price, which silently turned a multi-day move into a "day" move
+      // (SBI Midcap 24→29 Dec +₹545 shown as one day, 30 Dec 2026).
+      const backfillPrev = (u.points ?? [])
+        .filter((pt) => pt.date < (next.navDate ?? '') && Number.isFinite(pt.nav) && pt.nav > 0)
+        .sort((a, b) => a.date.localeCompare(b.date))
+        .pop()
+      if (backfillPrev && (!u.prevNavDate || backfillPrev.date > u.prevNavDate)) {
+        next.prevNav = backfillPrev.nav
+        next.prevNavDate = backfillPrev.date
+      } else if (u.prevNav != null) {
         next.prevNav = u.prevNav
         next.prevNavDate = u.prevNavDate ?? null
       } else if (u.navDate && h.navDate && u.navDate > h.navDate && h.nav != null) {

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Holding } from '../lib/types'
 import { inr, inrShort, signedInr } from '../lib/format'
 import { useNavHistories } from '../lib/useNavHistory'
-import { mergeNavPoints, storedNavPoints } from '../lib/nav'
+import { mergeNavPoints, snapshotNavPoints, storedNavPoints, type NavSnapshots } from '../lib/nav'
 import { portfolioValueSeries, toMs } from '../lib/charts'
 import {
   PROFIT_RANGES,
@@ -37,7 +37,7 @@ const savedStyle = (): ProfitChartStyle => {
 }
 
 /** Per-holding Growth / P&L (Value vs Invested), Profit-only, and 12M NAV chart. */
-export default function HoldingChart({ holding }: { holding: Holding }) {
+export default function HoldingChart({ holding, navSnapshots, navGapCheckedThrough }: { holding: Holding; navSnapshots?: NavSnapshots; navGapCheckedThrough?: string | null }) {
   const [mode, setMode] = useState<ChartMode>('growth')
   const [range, setRange] = useState<ProfitRange>('1W')
   const [chartStyle, setChartStyle] = useState<ProfitChartStyle>(savedStyle)
@@ -57,9 +57,12 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
   const hist = useMemo(
     () =>
       holding.schemeCode != null
-        ? mergeNavPoints(data[holding.schemeCode] ?? [], storedNavPoints(holding))
+        ? mergeNavPoints(data[holding.schemeCode] ?? [], [
+            ...snapshotNavPoints(navSnapshots, holding.schemeCode),
+            ...storedNavPoints(holding),
+          ])
         : [],
-    [data, holding],
+    [data, holding, navSnapshots],
   )
 
   const year = useMemo(() => {
@@ -85,7 +88,16 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     return pts.filter((p) => p.date >= firstTxnDate)
   }, [holding, hist])
 
-  const fullProfit = useMemo(() => dailyProfitSeries(holding, hist), [holding, hist])
+  const fullProfit = useMemo(() => {
+    const pts = dailyProfitSeries(holding, hist)
+    // Weekdays already backfill-checked with no NAV anywhere are market
+    // holidays (e.g. 25 Dec), not missing data — don't flag those bars.
+    if (!navGapCheckedThrough) return pts
+    return pts.map((pt) => ({
+      ...pt,
+      missingWeekdays: (pt.missingWeekdays ?? []).filter((d) => d > navGapCheckedThrough),
+    }))
+  }, [holding, hist, navGapCheckedThrough])
   const profitSlice = useMemo(
     () => sliceDailyProfitRange(fullProfit, range),
     [fullProfit, range],
@@ -95,7 +107,7 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
     [profitSlice],
   )
   const profitByMs = useMemo(() => {
-    const m = new Map<number, { date: string; profit: number; navPct: number | null }>()
+    const m = new Map<number, { date: string; profit: number; navPct: number | null; prevDate?: string; missingWeekdays?: string[] }>()
     for (const p of profitSlice.points) m.set(toMs(p.date), p)
     return m
   }, [profitSlice])
@@ -136,7 +148,11 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
   )
 
   const rangeLabel = PROFIT_RANGES.find((r) => r.id === range)?.label ?? range
-  const latestWord = profitSummary && profitSummary.latest < 0 ? 'Latest day loss' : 'Latest day'
+  const latestWord = profitSummary?.latestSinceDate
+    ? `Latest move since ${fmtTickDate(toMs(profitSummary.latestSinceDate))}`
+    : profitSummary && profitSummary.latest < 0
+      ? 'Latest day loss'
+      : 'Latest day'
 
   return (
     <div className="gt-chart">
@@ -249,9 +265,16 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
               )}
             </div>
           ) : null}
-          {profitSlice.points.length >= 1 && profitSlice.maxGapDays > 10 && (
+          {/liquid|overnight/i.test(holding.name) && (
             <p className="mb-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-              NAV history has gaps in this range — showing the available days only, nothing filled in.
+              Liquid funds earn daily — NAV is published on holidays and weekends too, so
+              those bars are real published NAVs, not filled-in days.
+            </p>
+          )}
+          {profitSlice.points.some((pt) => (pt.missingWeekdays?.length ?? 0) > 0) && (
+            <p className="mb-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+              Some weekday NAVs are missing from available history — those bars show the move
+              since the previous NAV date, not one day. Nothing is filled in.
             </p>
           )}
         </>
@@ -302,8 +325,12 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
             tooltipNote={(x) => {
               const p = profitByMs.get(x)
               if (!p || p.navPct == null) return null
+              const since =
+                (p.missingWeekdays?.length ?? 0) > 0 && p.prevDate
+                  ? `since ${fmtTickDate(toMs(p.prevDate))} (${p.missingWeekdays!.map((d) => fmtTickDate(toMs(d))).join(', ')} NAV missing)`
+                  : 'that day'
               return (
-                <div>{`NAV ${p.navPct >= 0 ? '+' : ''}${p.navPct.toFixed(2)}% that day`}</div>
+                <div>{`NAV ${p.navPct >= 0 ? '+' : ''}${p.navPct.toFixed(2)}% ${since}`}</div>
               )
             }}
             series={[

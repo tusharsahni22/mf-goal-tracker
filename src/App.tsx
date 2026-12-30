@@ -3,7 +3,7 @@ import type { User } from 'firebase/auth'
 import type { AppState, Bucket, Goal, Holding, ParsedCas, PlannerSettings } from './lib/types'
 import { clearState, exportJson, loadStateResult, normalizeAppState, saveStateResult, type LoadStateResult } from './lib/store'
 import { emptyState, seedState } from './lib/seed'
-import { fetchLatestNav, fetchLatestNavBatch, navRefreshNeeded, resolveSchemeCodeByName } from './lib/nav'
+import { fetchLatestNav, fetchLatestNavBatch, fetchNavBackfill, missingNavWeekdays, navRefreshNeeded, recordNavSnapshots, resolveSchemeCodeByName, snapshotNavPoints, storedNavPoints, type NavPoint } from './lib/nav'
 import { fetchLiveMetalPrices } from './lib/metals'
 import { completeCashflowsForXirr } from './lib/xirr'
 import { realXirr } from './lib/cpi'
@@ -792,12 +792,30 @@ export default function App() {
     const errors: string[] = []
     const failedFunds: string[] = []
     let succeeded = 0
-    const applyUpdates = (updates: NavUpdate[], markRefreshed: boolean) => {
+    const applyUpdates = (updates: NavUpdate[], markRefreshed: boolean, gapCheckedThrough?: string) => {
       if (updates.length === 0 && !markRefreshed) return
       const today = localToday()
       setState((current) => ({
         ...current,
         holdings: mergeNavUpdates(current.holdings, updates),
+        // Persist every NAV point seen (latest, prev, backfilled) so a
+        // stale history source can never erase a day again.
+        navSnapshots: recordNavSnapshots(current.navSnapshots, [
+          ...current.holdings
+            .filter((h) => h.schemeCode != null)
+            .map((h) => [h.schemeCode as number, storedNavPoints(h)] as const),
+          ...updates
+            .map((u) => {
+              const code = u.schemeCode ?? current.holdings.find((h) => h.id === u.id)?.schemeCode
+              if (code == null) return null
+              const pts: NavPoint[] = [...(u.points ?? [])]
+              if (u.prevNav != null && u.prevNavDate) pts.push({ date: u.prevNavDate, nav: u.prevNav })
+              if (u.nav != null && u.navDate) pts.push({ date: u.navDate, nav: u.nav })
+              return [code, pts] as const
+            })
+            .filter((x): x is readonly [number, NavPoint[]] => x != null),
+        ]),
+        navGapCheckedThrough: gapCheckedThrough ?? current.navGapCheckedThrough,
         lastNavRefresh: markRefreshed ? new Date().toISOString() : current.lastNavRefresh,
         checkIns:
           markRefreshed && !(current.checkIns ?? []).includes(today)
@@ -877,12 +895,52 @@ export default function App() {
             if (code != null) updates.push({ id: h.id, schemeCode: code })
           }
         }
+        // Backfill missing weekday NAVs (mfapi history lags; AMFI batch
+        // is latest-only, so a skipped day existed nowhere — SBI Midcap
+        // 28 Dec 2026). One cached AMFI history request for the gap range.
+        let gapCheckedThrough: string | undefined
+        try {
+          const gapCodes = new Set<number>()
+          let from = ''
+          let to = ''
+          let latestSeen = ''
+          for (const h of mfHoldings) {
+            const code = codeByHolding.get(h.id) ?? null
+            const r = code != null ? batch.byCode.get(code) : undefined
+            if (code == null || !r) continue
+            if (r.date > latestSeen) latestSeen = r.date
+            const known = [
+              ...snapshotNavPoints(state.navSnapshots, code).map((pt) => pt.date),
+              ...storedNavPoints(h).map((pt) => pt.date),
+              r.date,
+            ]
+            const since = new Date(`${r.date}T00:00:00Z`)
+            since.setUTCDate(since.getUTCDate() - 14)
+            const missing = missingNavWeekdays(known, since.toISOString().slice(0, 10))
+            if (missing.length > 0) {
+              gapCodes.add(code)
+              if (!from || missing[0] < from) from = missing[0]
+              if (missing[missing.length - 1] > to) to = missing[missing.length - 1]
+            }
+          }
+          if (gapCodes.size > 0 && latestSeen > (state.navGapCheckedThrough ?? '')) {
+            const backfill = await fetchNavBackfill([...gapCodes], from, to)
+            for (const u of updates) {
+              const pts = u.schemeCode != null ? backfill.get(u.schemeCode) : undefined
+              if (pts && pts.length > 0) u.points = pts
+            }
+            gapCheckedThrough = latestSeen
+          }
+        } catch {
+          // Backfill failed: gap stays, chart labels it honestly; the
+          // attempt stamp + checked-through on next success prevent loops.
+        }
         if (batch.missing.length > 0) {
           errors.push(
             `${batch.missing.length} fund(s) not found in the latest AMFI file — their saved prices stay as dated.`,
           )
         }
-        applyUpdates(updates, succeeded > 0)
+        applyUpdates(updates, succeeded > 0, gapCheckedThrough)
       })().catch((e: unknown) => {
         // Batch failed/timed out: end with a plain error, old values stay
         // labelled by their NAV date. Never spin forever.
@@ -929,11 +987,26 @@ export default function App() {
     } catch {
       lastAttemptIso = null
     }
+    // A missing weekday between prev and latest NAV (not in snapshots,
+    // not yet backfill-checked) also triggers refresh, so the gap fills
+    // on next open instead of waiting for the next publish.
+    const hasGap = mf.some((h) => {
+      if (h.schemeCode == null || !h.navDate || !h.prevNavDate) return false
+      if (h.navDate <= (state.navGapCheckedThrough ?? '')) return false
+      const known = [
+        ...snapshotNavPoints(state.navSnapshots, h.schemeCode).map((pt) => pt.date),
+        h.prevNavDate,
+        h.navDate,
+      ]
+      const since = new Date(`${h.navDate}T00:00:00Z`)
+      since.setUTCDate(since.getUTCDate() - 14)
+      return missingNavWeekdays(known, since.toISOString().slice(0, 10)).length > 0
+    })
     return navRefreshNeeded({
       lastRefreshIso: lastIso,
       lastAttemptIso,
       mfNavDates: mf.map((h) => h.navDate),
-      hasMissing: mf.some((h) => h.schemeCode == null || h.nav == null),
+      hasMissing: hasGap || mf.some((h) => h.schemeCode == null || h.nav == null),
     })
   }
 
@@ -1178,6 +1251,15 @@ export default function App() {
             prevNav: r.prevNav ?? null,
             prevNavDate: r.prevDate ?? null,
           },
+        ]),
+        navSnapshots: recordNavSnapshots(current.navSnapshots, [
+          [
+            holding.schemeCode as number,
+            [
+              ...(r.prevNav != null && r.prevDate ? [{ date: r.prevDate, nav: r.prevNav }] : []),
+              { date: r.date, nav: r.nav },
+            ],
+          ] as const,
         ]),
         lastNavRefresh: new Date().toISOString(),
       }))
@@ -2102,6 +2184,8 @@ export default function App() {
             fdTdsPref={state.fdTdsPref}
             onUpdateFdTdsPref={(pref) => update({ fdTdsPref: pref })}
             policies={state.policies ?? []}
+            navSnapshots={state.navSnapshots}
+            navGapCheckedThrough={state.navGapCheckedThrough}
             onManageProtection={manageProtectionInMoneySaver}
           />
         </div>)}
@@ -2119,6 +2203,7 @@ export default function App() {
           <AnalysisTab
             isActive={tab === 'analysis'}
             holdings={visibleHoldings}
+            navSnapshots={state.navSnapshots}
             goals={state.goals}
             allocations={state.allocations}
             buckets={state.buckets ?? []}

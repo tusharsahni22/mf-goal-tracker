@@ -345,6 +345,17 @@ export interface AppState {
   cashOutDone?: Record<string, Record<string, boolean>>
   /** Insurance policies (Protection) — synced + backed up, never in totals. */
   policies?: InsurancePolicy[]
+  /**
+   * Daily NAV snapshots seen by this app, per scheme code:
+   * { "119716": { "2026-12-28": 264.3697, ... } }, capped at 400 dates
+   * per scheme. Recorded on every successful fetch so a later stale
+   * history source can never erase a day the app already saw (30 Dec
+   * 2026: 28 Dec existed in neither mfapi history nor the stored pair).
+   * NAV-derived: excluded from the sync-conflict fingerprint.
+   */
+  navSnapshots?: Record<string, Record<string, number>>
+  /** Latest NAV date up to which missing-weekday gaps were backfill-checked. */
+  navGapCheckedThrough?: string | null
 }
 
 export interface InterestRateEntry {
