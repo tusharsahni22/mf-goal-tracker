@@ -18,10 +18,13 @@ export interface NotificationItem {
 export function buildNotifications(
   holdings: Holding[],
   lastNavRefresh: string | null | undefined,
+  /** Nominal portfolio XIRR % (primary figure). */
   xirrPct: number | null,
   excludedSipIds: string[] = [],
   harvestReminderDate: string | null = null,
   todayISO: string = localDateString(),
+  /** Real (after inflation) portfolio XIRR % (secondary figure). */
+  xirrRealPct: number | null = null,
 ): NotificationItem[] {
   const items: NotificationItem[] = []
   const excluded = excludedSipIds
@@ -74,7 +77,7 @@ export function buildNotifications(
       icon: 'refresh',
       title: 'NAV refreshed',
       body: xirrPct != null
-        ? `Prices as of ${dt}. Portfolio XIRR ${pct(xirrPct, 2)}.`
+        ? `Prices as of ${dt}. Portfolio XIRR ${pct(xirrPct, 2)} p.a.${xirrRealPct != null ? ` (real ${pct(xirrRealPct, 2)} after inflation)` : ''}.`
         : `Prices updated on ${dt}.`,
       when: dt,
     })

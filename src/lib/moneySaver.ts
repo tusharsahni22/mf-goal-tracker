@@ -1,6 +1,7 @@
 import { monthsToReach } from './analysis'
 import { ASSET_TYPE_LABELS, fdMaturityValue, rdMaturityValue } from './assets'
 import { realXirr } from './cpi'
+import { xirr as nominalXirr } from './xirr'
 import { localDateString } from './format'
 import { computeGoalStats, goalOnTrack, pickEmergencyStat } from './goals'
 import { harvestOpportunity, type HarvestSummary } from './harvest'
@@ -46,6 +47,8 @@ export interface MoneySaverInput {
   monthlyExpense?: number | null
   /** FD TDS rate preference (10 with PAN, 20 without). */
   fdTdsRate?: 10 | 20
+  /** Planner inflation assumption for real XIRR (default 6% p.a.). */
+  inflationPct?: number
   asOf?: string
 }
 
@@ -404,7 +407,9 @@ export interface FundHealthRow {
   name: string
   context: string | null
   currentValue: number
-  /** Inflation-adjusted XIRR (decimal), same figure as the Holdings screen. */
+  /** Nominal XIRR (decimal) — the primary figure shown. */
+  nominalXirr: number | null
+  /** Inflation-adjusted XIRR (decimal), shown secondary after nominal. */
   realXirr: number | null
   yearsHeld: number | null
   verdict: FundVerdict
@@ -427,7 +432,8 @@ export function fundHealth(input: MoneySaverInput, asOf: string): FundHealthRow[
         ? [...txns].sort((a, b) => a.date.localeCompare(b.date))[0].date
         : h.purchaseDate ?? null
     const yearsHeld = firstDate ? Math.max(0, daysBetween(firstDate, asOf) / 365.25) : null
-    const rx = txns.length > 0 ? realXirr(txns, h.currentValue, asOf) : null
+    const rx = txns.length > 0 ? realXirr(txns, h.currentValue, asOf, input.inflationPct ?? 6) : null
+    const nx = txns.length > 0 ? nominalXirr(txns, h.currentValue, asOf) : null
 
     let verdict: FundVerdict
     if (rx == null || yearsHeld == null) verdict = 'no-history'
@@ -452,6 +458,7 @@ export function fundHealth(input: MoneySaverInput, asOf: string): FundHealthRow[
       name: h.name,
       context: holdingContextLabel(h, goals, allocations, buckets),
       currentValue: knownValue(h),
+      nominalXirr: nx,
       realXirr: rx,
       yearsHeld,
       verdict,

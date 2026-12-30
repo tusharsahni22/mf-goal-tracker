@@ -303,8 +303,9 @@ export default function MoneySaverTab({
         nominees,
         monthlyExpense,
         fdTdsRate,
+        inflationPct: planner.inflationPct,
       }),
-    [holdings, goals, allocations, buckets, nominees, monthlyExpense, fdTdsRate],
+    [holdings, goals, allocations, buckets, nominees, monthlyExpense, fdTdsRate, planner.inflationPct],
   )
 
   const multiple = insuranceMultiple(cover, takeHome)
@@ -833,9 +834,9 @@ export default function MoneySaverTab({
                 <b>{row.name}</b>
                 <span>
                   {row.context ? `${row.context} · ` : ''}
-                  {row.realXirr != null
-                    ? `Return after inflation ${pct(row.realXirr * 100, 1)} a year`
-                    : 'Return after inflation not available'}
+                  {row.nominalXirr != null
+                    ? `XIRR ${pct(row.nominalXirr * 100, 1)} p.a.${row.realXirr != null ? ` (real ${pct(row.realXirr * 100, 1)} after inflation)` : ''} · this holding`
+                    : 'XIRR not available'}
                   {row.yearsHeld != null ? ` · held ${row.yearsHeld.toFixed(1)} yrs` : ''}
                   {row.verdict === 'watch' && row.switchCost != null
                     ? ` · switch cost ≈ ${inr(row.switchCost)} (exit load ${inr(row.exitLoad ?? 0)} + tax ${inr(row.switchTax ?? 0)}, before LTCG exemption)`
@@ -853,7 +854,7 @@ export default function MoneySaverTab({
         </div>
       )}
       <p className="gt-sub" style={{ marginTop: 8 }}>
-        Basis: your inflation-adjusted return (real XIRR, same figure as Holdings). Watch = behind
+        Basis: nominal XIRR first, real after inflation (CPI, {planner.inflationPct}% p.a. assumed ahead) in parentheses — same figures as Holdings. Watch = behind
         inflation after a year or more. The app stores no benchmark or category returns, so this
         cannot judge a fund against its peers — switch only if a better fund's edge beats the
         switch cost shown.

@@ -282,7 +282,7 @@ export interface GoalXirrDetail {
  * treating its opening balance as pure gain. Included holdings' flows and
  * current value are scaled by the % allocated to this goal.
  */
-export function goalXirrDetail(goal: Goal, holdings: Holding[], allocations: Allocations): GoalXirrDetail {
+export function goalXirrDetail(goal: Goal, holdings: Holding[], allocations: Allocations, inflationPct = 6): GoalXirrDetail {
   const txns: Tx[] = []
   let current = 0
   let included = 0
@@ -311,7 +311,7 @@ export function goalXirrDetail(goal: Goal, holdings: Holding[], allocations: All
   return {
     // Real (inflation-adjusted) XIRR — the same basis as fund detail and the
     // headline, which is what every label claiming "real" must mean (fault 12).
-    xirr: txns.length > 0 && current > 0 ? realXirr(txns, current, localDateString()) : null,
+    xirr: txns.length > 0 && current > 0 ? realXirr(txns, current, localDateString(), inflationPct) : null,
     nominalXirr: txns.length > 0 && current > 0 ? nominalXirr(txns, current, localDateString()) : null,
     included,
     excluded: excludedNames.length,
@@ -320,8 +320,8 @@ export function goalXirrDetail(goal: Goal, holdings: Holding[], allocations: All
 }
 
 /** Per-goal XIRR (decimal) or null — see goalXirrDetail for the scope counts. */
-export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocations): number | null {
-  return goalXirrDetail(goal, holdings, allocations).xirr
+export function goalXirr(goal: Goal, holdings: Holding[], allocations: Allocations, inflationPct = 6): number | null {
+  return goalXirrDetail(goal, holdings, allocations, inflationPct).xirr
 }
 
 export function allocationTotalForHolding(

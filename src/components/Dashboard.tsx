@@ -275,7 +275,7 @@ export default function Dashboard({
         ? `${dayChange >= 0 ? '▲' : '▼'} ${inr(Math.abs(dayChange))} · ${dayChangeScopeLabel(computeDayChange(holdings) ?? { navDateLabel: 'NAV date unknown', coverageLabel: '' } as never)}`
         : 'No 1-day change yet',
     gain: `${gainPct >= 0 ? '+' : ''}${pct(gainPct, 1)} on invested`,
-    xirr: 'Money-weighted, real after inflation',
+    xirr: 'Money-weighted nominal XIRR; real after inflation in parentheses',
   }
 
   // KPIs follow the selected chip: "All goals" shows the portfolio totals,
@@ -297,7 +297,7 @@ export default function Dashboard({
         gainSub: kpiSub.gain,
         xirrSub:
           liveXirr != null
-            ? `Normal XIRR · real is after inflation · ${liveXirrScope?.included ?? holdings.length} of ${holdings.length} holdings with full history`
+            ? `Nominal XIRR p.a. · real after inflation (CPI, ${planner.inflationPct}% p.a. assumed ahead) · ${liveXirrScope?.included ?? holdings.length} of ${holdings.length} holdings with full history`
             : snapshotXirr > 0
               ? 'From CAS snapshot, as reported there'
               : hasTxns
@@ -306,8 +306,8 @@ export default function Dashboard({
       }
     }
     const s = selectedStat
-    const gxDetail = goalXirrDetail(s.goal, holdings, allocations)
-    const gx = gxDetail.nominalXirr ?? gxDetail.xirr
+    const gxDetail = goalXirrDetail(s.goal, holdings, allocations, planner.inflationPct)
+    const gx = gxDetail.nominalXirr
     const goalDay = computeGoalDayChange(holdings, allocations, s.goal.id)
     const gDay = goalDay?.displayChange ?? 0
     const gDayKnown = goalDay?.displayChange != null
@@ -325,9 +325,9 @@ export default function Dashboard({
         ? `${gDay >= 0 ? '▲' : '▼'} ${inr(Math.abs(gDay))} · ${dayChangeScopeLabel(goalDay as never)}`
         : 'No 1-day change yet',
       gainSub: `${s.gainPct >= 0 ? '+' : ''}${pct(s.gainPct, 1)} on invested`,
-      xirrSub: gx != null ? `Goal XIRR — ${s.goal.name} slices only, money-weighted; real is after inflation` : 'Needs CAS',
+      xirrSub: gx != null ? `Nominal Goal XIRR p.a. — ${s.goal.name} slices only, money-weighted; real after inflation (CPI, ${planner.inflationPct}% p.a. assumed ahead)` : 'Needs CAS',
     }
-  }, [selectedStat, invested, current, gain, gainPct, dayChange, goalFolioCount, liveXirr, liveXirrScope, snapshotXirr, holdings, allocations, kpiSub])
+  }, [selectedStat, invested, current, gain, gainPct, dayChange, goalFolioCount, liveXirr, liveXirrScope, snapshotXirr, holdings, allocations, kpiSub, planner.inflationPct])
 
   const refreshReminderBanner =
     !isEmpty &&
@@ -597,7 +597,7 @@ export default function Dashboard({
                   ? `; MF ${assetBreakdown.mfGainPct >= 0 ? '+' : ''}${pct(assetBreakdown.mfGainPct, 1)}`
                   : ''})
               </span>{' '}
-              · {selectedStat ? 'Goal XIRR' : 'XIRR'} {kpi.xirr != null ? pctShown(pct(kpi.xirr, 2)) : '—'}{kpi.xirrReal != null ? ` (real ${pctShown(pct(kpi.xirrReal, 2))} after inflation${selectedStat ? ', goal slices only' : ''})` : ''}
+              · {selectedStat ? 'Goal XIRR' : 'Portfolio XIRR'} {kpi.xirr != null ? `${pctShown(pct(kpi.xirr, 2))} p.a.` : '—'}{kpi.xirrReal != null ? ` (real ${pctShown(pct(kpi.xirrReal, 2))} after inflation${selectedStat ? ', goal slices only' : ''})` : ''}
             </p>
             <div className="gt-chips">
               <button type="button" onClick={onRefreshNav} disabled={refreshing}>
@@ -631,7 +631,7 @@ export default function Dashboard({
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('xirr')}>
               <span>{selectedStat ? 'Goal XIRR' : 'Portfolio XIRR'}</span>
-              <b>{kpi.xirr != null ? pctShown(pct(kpi.xirr, 2)) : '—'}{kpi.xirrReal != null && <sub style={{ fontSize: 11, fontWeight: 800, marginLeft: 5, padding: '2px 7px', borderRadius: 999, background: 'var(--highlight)', color: 'var(--muted)', verticalAlign: 'baseline' }}>real {pctShown(pct(kpi.xirrReal, 2))}</sub>}</b>
+              <b>{kpi.xirr != null ? `${pctShown(pct(kpi.xirr, 2))} p.a.` : '—'}{kpi.xirrReal != null && <sub style={{ fontSize: 11, fontWeight: 800, marginLeft: 5, padding: '2px 7px', borderRadius: 999, background: 'var(--highlight)', color: 'var(--muted)', verticalAlign: 'baseline' }}>real {pctShown(pct(kpi.xirrReal, 2))} after inflation</sub>}</b>
               <small>{txt(kpi.xirrSub)} · click to compare</small>
             </button>
             <button type="button" className="gt-kpi" onClick={() => onOpenKpiSheet?.('invested')}>

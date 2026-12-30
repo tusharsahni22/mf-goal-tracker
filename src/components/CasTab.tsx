@@ -2,8 +2,10 @@ import { useEffect, useMemo, useState } from 'react'
 import type { User } from 'firebase/auth'
 import type { Holding, ParsedCas } from '../lib/types'
 import { parseCasPdf } from '../lib/cas'
-import { fmtDate, inr, pct, uid, localDateString} from '../lib/format'
+import { fmtDate, inr, uid, localDateString} from '../lib/format'
 import { xirr } from '../lib/xirr'
+import { realXirr } from '../lib/cpi'
+import { xirrLabel } from '../lib/xirrLabel'
 import { haptics } from '../lib/haptics'
 import CasAutoImportCard from './CasAutoImportCard'
 import {
@@ -23,6 +25,7 @@ export default function CasTab({
   onOpenAuth,
   casRefreshKey = 0,
   isCombined = false,
+  inflationPct = 6,
 }: {
   holdings: Holding[]
   onApplyParsed: (parsed: ParsedCas, mode: 'replace' | 'merge') => void
@@ -30,6 +33,7 @@ export default function CasTab({
   onOpenAuth?: () => void
   casRefreshKey?: number
   isCombined?: boolean
+  inflationPct?: number
 }) {
   const [file, setFile] = useState<File | null>(null)
   const [password, setPassword] = useState('')
@@ -134,9 +138,10 @@ export default function CasTab({
         schemes: f.schemes.length,
         value,
         x: txns.length > 0 ? xirr(txns, value, localDateString()) : null,
+        xReal: txns.length > 0 ? realXirr(txns, value, localDateString(), inflationPct) : null,
       }
     })
-  }, [parsed])
+  }, [parsed, inflationPct])
 
   // Home-basis mutual-fund total for snapshot reconciliation: counted
   // holdings at latest NAV (the holdings prop is already the counted set).
@@ -274,8 +279,8 @@ export default function CasTab({
                   {f.amc ?? 'Folio'} <span className="text-xs font-normal" style={{ color: 'var(--muted)' }}>· {f.schemes} scheme{f.schemes === 1 ? '' : 's'} in this folio</span>
                 </p>
                 <p className="mt-1 text-sm" style={{ color: 'var(--text-2)' }}>
-                  Value {inr(f.value)} · XIRR{' '}
-                  <span className="font-bold">{f.x != null ? pct(f.x * 100, 2) : '— (no transactions parsed)'}</span>
+                  Value {inr(f.value)} ·{' '}
+                  <span className="font-bold">{f.x != null ? xirrLabel({ nominal: f.x, real: f.xReal, scope: 'this folio', decimals: 2 }) : 'XIRR — (no transactions parsed)'}</span>
                 </p>
               </div>
             ))}

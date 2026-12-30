@@ -77,6 +77,7 @@ describe('Money saver summary statuses', () => {
         name: 'Fund',
         context: null,
         currentValue: 1,
+        nominalXirr: 0.05,
         realXirr: -0.01,
         yearsHeld: 2,
         verdict: 'watch',

@@ -10,6 +10,7 @@ interface YearReviewProps {
   allocations: Allocations
   buckets: Bucket[]
   onDone?: () => void
+  inflationPct?: number
 }
 
 function SlideIcon({ name }: { name: string }) {
@@ -42,6 +43,7 @@ export default function YearReview({
   allocations,
   buckets,
   onDone,
+  inflationPct = 6,
 }: YearReviewProps) {
   // Review year = last completed calendar year, labelled as such in the
   // heading and slides (fault 22). NAV histories let the XIRR value
@@ -58,8 +60,9 @@ export default function YearReview({
         year,
         histories,
         historiesLoading,
+        inflationPct,
       }),
-    [holdings, goals, allocations, buckets, year, histories, historiesLoading],
+    [holdings, goals, allocations, buckets, year, histories, historiesLoading, inflationPct],
   )
   const [slideIdx, setSlideIdx] = useState(0)
   const [copied, setCopied] = useState(false)

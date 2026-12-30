@@ -1840,7 +1840,7 @@ export default function App() {
             className="gt-icon-btn"
             onClick={() => {
               haptics.tap()
-              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [], readHarvestReminder())
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirrInfo.nominal != null ? liveXirrInfo.nominal * 100 : null, state.excludedSipIds ?? [], readHarvestReminder(), localDateString(), liveXirr != null ? liveXirr * 100 : null)
               const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
               setNotifSeenSig(sig)
               try {
@@ -1857,7 +1857,7 @@ export default function App() {
               <path d="M18 9a6 6 0 1 0-12 0c0 6-2 7-2 7h16s-2-1-2-7ZM10 20a2 2 0 0 0 4 0" />
             </svg>
             {(() => {
-              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [], readHarvestReminder())
+              const items = buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirrInfo.nominal != null ? liveXirrInfo.nominal * 100 : null, state.excludedSipIds ?? [], readHarvestReminder(), localDateString(), liveXirr != null ? liveXirr * 100 : null)
               const sig = items.map((n) => `${n.id}:${n.title}:${n.when}`).join('|')
               return items.length > 0 && notifSeenSig !== sig ? (
                 <span className="badge">{items.length}</span>
@@ -2141,6 +2141,7 @@ export default function App() {
               openGoalId={openGoalId}
               onOpenGoalChange={handleGoalDetailChange}
               slabRate={planner.slabRate}
+              inflationPct={inflationPct}
               onUpdateSlabRate={(r) => updatePlanner({ slabRate: r })}
               cashOutDone={state.cashOutDone ?? {}}
               onUpdateCashOutDone={(next) => update({ cashOutDone: next })}
@@ -2159,6 +2160,7 @@ export default function App() {
         </div>)}
         {visitedTabs.has('holdings') && (<div hidden={tab !== 'holdings'}>
           <HoldingsTab
+            inflationPct={inflationPct}
             isActive={tab === 'holdings'}
             holdings={state.holdings}
             nominees={state.nominees}
@@ -2227,6 +2229,7 @@ export default function App() {
         </div>)}
         {visitedTabs.has('cas') && (<div hidden={tab !== 'cas'}>
           <CasTab
+            inflationPct={inflationPct}
             holdings={state.holdings}
             onApplyParsed={applyParsed}
             user={user}
@@ -2478,6 +2481,7 @@ export default function App() {
         </div>)}
         {visitedTabs.has('year') && (<div hidden={tab !== 'year'}>
           <YearReview
+            inflationPct={inflationPct}
             holdings={visibleHoldings}
             goals={state.goals}
             allocations={state.allocations}
@@ -2524,7 +2528,8 @@ export default function App() {
             totalValue={visibleHoldings.reduce((s, h) => s + (h.valuePending ? 0 : h.currentValue), 0)}
             holdingsCount={visibleHoldings.length}
             folioCount={countFolios(visibleHoldings)}
-            xirrPct={liveXirr != null ? liveXirr * 100 : state.snapshotXirr > 0 ? state.snapshotXirr : null}
+            xirrPct={liveXirrInfo.nominal != null ? liveXirrInfo.nominal * 100 : state.snapshotXirr > 0 ? state.snapshotXirr : null}
+            xirrRealPct={liveXirr != null ? liveXirr * 100 : null}
             interestRates={state.interestRates}
             onNavigate={(t) => goTab(t)}
             onOpenRedeem={() => {
@@ -2615,17 +2620,17 @@ export default function App() {
             {kpiSheet === 'xirr' ? (
               <>
                 <h3 className="text-[19px] font-bold tracking-tight" style={{ color: 'var(--text)' }}>
-                  XIRR {liveXirrInfo.nominal != null ? `${(liveXirrInfo.nominal * 100).toFixed(2)}%` : liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}{liveXirr != null && <sub style={{ fontSize: 12, fontWeight: 700, marginLeft: 6, color: 'var(--muted)' }}>real {(liveXirr * 100).toFixed(2)}%</sub>}
+                  Portfolio XIRR {liveXirrInfo.nominal != null ? `${(liveXirrInfo.nominal * 100).toFixed(2)}% p.a.` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}% p.a.` : '—'}{liveXirr != null && liveXirrInfo.nominal != null && <sub style={{ fontSize: 12, fontWeight: 700, marginLeft: 6, color: 'var(--muted)' }}>real {(liveXirr * 100).toFixed(2)}% after inflation</sub>}
                 </h3>
                 <p className="gt-sub mt-1">
                   {liveXirr != null
-                    ? `Money-weighted return, real after inflation (CPI-adjusted, ${inflationPct}% p.a. assumed ahead), across the ${liveXirrInfo.included} holding${liveXirrInfo.included === 1 ? '' : 's'} with complete purchase history${liveXirrInfo.excluded > 0 ? ` — ${liveXirrInfo.excluded} excluded for incomplete history or pending NAV` : ''}.`
+                    ? `Nominal money-weighted return; real after inflation (CPI-adjusted, ${inflationPct}% p.a. assumed ahead) in parentheses, across the ${liveXirrInfo.included} holding${liveXirrInfo.included === 1 ? '' : 's'} with complete purchase history${liveXirrInfo.excluded > 0 ? ` — ${liveXirrInfo.excluded} excluded for incomplete history or pending NAV` : ''}.`
                     : 'From your CAS snapshot, as reported there.'}
                 </p>
                 <div className="gt-rows mt-2">
                   <div className="gt-row">
                     <span className="main"><b>Your portfolio</b></span>
-                    <span className="amt"><b>{liveXirr != null ? `${(liveXirr * 100).toFixed(2)}%` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}%` : '—'}</b></span>
+                    <span className="amt"><b>{liveXirrInfo.nominal != null ? `${(liveXirrInfo.nominal * 100).toFixed(2)}% p.a.` : state.snapshotXirr > 0 ? `${state.snapshotXirr.toFixed(2)}% p.a.` : '—'}</b>{liveXirr != null && liveXirrInfo.nominal != null && <span>real {(liveXirr * 100).toFixed(2)}% after inflation</span>}</span>
                   </div>
                   <div className="gt-row">
                     <span className="main"><b>Holdings in XIRR</b></span>
@@ -2715,7 +2720,7 @@ export default function App() {
       <NotificationsSheet
         open={notifOpen}
         onClose={() => setNotifOpen(false)}
-        items={buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirr != null ? liveXirr * 100 : null, state.excludedSipIds ?? [], readHarvestReminder())}
+        items={buildNotifications(visibleHoldings, state.lastNavRefresh, liveXirrInfo.nominal != null ? liveXirrInfo.nominal * 100 : null, state.excludedSipIds ?? [], readHarvestReminder(), localDateString(), liveXirr != null ? liveXirr * 100 : null)}
       />
 
       {/* Header chip sheet: today's change, fund by fund. */}

@@ -38,6 +38,7 @@ export default function GoalsTab({
   openGoalId,
   onOpenGoalChange,
   slabRate,
+  inflationPct = 6,
   onUpdateSlabRate,
   cashOutDone,
   onUpdateCashOutDone,
@@ -59,6 +60,7 @@ export default function GoalsTab({
   openGoalId: string | null
   onOpenGoalChange: (goalId: string | null) => void
   slabRate: number
+  inflationPct?: number
   onUpdateSlabRate: (r: number) => void
   cashOutDone: Record<string, Record<string, boolean>>
   onUpdateCashOutDone: (next: Record<string, Record<string, boolean>>) => void
@@ -346,7 +348,7 @@ export default function GoalsTab({
     // Effective SIP (detected running SIPs count — fault 11), same figure
     // Monte Carlo, on-track and Money Saver use for this goal.
     const sip = s.effectiveSip
-    const xirrDetail = goalXirrDetail(g, holdings, allocations)
+    const xirrDetail = goalXirrDetail(g, holdings, allocations, inflationPct)
     // ONE assumed return for every figure on this screen (fault 30):
     // SIP needed, projection, finish date and extra-SIP all use it.
     const assumedReturn = s.assumedReturn ?? assumedReturnForGoal(g)
@@ -591,7 +593,7 @@ export default function GoalsTab({
           )}
           <div className="gt-row">
             <span className="main">
-              <b>Goal XIRR (real, after inflation)</b>
+              <b>Goal XIRR</b>
               <span>
                 {xirrDetail.included > 0
                   ? `From ${xirrDetail.included} linked holding${xirrDetail.included === 1 ? '' : 's'} with full purchase history`
@@ -602,7 +604,8 @@ export default function GoalsTab({
               </span>
             </span>
             <span className="amt">
-              <b>{xirrDetail.xirr != null ? pct(xirrDetail.xirr * 100, 2) : '—'}</b>
+              <b>{xirrDetail.nominalXirr != null ? `${pct(xirrDetail.nominalXirr * 100, 2)} p.a.` : '—'}</b>
+              {xirrDetail.xirr != null && <span>real {pct(xirrDetail.xirr * 100, 2)} after inflation · goal slices only</span>}
             </span>
           </div>
         </div>

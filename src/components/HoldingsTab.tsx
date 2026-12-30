@@ -5,6 +5,8 @@ import ProtectionSection from './ProtectionSection'
 import { classifyHolding, dayChangeForHolding } from '../lib/analysis'
 import { fmtDate, inr, localDateString, pct, uid } from '../lib/format'
 import { realXirr } from '../lib/cpi'
+import { xirr as nominalXirr } from '../lib/xirr'
+import { xirrLabel } from '../lib/xirrLabel'
 import { searchSchemes, weekdayDatesBetween, type SchemeSearchResult } from '../lib/nav'
 import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp, nearestCardIndex } from '../lib/uiGuards'
@@ -85,9 +87,10 @@ function xirrTooNew(h: Holding): boolean {
   return age != null && age < 7
 }
 
-function formatHoldingXirr(xirr: number | null, h: Holding): string {
-  if (xirrTooNew(h)) return ' · XIRR — (shows after 7 days) · this holding · real'
-  if (xirr != null && Number.isFinite(xirr)) return ` · XIRR ${pct(xirr * 100, 1)} p.a. · this holding · real`
+function formatHoldingXirr(nominal: number | null, real: number | null, h: Holding): string {
+  if (xirrTooNew(h)) return ' · XIRR — (shows after 7 days) · this holding'
+  if (nominal != null && Number.isFinite(nominal))
+    return ` · ${xirrLabel({ nominal, real, scope: 'this holding' })}`
   return ''
 }
 
@@ -222,6 +225,7 @@ export default function HoldingsTab({
   policies = [],
   navSnapshots,
   navGapCheckedThrough,
+  inflationPct = 6,
   onManageProtection,
 }: {
   isActive?: boolean
@@ -262,6 +266,8 @@ export default function HoldingsTab({
    * here; every tap redirects to Money Saver protection management. */
   policies?: InsurancePolicy[]
   navSnapshots?: import('../lib/nav').NavSnapshots
+  /** Planner inflation assumption for real XIRR — same value portfolio XIRR uses. */
+  inflationPct?: number
   navGapCheckedThrough?: string | null
   onManageProtection?: (policyId?: string, add?: boolean) => void
 }) {
@@ -940,7 +946,8 @@ export default function HoldingsTab({
             : h.purchaseDate && h.invested > 0
               ? [{ date: h.purchaseDate, amount: h.invested }]
               : []
-        const xirr = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString())
+        const xirrReal = pending ? null : realXirr(effectiveTxns, h.currentValue, localDateString(), inflationPct)
+        const xirrNominal = pending ? null : nominalXirr(effectiveTxns, h.currentValue, localDateString())
         const sourceHoldings = resolved.sourceHoldings
         // Member percents are per-folio, so combined shares are value-weighted
         // (two folios at 100% to one goal = 100% of the combined holding).
@@ -1021,7 +1028,7 @@ export default function HoldingsTab({
                       </span>
                     </>
                   )}
-                  {formatHoldingXirr(xirr, h)}
+                  {formatHoldingXirr(xirrNominal, xirrReal, h)}
                 </>
               )}
             </p>
@@ -2279,7 +2286,7 @@ export default function HoldingsTab({
                 )}
               </div>
               <p className="text-xs text-[var(--muted)] sm:col-span-3">
-                XIRR shows after 7 days — a holding younger than that shows XIRR —.
+                XIRR shows after 7 days — a holding younger than that shows XIRR —. XIRR is the nominal (before inflation) figure; real, after inflation, follows in parentheses.
               </p>
             </div>
           )}
@@ -2370,11 +2377,12 @@ export default function HoldingsTab({
               : e.invested > 0 && (e.purchaseDate || e.snapshotDate)
                 ? [{ date: e.purchaseDate || e.snapshotDate, amount: e.invested }]
                 : []
-          const entryXirr = realXirr(txnsForXirr, e.currentValue, localDateString())
+          const entryXirrReal = realXirr(txnsForXirr, e.currentValue, localDateString(), inflationPct)
+          const entryXirr = nominalXirr(txnsForXirr, e.currentValue, localDateString())
           const xirrTxt = xirrTooNew(e)
             ? ' · XIRR — (shows after 7 days)'
             : entryXirr != null && entryXirr * 100 > -90
-              ? ` · XIRR ${pct(entryXirr * 100, 1)}`
+              ? ` · ${xirrLabel({ nominal: entryXirr, real: entryXirrReal, scope: 'this holding' })}`
               : ' · XIRR —'
           let sub = `${asset.name} · invested ${inr(e.invested)}${xirrTxt}`
           if (asset.id === 'ppf') {

@@ -21,7 +21,10 @@ interface MoreTabProps {
   totalValue: number
   holdingsCount: number
   folioCount: number
+  /** Nominal portfolio XIRR % (primary). */
   xirrPct: number | null
+  /** Real (after inflation) portfolio XIRR % (secondary). */
+  xirrRealPct?: number | null
   interestRates?: InterestRatesConfig
   onNavigate: (tab: MoreTarget) => void
   onOpenRedeem: () => void
@@ -84,6 +87,7 @@ export default function MoreTab({
   holdingsCount,
   folioCount,
   xirrPct,
+  xirrRealPct,
   interestRates,
   onNavigate,
   onOpenRedeem,
@@ -129,7 +133,7 @@ export default function MoreTab({
             <b style={{ fontSize: 16 }}>{displayName}</b>
             <span>
               Current value {inr(totalValue)} · {holdingsCount} holding{holdingsCount === 1 ? '' : 's'}
-              {xirrPct != null ? ` · Portfolio XIRR ${xirrPct.toFixed(2)}% (real, after inflation)` : ''}
+              {xirrPct != null ? ` · Portfolio XIRR ${xirrPct.toFixed(2)}% p.a.${xirrRealPct != null ? ` (real ${xirrRealPct.toFixed(2)}% after inflation)` : ''}` : ''}
             </span>
           </span>
           <button

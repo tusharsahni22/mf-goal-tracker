@@ -1,6 +1,7 @@
 import { computeGoalStats } from './goals'
 import { fmtDate, inr, pct } from './format'
 import { xirr } from './xirr'
+import { realXirr } from './cpi'
 import type { Allocations, Bucket, Goal, Holding, Tx } from './types'
 
 export interface YearReviewSlide {
@@ -18,7 +19,10 @@ export interface YearReviewData {
   valuationDate: string
   investedInYear: number
   withdrawnInYear: number
+  /** Nominal portfolio XIRR % — primary figure. */
   portfolioXirrPct: number | null
+  /** Real (after inflation) portfolio XIRR % — secondary figure. */
+  portfolioRealXirrPct: number | null
   /** Plain basis for the XIRR % (or why it is unavailable). */
   xirrBasis: string
   /** Holdings included in / excluded from the XIRR for lack of a value on the valuation date. */
@@ -28,6 +32,7 @@ export interface YearReviewData {
   valueAtValuation: number | null
   bestFundName: string | null
   bestFundXirrPct: number | null
+  bestFundRealXirrPct: number | null
   slides: YearReviewSlide[]
 }
 
@@ -134,6 +139,8 @@ export function buildYearReview(
     /** NAV histories by scheme code, to reconstruct value at 31 Dec. */
     histories?: Record<number, NavPointLike[]>
     historiesLoading?: boolean
+    /** Planner inflation assumption for real XIRR (default 6% p.a.). */
+    inflationPct?: number
   },
 ): YearReviewData {
   const year = opts?.year ?? lastCompletedReviewYear(opts?.today)
@@ -169,10 +176,15 @@ export function buildYearReview(
       ? xirr(flowsToDate, valueAtValuation, valuationDate)
       : null
   const portfolioXirrPct = rawXirr != null ? rawXirr * 100 : null
+  const rawRealXirr =
+    flowsToDate.length > 0 && valueAtValuation != null && valueAtValuation > 0
+      ? realXirr(flowsToDate, valueAtValuation, valuationDate, opts?.inflationPct ?? 6)
+      : null
+  const portfolioRealXirrPct = rawRealXirr != null ? rawRealXirr * 100 : null
   const xirrBasis = opts?.historiesLoading
     ? `Loading NAV history to value holdings at ${valuationLabel}…`
     : portfolioXirrPct != null
-      ? `XIRR per year to ${valuationLabel} — flows to that date, value reconstructed as units × NAV that day` +
+      ? `Nominal XIRR p.a. to ${valuationLabel} (portfolio) — flows to that date, value reconstructed as units × NAV that day` +
         (excluded.length > 0
           ? `; ${excluded.length} holding${excluded.length === 1 ? '' : 's'} excluded (no NAV history for that date)`
           : '')
@@ -184,12 +196,15 @@ export function buildYearReview(
   // up to the valuation date, valued the same honest way.
   let bestFundName: string | null = null
   let bestFundXirrPct: number | null = null
+  let bestFundRealXirrPct: number | null = null
   for (const { h, v } of included) {
     if (v.investedToDate < 10000 || v.value == null || v.value <= 0) continue
     if (!v.earliestFlow || v.earliestFlow > yStart) continue
     const r = xirr(v.flows, v.value, valuationDate)
     if (r != null && (bestFundXirrPct == null || r * 100 > bestFundXirrPct)) {
       bestFundXirrPct = r * 100
+      const rr = realXirr(v.flows, v.value, valuationDate, opts?.inflationPct ?? 6)
+      bestFundRealXirrPct = rr != null ? rr * 100 : null
       bestFundName = h.name
     }
   }
@@ -214,13 +229,14 @@ export function buildYearReview(
   ]
 
   if (portfolioXirrPct != null) {
-    const beatInflation = portfolioXirrPct > 6
+    const inflationPct = opts?.inflationPct ?? 6
+    const beatInflation = portfolioXirrPct > inflationPct
     slides.push({
       id: 'xirr',
       icon: 'chart',
-      label: `Your money grew at (XIRR, to ${valuationLabel})`,
-      big: pct(portfolioXirrPct, 2),
-      body: `${xirrBasis}. ${beatInflation ? 'Ahead of' : 'Behind'} 6% inflation per year.`,
+      label: `Your money grew at (Portfolio XIRR, to ${valuationLabel})`,
+      big: `${pct(portfolioXirrPct, 2)} p.a.`,
+      body: `${xirrBasis}.${portfolioRealXirrPct != null ? ` Real ${pct(portfolioRealXirrPct, 2)} after inflation.` : ''} ${beatInflation ? 'Ahead of' : 'Behind'} ${inflationPct}% inflation per year.`,
     })
   } else {
     slides.push({
@@ -237,8 +253,8 @@ export function buildYearReview(
       id: 'best',
       icon: 'trophy',
       label: `Best fund XIRR of ${year} (last completed year)`,
-      big: pct(bestFundXirrPct, 2),
-      body: `${bestFundName} led your holdings — XIRR per year to ${valuationLabel}, value units × NAV that day (12+ months of history).`,
+      big: `${pct(bestFundXirrPct, 2)} p.a.`,
+      body: `${bestFundName} led your holdings — nominal XIRR p.a. to ${valuationLabel}${bestFundRealXirrPct != null ? ` (real ${pct(bestFundRealXirrPct, 2)} after inflation)` : ''}, this holding, value units × NAV that day (12+ months of history).`,
     })
   }
 
@@ -269,12 +285,14 @@ export function buildYearReview(
     investedInYear,
     withdrawnInYear,
     portfolioXirrPct,
+    portfolioRealXirrPct,
     xirrBasis,
     xirrIncluded: included.length,
     xirrExcluded: excluded.length,
     valueAtValuation,
     bestFundName,
     bestFundXirrPct,
+    bestFundRealXirrPct,
     slides,
   }
 }

@@ -58,7 +58,8 @@ describe('fault 62 — Monte Carlo assumptions editor reachable, shared', () => 
   it('finish date and goal XIRR are rendered, not voided', () => {
     const g = src('../../components/GoalsTab.tsx')
     expect(g).toContain('Finish date at current SIP')
-    expect(g).toContain('Goal XIRR (real, after inflation)')
+    expect(g).toContain('Goal XIRR')
+    expect(g).toContain('after inflation · goal slices only')
     expect(g).not.toContain('void finish')
     expect(g).not.toContain('void ahead')
   })
