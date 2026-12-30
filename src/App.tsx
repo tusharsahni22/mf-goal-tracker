@@ -21,6 +21,7 @@ import {
   deleteAllGoalsCascade,
   deleteGoalCascade,
   hasMeaningfulState,
+  mergeNavData,
   mergeNavUpdates,
   pruneExcludedSipIds,
   removeHoldingsCascade,
@@ -425,6 +426,10 @@ export default function App() {
   const syncConflictRef = useRef<typeof syncConflict>(null)
   const preDemoStateRef = useRef<AppState | null>(null)
   const dirtyRef = useRef(false)
+  // NAV-only changes are fingerprint-invisible, so dirtyRef never sees
+  // them; this flag makes sure fresh NAVs still reach the cloud copy
+  // (30 Dec 2026: cloud stayed stale, then downgraded local on open).
+  const navDirtyRef = useRef(false)
   const localModifiedAtRef = useRef<string | null>(typeof localStorage !== 'undefined' ? localStorage.getItem('mf-local-modified-at') : null)
   const lastSyncedFingerprintRef = useRef<string | null>(
     typeof localStorage !== 'undefined' ? localStorage.getItem('mf-last-synced-fingerprint') : null,
@@ -438,6 +443,7 @@ export default function App() {
   }
   const lastCloudUpdatedAtRef = useRef<string | null>(null)
   const refreshNavRef = useRef<((holdings: Holding[], quiet?: boolean) => Promise<void>) | null>(null)
+  const needsDailyNavRefreshRef = useRef<((s: AppState) => boolean) | null>(null)
   const syncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const prevStateRef = useRef<AppState | null>(null)
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -488,6 +494,7 @@ export default function App() {
       if (fp === stateFingerprint(stateRef.current)) {
         setLastSyncedFingerprint(fp)
         dirtyRef.current = false
+        navDirtyRef.current = false
         localModifiedAtRef.current = null; try { localStorage.removeItem('mf-local-modified-at') } catch {}
         setSyncStatus('synced')
       } else {
@@ -509,8 +516,13 @@ export default function App() {
     // side settings, DOB) keep this device's migrated values instead of
     // wiping them, and the merged state is dirty so it pushes back up.
     const merged = mergeMovedSettings(normalized, stateRef.current)
+    // Field-aware NAV merge: whichever copy wins for user entries, the
+    // newer-dated NAV/snapshots win. Applying the cloud copy wholesale
+    // downgraded fresh local NAVs to the stale cloud dates on every
+    // open (30 Dec 2026) because NAV is fingerprint-excluded.
+    const { state: navMerged, navAdvanced } = mergeNavData(merged, stateRef.current)
     const applied: AppState = {
-      ...merged,
+      ...navMerged,
       navError: null,
       navFailedFunds: [],
       preCombine: null,
@@ -520,6 +532,7 @@ export default function App() {
     setLastSyncedFingerprint(mergedDiffers ? cloudFingerprint : stateFingerprint(applied))
     lastCloudUpdatedAtRef.current = updatedAt
     dirtyRef.current = mergedDiffers
+    navDirtyRef.current = navAdvanced
     localModifiedAtRef.current = null; try { localStorage.removeItem('mf-local-modified-at') } catch {}
     cloudHydratedRef.current = true
     syncConflictRef.current = null
@@ -527,7 +540,15 @@ export default function App() {
     setCloudPullFailed(false)
     setState(applied)
     setSyncStatus('synced')
-    void refreshNavRef.current?.(applied.holdings, true)
+    // Local NAV was newer than cloud: push the merged state back promptly
+    // so the cloud copy catches up instead of downgrading us next open.
+    if (navAdvanced && !mergedDiffers) void pushCloudState(applied)
+    // Background refresh only when actually stale/gapped — stored fresh
+    // values show immediately, no stale flash, no "Refreshing NAV..."
+    // pill on every open.
+    if (needsDailyNavRefreshRef.current?.(applied)) {
+      void refreshNavRef.current?.(applied.holdings, true)
+    }
   }
 
   const pullCloudState = async (source: 'signin' | 'foreground') => {
@@ -624,7 +645,7 @@ export default function App() {
       dirtyRef.current = true
       localModifiedAtRef.current = new Date().toISOString(); try { localStorage.setItem('mf-local-modified-at', localModifiedAtRef.current) } catch {}
     }
-    if (!user || !dirtyRef.current || !cloudPushAllowed()) return
+    if (!user || (!dirtyRef.current && !navDirtyRef.current) || !cloudPushAllowed()) return
     if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
     setSyncStatus('syncing')
     syncTimerRef.current = setTimeout(() => {
@@ -642,7 +663,7 @@ export default function App() {
   useEffect(() => {
     if (!user) return
     const flushNow = () => {
-      if (!dirtyRef.current || !cloudPushAllowed()) return
+      if ((!dirtyRef.current && !navDirtyRef.current) || !cloudPushAllowed()) return
       if (syncTimerRef.current) clearTimeout(syncTimerRef.current)
       syncTimerRef.current = null
       void pushCloudState(stateRef.current)
@@ -959,6 +980,12 @@ export default function App() {
         navError: errors.length > 0 ? errors.join(' · ') : null,
         navFailedFunds: failedFunds,
       }))
+      // Fresh NAVs must reach the cloud promptly: they are fingerprint-
+      // invisible, so the dirty-push path never fired for them and the
+      // stale cloud copy downgraded local on next open (30 Dec 2026).
+      // The state effect persists locally and pushes via navDirtyRef
+      // even if the user closes the app right after refresh.
+      if (succeeded > 0) navDirtyRef.current = true
       if (!quiet) {
         setNotice(
           succeeded === 0
@@ -979,7 +1006,11 @@ export default function App() {
   /** True when NAV is due: not refreshed since the latest 23:00 IST
    *  publish, a fund lacks NAV/code, or stored NAV dates are stale despite
    *  a recent refresh (stale-source success — see navRefreshNeeded). */
-  const needsDailyNavRefresh = (lastIso: string | null | undefined, list: Holding[]): boolean => {
+  const needsDailyNavRefresh = (
+    lastIso: string | null | undefined,
+    list: Holding[],
+    snapState: Pick<AppState, 'navSnapshots' | 'navGapCheckedThrough'> = state,
+  ): boolean => {
     const mf = list.filter((h) => (h.assetType ?? 'mf') === 'mf')
     let lastAttemptIso: string | null = null
     try {
@@ -992,9 +1023,9 @@ export default function App() {
     // on next open instead of waiting for the next publish.
     const hasGap = mf.some((h) => {
       if (h.schemeCode == null || !h.navDate || !h.prevNavDate) return false
-      if (h.navDate <= (state.navGapCheckedThrough ?? '')) return false
+      if (h.navDate <= (snapState.navGapCheckedThrough ?? '')) return false
       const known = [
-        ...snapshotNavPoints(state.navSnapshots, h.schemeCode).map((pt) => pt.date),
+        ...snapshotNavPoints(snapState.navSnapshots, h.schemeCode).map((pt) => pt.date),
         h.prevNavDate,
         h.navDate,
       ]
@@ -1009,6 +1040,9 @@ export default function App() {
       hasMissing: hasGap || mf.some((h) => h.schemeCode == null || h.nav == null),
     })
   }
+
+  needsDailyNavRefreshRef.current = (s: AppState) =>
+    needsDailyNavRefresh(s.lastNavRefresh, s.holdings, s)
 
   // Auto-refresh NAV on load only when needed (once, even under StrictMode's double effect).
   useEffect(() => {
@@ -1954,7 +1988,9 @@ export default function App() {
             ) : (
             <div className="mt-2.5 flex flex-wrap items-center gap-2">
               <button type="button" className="rounded-full px-4 py-2 text-xs font-bold" style={{ minHeight: 38, background: deviceNewer ? 'var(--gradient-brand)' : 'transparent', color: deviceNewer ? 'var(--on-primary)' : 'var(--text)', border: deviceNewer ? 'none' : '1px solid var(--accent-border)' }} onClick={async () => {
-                const local = stateRef.current
+                // User entries: device wins. NAV: newer date wins either way.
+                const local = mergeNavData(stateRef.current, syncConflict.cloud).state
+                setState(local)
                 setSyncResolving('device')
                 syncConflictRef.current = null
                 cloudHydratedRef.current = true
@@ -2298,7 +2334,8 @@ export default function App() {
               setSelectedGoalId(null)
               setOpenGoalId(null)
               setOpenHoldingId(null)
-              setState({ ...normalized, preCombine: null })
+              // An older backup must not downgrade newer NAVs/snapshots.
+              setState({ ...mergeNavData(normalized, stateRef.current).state, preCombine: null })
               showNotice(
                 `Backup restored — ${normalized.holdings.length} holdings, ${normalized.goals.length} goals, ${(normalized.buckets ?? []).length} buckets.`,
                 true,

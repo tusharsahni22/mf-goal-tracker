@@ -416,6 +416,118 @@ export function mergeNavUpdates(current: Holding[], updates: NavUpdate[]): Holdi
 }
 
 // ---------------------------------------------------------------------------
+// Field-aware NAV merge across sync copies
+// ---------------------------------------------------------------------------
+
+export interface NavMergeResult {
+  state: AppState
+  /** True when `other` contributed NAV data newer than `base` had — the
+   *  merged state should be pushed back so the stale copy catches up. */
+  navAdvanced: boolean
+}
+
+/**
+ * Merge NAV data from `other` into `base`, newer date always wins,
+ * regardless of which copy was chosen for user entries.
+ *
+ * Why (30 Dec 2026, owner: stale NAV on every app open): NAV fields are
+ * excluded from the sync fingerprint, so a local NAV refresh never marks
+ * the state dirty and never pushes — the cloud copy stays stale forever.
+ * On open, local and cloud fingerprints match ("in-sync") and the cloud
+ * copy was applied wholesale, downgrading fresh 29 Dec NAVs (and wiping
+ * navSnapshots) back to 24–27 Dec, then refresh re-fetched. Every open
+ * repeated the cycle. NAV is derived data with a date: merge it by date
+ * on every apply path (sign-in, foreground, conflict choice, restore)
+ * so an older price can never overwrite a newer one anywhere.
+ */
+export function mergeNavData(base: AppState, other: AppState): NavMergeResult {
+  let navAdvanced = false
+  const otherById = new Map((other.holdings ?? []).map((h) => [h.id, h]))
+  const holdings = (base.holdings ?? []).map((h) => {
+    const o = otherById.get(h.id)
+    if (!o || (h.assetType ?? 'mf') !== 'mf') return h
+    const next: Holding = { ...h }
+    if (next.schemeCode == null && o.schemeCode != null) next.schemeCode = o.schemeCode
+    const otherNewer =
+      o.nav != null && o.navDate != null && (h.navDate == null || o.navDate > h.navDate)
+    if (otherNewer) {
+      navAdvanced = true
+      next.nav = o.nav
+      next.navDate = o.navDate
+      if (o.prevNav != null && o.prevNavDate && o.prevNavDate < o.navDate!) {
+        next.prevNav = o.prevNav
+        next.prevNavDate = o.prevNavDate
+      } else if (h.nav != null && h.navDate && h.navDate < o.navDate!) {
+        next.prevNav = h.nav
+        next.prevNavDate = h.navDate
+      } else {
+        next.prevNav = null
+        next.prevNavDate = null
+      }
+      if (next.units != null) {
+        next.currentValue = next.units * o.nav!
+        next.valuePending = false
+      }
+    } else if (h.nav != null && h.navDate && o.navDate === h.navDate) {
+      // Same latest date: keep base price, but take the better prev pair.
+      if (
+        o.prevNav != null &&
+        o.prevNavDate &&
+        o.prevNavDate < h.navDate &&
+        (h.prevNavDate == null || o.prevNavDate > h.prevNavDate)
+      ) {
+        next.prevNav = o.prevNav
+        next.prevNavDate = o.prevNavDate
+        navAdvanced = true
+      }
+    }
+    return next
+  })
+
+  // Snapshots: union by scheme+date. Base wins a same-date conflict
+  // (same date should carry the same official NAV); other fills gaps.
+  const snapshots: Record<string, Record<string, number>> = {}
+  const addSnap = (code: string, date: string, nav: number, overwrite: boolean) => {
+    if (!date || !Number.isFinite(nav) || nav <= 0) return
+    const byDate = (snapshots[code] ??= {})
+    if (overwrite || byDate[date] == null) byDate[date] = nav
+  }
+  for (const [code, byDate] of Object.entries(other.navSnapshots ?? {}))
+    for (const [date, nav] of Object.entries(byDate)) addSnap(code, date, nav, false)
+  for (const [code, byDate] of Object.entries(base.navSnapshots ?? {}))
+    for (const [date, nav] of Object.entries(byDate)) addSnap(code, date, nav, true)
+  // Seed from both copies' stored pairs so a copy without snapshots
+  // still contributes its latest/prev points.
+  for (const h of [...(other.holdings ?? []), ...(base.holdings ?? [])]) {
+    if (h.schemeCode == null) continue
+    if (h.nav != null && h.navDate) addSnap(String(h.schemeCode), h.navDate, h.nav, false)
+    if (h.prevNav != null && h.prevNavDate)
+      addSnap(String(h.schemeCode), h.prevNavDate, h.prevNav, false)
+  }
+  for (const [code, byDate] of Object.entries(snapshots)) {
+    const dates = Object.keys(byDate).sort()
+    for (const d of dates.slice(0, Math.max(0, dates.length - 400))) delete byDate[d]
+    if (Object.keys(byDate).length === 0) delete snapshots[code]
+    else if (
+      Object.keys(byDate).some((d) => base.navSnapshots?.[code]?.[d] == null)
+    ) {
+      navAdvanced = true
+    }
+  }
+
+  const maxStr = (a?: string | null, b?: string | null) =>
+    !a ? (b ?? a) : !b ? a : a >= b ? a : b
+  const state: AppState = {
+    ...base,
+    holdings,
+    navSnapshots: Object.keys(snapshots).length > 0 ? snapshots : base.navSnapshots,
+    navGapCheckedThrough: maxStr(base.navGapCheckedThrough, other.navGapCheckedThrough),
+    lastNavRefresh: maxStr(base.lastNavRefresh, other.lastNavRefresh) ?? null,
+  }
+  return { state, navAdvanced }
+}
+
+// ---------------------------------------------------------------------------
 // Delete cascades
 // ---------------------------------------------------------------------------
 
