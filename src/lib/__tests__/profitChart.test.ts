@@ -379,3 +379,92 @@ describe('legend strip fit at phone width', () => {
     })
   })
 })
+
+describe('stale history + fresh stored NAV pair (30 Dec 2026)', () => {
+  // Owner scenario: mfapi history ended 27 Dec, stored AMFI pair held
+  // 28 Dec (prev) + 29 Dec (latest). Chart must show 28 + 29 Dec bars.
+  const staleHist = [
+    nav('2026-12-24', 5675.726),
+    nav('2026-12-25', 5676.8566),
+    nav('2026-12-26', 5677.989),
+    nav('2026-12-27', 5679.1206),
+  ]
+  const h = () =>
+    holding({
+      units: 100,
+      transactions: [{ date: '2026-12-01', amount: 560_000, units: 100, nav: 5600 }],
+      prevNav: 5680.33,
+      prevNavDate: '2026-12-28',
+      nav: 5681.26,
+      navDate: '2026-12-29',
+    })
+
+  it('latest bars present from stored pair, day profit = units × NAV change', () => {
+    const pts = dailyProfitSeries(h(), staleHist)
+    expect(pts.map((p) => p.date)).toEqual([
+      '2026-12-25',
+      '2026-12-26',
+      '2026-12-27',
+      '2026-12-28',
+      '2026-12-29',
+    ])
+    expect(pts[3].profit).toBeCloseTo(100 * (5680.33 - 5679.1206), 6)
+    expect(pts[4].profit).toBeCloseTo(100 * (5681.26 - 5680.33), 6)
+  })
+
+  it('no duplicate dates when history already contains the stored dates', () => {
+    const pts = dailyProfitSeries(h(), [
+      ...staleHist,
+      nav('2026-12-28', 5680.33),
+      nav('2026-12-29', 5681.26),
+    ])
+    const dates = pts.map((p) => p.date)
+    expect(new Set(dates).size).toBe(dates.length)
+    expect(dates[dates.length - 1]).toBe('2026-12-29')
+  })
+
+  it('stored pair wins on a duplicate date (AMFI official over mfapi)', () => {
+    const pts = dailyProfitSeries(h(), [...staleHist, nav('2026-12-28', 5600)])
+    const d28 = pts.find((p) => p.date === '2026-12-28')
+    expect(d28?.profit).toBeCloseTo(100 * (5680.33 - 5679.1206), 6)
+  })
+
+  it('a date nobody has is never invented', () => {
+    const gap = holding({
+      units: 100,
+      transactions: [{ date: '2026-12-01', amount: 560_000, units: 100, nav: 5600 }],
+      prevNav: null,
+      prevNavDate: null,
+      nav: 5681.26,
+      navDate: '2026-12-29',
+    })
+    const pts = dailyProfitSeries(gap, staleHist)
+    expect(pts.map((p) => p.date)).not.toContain('2026-12-28')
+    expect(pts[pts.length - 1].date).toBe('2026-12-29')
+  })
+
+  it('SIP bought on an appended day earns nothing that day', () => {
+    const sip = holding({
+      units: 150,
+      transactions: [
+        { date: '2026-12-01', amount: 560_000, units: 100, nav: 5600 },
+        { date: '2026-12-28', amount: 284_016.5, units: 50, nav: 5680.33 },
+      ],
+      prevNav: 5680.33,
+      prevNavDate: '2026-12-28',
+      nav: 5681.26,
+      navDate: '2026-12-29',
+    })
+    const pts = dailyProfitSeries(sip, staleHist)
+    // 28 Dec move earned by the original 100 units only, not 150.
+    expect(pts.find((p) => p.date === '2026-12-28')?.profit).toBeCloseTo(
+      100 * (5680.33 - 5679.1206),
+      6,
+    )
+    // 29 Dec move earned by all 150.
+    expect(pts.find((p) => p.date === '2026-12-29')?.profit).toBeCloseTo(
+      150 * (5681.26 - 5680.33),
+      6,
+    )
+  })
+})

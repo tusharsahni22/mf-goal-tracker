@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import type { Holding } from '../lib/types'
 import { inr, inrShort, signedInr } from '../lib/format'
 import { useNavHistories } from '../lib/useNavHistory'
+import { mergeNavPoints, storedNavPoints } from '../lib/nav'
 import { portfolioValueSeries, toMs } from '../lib/charts'
 import {
   PROFIT_RANGES,
@@ -51,7 +52,15 @@ export default function HoldingChart({ holding }: { holding: Holding }) {
       return next
     })
   const { data, loading } = useNavHistories(holding.schemeCode != null ? [holding.schemeCode] : [])
-  const hist = holding.schemeCode != null ? data[holding.schemeCode] ?? [] : []
+  // History source can lag the stored AMFI pair — merge it in so Growth,
+  // Profit and NAV modes all end at the latest stored NAV date.
+  const hist = useMemo(
+    () =>
+      holding.schemeCode != null
+        ? mergeNavPoints(data[holding.schemeCode] ?? [], storedNavPoints(holding))
+        : [],
+    [data, holding],
+  )
 
   const year = useMemo(() => {
     const cutoff = Date.now() - 365 * 24 * 3600 * 1000

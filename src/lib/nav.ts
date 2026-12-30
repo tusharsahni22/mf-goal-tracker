@@ -26,6 +26,38 @@ export interface NavPoint {
 }
 
 /**
+ * Merge extra NAV points into a history by date, oldest first.
+ *
+ * The chart history source (mfapi.in) can lag the latest-NAV source
+ * (AMFI batch) by days — 30 Dec 2026 mfapi history ended 27 Dec while
+ * the stored AMFI pair already held 28 + 29 Dec, so the daily-profit
+ * chart stopped at 27 Dec even though Home showed 28–29 Dec prices.
+ * The stored latest+prev pair is real published NAV, so it belongs in
+ * the series. Extra points win on a duplicate date (AMFI official over
+ * mfapi republication); a date nobody has is never invented.
+ */
+export function mergeNavPoints(history: NavPoint[], extra: NavPoint[]): NavPoint[] {
+  const byDate = new Map<string, NavPoint>()
+  for (const p of [...history, ...extra]) {
+    if (p && p.date && Number.isFinite(p.nav) && p.nav > 0) byDate.set(p.date, p)
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date))
+}
+
+/** A holding's stored latest+prev NAV pair as history points. */
+export function storedNavPoints(h: {
+  nav?: number | null
+  navDate?: string | null
+  prevNav?: number | null
+  prevNavDate?: string | null
+}): NavPoint[] {
+  const out: NavPoint[] = []
+  if (h.prevNavDate && h.prevNav != null) out.push({ date: h.prevNavDate, nav: h.prevNav })
+  if (h.navDate && h.nav != null) out.push({ date: h.navDate, nav: h.nav })
+  return out
+}
+
+/**
  * Clean a NAV history ONCE for return-based maths (volatility, drawdown,
  * period/rolling returns, group simulation, TWR) — fault 29.
  *

@@ -1,5 +1,5 @@
 import type { Holding } from './types'
-import type { NavPoint } from './nav'
+import { mergeNavPoints, storedNavPoints, type NavPoint } from './nav'
 import { toMs, unitsOnDate } from './charts'
 import { inrShort, signedInr } from './format'
 
@@ -41,8 +41,12 @@ export interface DailyProfitPoint {
  *  Days with no units held at the previous NAV day are skipped — there was
  *  nothing invested to gain or lose that day. */
 export function dailyProfitSeries(holding: Holding, history: NavPoint[]): DailyProfitPoint[] {
-  const rows = history.filter((p) => p && p.date && Number.isFinite(p.nav) && p.nav > 0)
-  const deduped = rows.filter((p, i) => i === rows.length - 1 || rows[i + 1].date !== p.date)
+  // History source can lag the stored AMFI latest+prev pair by days
+  // (mfapi ended 27 Dec, stored pair held 28–29 Dec, 30 Dec 2026) —
+  // merge the stored pair in so the latest days get bars. Dates nobody
+  // has are never invented; units rule below is unchanged, so a SIP on
+  // an appended day still earns nothing that day.
+  const deduped = mergeNavPoints(history, storedNavPoints(holding))
   const out: DailyProfitPoint[] = []
   for (let i = 1; i < deduped.length; i++) {
     const prev = deduped[i - 1]

@@ -5,7 +5,7 @@ import { classifyHolding, fifoGains, knownCurrentValue, rebalanceRecommendation,
 import { riskVerdict } from '../lib/riskVerdict'
 import { haptics } from '../lib/haptics'
 import { menuShouldFlipUp } from '../lib/uiGuards'
-import { fetchNavHistoryCached, type NavPoint } from '../lib/nav'
+import { fetchNavHistoryCached, mergeNavPoints, storedNavPoints, type NavPoint } from '../lib/nav'
 import { computeGoalStats, isSafeGoal } from '../lib/goals'
 import { fmtTimeLeft, inr, inrShort, pct, uid } from '../lib/format'
 import { buildLots, exemptionUsedFromRealised, LTCG_EXEMPTION, priceOf, realisedGainsYTD, redeemPreview, redeemTaxSplitPlan, taxTypeOf } from '../lib/tax'
@@ -382,9 +382,26 @@ export default function AnalysisTab({
   useEffect(() => () => setRedeemSheetOpen(false), [])
 
   // --- Charts from NAV history (portfolio value needs units; else "needs CAS") ---
-  const valueSeries = useMemo(() => portfolioValueSeries(holdings, histories), [holdings, histories])
+  // History source can lag the stored AMFI latest+prev pairs (mfapi ended
+  // 27 Dec, stored pairs held 28–29 Dec, 30 Dec 2026) — merge each
+  // holding's stored pair into its scheme history so portfolio/TWR/risk
+  // series end at the latest stored NAV date, same as the fund chart.
+  const mergedHistories = useMemo(() => {
+    const out: Record<number, NavPoint[]> = { ...histories }
+    for (const h of holdings) {
+      if (h.schemeCode == null) continue
+      const extra = storedNavPoints(h)
+      if (extra.length === 0) continue
+      out[h.schemeCode] = mergeNavPoints(out[h.schemeCode] ?? [], extra)
+    }
+    return out
+  }, [holdings, histories])
+  const valueSeries = useMemo(
+    () => portfolioValueSeries(holdings, mergedHistories),
+    [holdings, mergedHistories],
+  )
   const hasUnits = holdings.some((h) => h.units != null && h.units > 0)
-  const twrPoints = useMemo(() => twrSeries(holdings, histories), [holdings, histories])
+  const twrPoints = useMemo(() => twrSeries(holdings, mergedHistories), [holdings, mergedHistories])
 
   const loadHistories = async () => {
     setLoading(true)
@@ -1313,7 +1330,7 @@ export default function AnalysisTab({
             return true
           })
           const riskRows = mfHoldings.map((h) => {
-            const hist = h.schemeCode != null ? histories[h.schemeCode] : undefined
+            const hist = h.schemeCode != null ? mergedHistories[h.schemeCode] : undefined
             const r = hist && hist.length >= 2 ? riskFromNavHistory(hist) : null
             return { h, r }
           })
